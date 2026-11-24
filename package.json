@@ -13,19 +13,19 @@
   ],
   "scripts": {
     "dev:main": "npm run dev -w apps/main-website",
-    "db:migrate": "dotnet run --project backend/BusinessDirectory.Api -- migrate",
-    "db:baseline": "dotnet run --project backend/BusinessDirectory.Api -- db-baseline",
-    "db:export": "dotnet run --project backend/BusinessDirectory.Api -- db-export",
-    "db:seed-dev": "dotnet run --project backend/BusinessDirectory.Api -- seed-dev",
-    "db:check": "dotnet run --project backend/BusinessDirectory.Api -- db-check",
+    "db:migrate": "node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project backend/BusinessDirectory.Api -- migrate",
+    "db:baseline": "node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project backend/BusinessDirectory.Api -- db-baseline",
+    "db:export": "node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project backend/BusinessDirectory.Api -- db-export",
+    "db:seed-dev": "node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project backend/BusinessDirectory.Api -- seed-dev --db-target-checked",
+    "db:check": "node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project backend/BusinessDirectory.Api -- db-check",
     "dev:api": "dotnet run --project backend/BusinessDirectory.Api",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
     "check:migrations": "node scripts/check-migrations.mjs",
     "test:scripts": "node --test \"scripts/**/*.test.mjs\"",
     "verify": "npm run check:migrations && npm run test:scripts && npm run typecheck && npm run build && dotnet build backend/BusinessDirectory.sln && dotnet test backend/BusinessDirectory.sln",
-    "db:reset": "dotnet run --project backend/BusinessDirectory.Api -- db-reset",
-    "db:repair": "dotnet run --project backend/BusinessDirectory.Api -- db-repair",
+    "db:reset": "node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project backend/BusinessDirectory.Api -- db-reset --db-target-checked",
+    "db:repair": "node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project backend/BusinessDirectory.Api -- db-repair --db-target-checked",
     "dev:staff": "npm run dev -w apps/staff-website",
     "test:e2e": "playwright test --config tests/e2e/playwright.config.ts",
     "test:e2e:live": "node tests/e2e/support/run.mjs --mode live",
@@ -40,7 +40,9 @@
     "test:e2e:report": "playwright show-report tests/e2e/reports/html",
     "test:e2e:mock-api": "node tests/e2e/support/mock-api/start.mjs --verbose",
     "test:e2e:install": "playwright install chromium",
-    "typecheck:e2e": "tsc --noEmit -p tests/e2e/tsconfig.json"
+    "typecheck:e2e": "tsc --noEmit -p tests/e2e/tsconfig.json",
+    "check:db-target": "node scripts/check-db-target.mjs",
+    "qa:preflight": "node scripts/check-db-target.mjs --expect HyderabadLinks_QA"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1"

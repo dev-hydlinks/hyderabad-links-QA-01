@@ -26,10 +26,14 @@ if (args.Contains("migrate"))
     Environment.Exit(MigrationRunner.Run(builder.Configuration, builder.Environment.ContentRootPath, args.Contains("--what-if")));
 }
 
-// `-- seed-dev` loads clearly labelled sample data. It refuses to run outside the Development environment.
+// `-- seed-dev` loads clearly labelled sample data. It refuses to run outside the Development
+// environment, and -- see LocalOnlyCommands -- without the flag saying the database target has been
+// checked. `npm run db:seed-dev` checks it and passes the flag.
 if (args.Contains("seed-dev"))
 {
-    Environment.Exit(MigrationRunner.SeedDev(builder.Configuration, builder.Environment.ContentRootPath, builder.Environment.IsDevelopment()));
+    Environment.Exit(
+        LocalOnlyCommands.Refuse(args, "seed-dev")
+        ?? MigrationRunner.SeedDev(builder.Configuration, builder.Environment.ContentRootPath, builder.Environment.IsDevelopment()));
 }
 
 // `-- db-export [--out <folder>]` writes the live schema and every row to local files, using only
@@ -49,17 +53,25 @@ if (args.Contains("db-baseline"))
 // `-- db-repair [--apply]` runs the additive one-off scripts in database/sqlserver/repair, which
 // complete a partly-applied migration so db-baseline can then adopt the database. Refuses any
 // script that is not purely additive.
+// It needs the checked-target flag too (LocalOnlyCommands): it was written to complete a partly
+// applied migration on the shared host, which is exactly the target this project no longer lets a
+// QA command reach by accident.
 if (args.Contains("db-repair"))
 {
-    Environment.Exit(DatabaseRepair.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
+    Environment.Exit(
+        LocalOnlyCommands.Refuse(args, "db-repair")
+        ?? DatabaseRepair.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
 }
 
 // `-- db-reset [--apply]` drops *this project's* tables in a database shared with another
 // application, so migrate can rebuild them. Scope comes from the migration scripts, never from a
 // pattern, and it refuses on unexpected rows or on anything outside the scope depending on it.
+// The most destructive verb here, so it needs the checked-target flag as well (LocalOnlyCommands).
 if (args.Contains("db-reset"))
 {
-    Environment.Exit(DatabaseReset.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
+    Environment.Exit(
+        LocalOnlyCommands.Refuse(args, "db-reset")
+        ?? DatabaseReset.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
 }
 
 // `-- db-check [name]` runs the transactional checks in database/sqlserver/checks. They insert,
