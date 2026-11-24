@@ -1,0 +1,22 @@
+{
+  "//": [
+    "TypeScript for the end-to-end tests. It extends the same base as the websites, so the rules are",
+    "the rules everywhere, with two differences: these files run in Node rather than a browser, and",
+    "`noUncheckedIndexedAccess` is kept on because a test that assumes an array has a first element",
+    "is exactly the kind of test that fails confusingly.",
+    "",
+    "`npm run typecheck:e2e` checks this project. It is deliberately NOT part of `npm run verify`:",
+    "verify must keep working on a machine with no Playwright installed."
+  ],
+  "extends": "../../packages/config/tsconfig.base.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": ["**/*.ts", "**/*.mjs"],
+  "exclude": ["node_modules", "reports", ".auth"]
+}

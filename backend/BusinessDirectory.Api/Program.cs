@@ -1,0 +1,536 @@
+using System.Reflection;
+using System.Threading.RateLimiting;
+using BusinessDirectory.Api;
+using BusinessDirectory.Api.Auth;
+using BusinessDirectory.Api.Data;
+using BusinessDirectory.Api.Endpoints;
+using BusinessDirectory.Api.Media;
+using BusinessDirectory.Api.Notifications;
+using BusinessDirectory.Api.Payments;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Data.SqlClient;
+
+var builder = WebApplication.CreateBuilder(args);
+
+/* Kestrel announces itself in a `Server: Kestrel` header on every response. It tells an attacker
+   which server to look up known issues for and tells a legitimate caller nothing at all, so it is
+   turned off — the same reason `poweredByHeader: false` is set on the websites. */
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+
+// `dotnet run --project backend/BusinessDirectory.Api -- migrate` applies migrations and seeds, then exits.
+// `-- migrate --what-if` lists what it would apply and changes nothing.
+if (args.Contains("migrate"))
+{
+    Environment.Exit(MigrationRunner.Run(builder.Configuration, builder.Environment.ContentRootPath, args.Contains("--what-if")));
+}
+
+// `-- seed-dev` loads clearly labelled sample data. It refuses to run outside the Development environment.
+if (args.Contains("seed-dev"))
+{
+    Environment.Exit(MigrationRunner.SeedDev(builder.Configuration, builder.Environment.ContentRootPath, builder.Environment.IsDevelopment()));
+}
+
+// `-- db-export [--out <folder>]` writes the live schema and every row to local files, using only
+// SELECT. BACKUP DATABASE needs permissions a shared-hosting login usually lacks; this does not.
+if (args.Contains("db-export"))
+{
+    Environment.Exit(DatabaseExport.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
+}
+
+// `-- db-baseline [--apply]` adopts a database whose schema was created outside DbUp, by recording
+// the scripts whose tables are already present. Reports only, unless --apply is given.
+if (args.Contains("db-baseline"))
+{
+    Environment.Exit(DatabaseBaseline.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
+}
+
+// `-- db-repair [--apply]` runs the additive one-off scripts in database/sqlserver/repair, which
+// complete a partly-applied migration so db-baseline can then adopt the database. Refuses any
+// script that is not purely additive.
+if (args.Contains("db-repair"))
+{
+    Environment.Exit(DatabaseRepair.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
+}
+
+// `-- db-reset [--apply]` drops *this project's* tables in a database shared with another
+// application, so migrate can rebuild them. Scope comes from the migration scripts, never from a
+// pattern, and it refuses on unexpected rows or on anything outside the scope depending on it.
+if (args.Contains("db-reset"))
+{
+    Environment.Exit(DatabaseReset.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
+}
+
+// `-- db-check [name]` runs the transactional checks in database/sqlserver/checks. They insert,
+// assert and roll back, so they leave no data behind.
+if (args.Contains("db-check"))
+{
+    Environment.Exit(DatabaseChecks.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
+}
+
+// `-- sms-test --phone +91XXXXXXXXXX` sends one real login code through MSG91 and reports what MSG91
+// said. It answers "are the credentials and the DLT template right?" without deploying and asking a
+// real person to try signing in. It costs money, and it never prints the code.
+if (args.Contains("sms-test"))
+{
+    Environment.Exit(SmsTest.Run(builder.Configuration, args));
+}
+
+// `-- create-admin --email ... --name ... [--role admin|super_admin]` creates the first admin account.
+// There is deliberately no HTTP endpoint for this (docs/security.md).
+if (args.Contains("create-admin"))
+{
+    Environment.Exit(AdminBootstrap.Run(builder.Configuration, args));
+}
+
+// ---- Configuration -------------------------------------------------------------------
+// Everything deployment-specific (origins, limits, later: connection strings) comes from
+// configuration / environment variables. Nothing environment-specific is hardcoded here.
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+var globalPermitPerMinute = builder.Configuration.GetValue("RateLimiting:GlobalPermitPerMinute", 300);
+
+// Fail fast on an unsafe production setup instead of silently running with it.
+if (!builder.Environment.IsDevelopment() && allowedOrigins.Any(o => o.Trim() == "*"))
+{
+    throw new InvalidOperationException("Cors:AllowedOrigins must not contain '*' outside Development.");
+}
+
+// ---- Services ------------------------------------------------------------------------
+builder.Services.AddProblemDetails();
+
+// Missing or unparseable request parameters must answer 400 in every environment.
+// (Development otherwise throws, and the global error handler would turn that into a 500.)
+builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = false);
+
+// Database: registered only when a connection string exists. Raw SQL through Microsoft.Data.SqlClient,
+// no ORM (decisions D6 and D41).
+var connectionString = builder.Configuration.GetConnectionString("Default");
+if (!string.IsNullOrWhiteSpace(connectionString))
+{
+    builder.Services.AddSingleton(new SqlDatabase(connectionString));
+}
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>("database", tags: ["ready"]);
+
+/* The OpenAPI document. See ApiDescription.cs for what it adds and why it is not published
+   everywhere -- the registration here is only the two transformers and the document name. */
+builder.Services.AddOpenApi("v1", options =>
+{
+    options.AddDocumentTransformer<ApiDescription.Describe>();
+    options.AddOperationTransformer<ApiDescription.AudienceTags>();
+});
+
+// Deny-by-default CORS: with no configured origins, no cross-origin browser access is granted.
+// (Browsers talk to their own Next.js server, which calls this API server-to-server.)
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("ConfiguredOrigins", policy =>
+    {
+        if (allowedOrigins.Length > 0)
+        {
+            policy.WithOrigins(allowedOrigins)
+                  .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE")
+                  .WithHeaders("Content-Type", "Authorization");
+        }
+    });
+});
+
+// ---- Owner authentication (phone OTP + short-lived JWT + rotating refresh token) --------
+// Keys come from configuration (Auth:JwtSigningKey, Auth:OtpHmacKey). See AuthSettings for the rules.
+var authSettings = AuthSettings.Load(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddSingleton(authSettings);
+builder.Services.AddSingleton<TokenService>();
+builder.Services.AddSingleton(new TotpSecrets(authSettings.TotpKey));
+
+if (builder.Environment.IsDevelopment())
+{
+    // Local development: print OTP to the API console.
+    builder.Services.AddSingleton<ISmsSender, ConsoleSmsSender>();
+}
+else
+{
+    /* Production: send OTP through MSG91.
+
+       RemoveAllLoggers because MSG91's v5 OTP API takes the code as a query parameter, and
+       HttpClientFactory's own logging writes the request URI. The runtime redacts query strings in
+       that line -- checked, in Msg91SmsSenderTests, because the opposite was assumed first -- so
+       there is no leak today; this removes the dependency on a framework behaviour the project does
+       not control. The sender does its own logging instead, with the code never in it and the number
+       masked, which is what CLAUDE.md's rule about OTPs in logs asks for. */
+    builder.Services.AddHttpClient<ISmsSender, Msg91SmsSender>().RemoveAllLoggers();
+
+    /* Msg91SmsSender reads its credentials when it sends, not when it is constructed, so without
+       them the API starts perfectly and then throws on the first owner who tries to sign in. That
+       is the worst moment to find out, and nothing in a deployment log says it is coming.
+
+       A warning and not a throw, deliberately: OTP is only owner sign-in. Search, categories,
+       locality lookup and every listing page work without SMS, so refusing to start would take the
+       whole public directory down over a feature most visitors never touch. The line below is the
+       signal that belongs in Application Insights at deploy time. */
+    if (string.IsNullOrWhiteSpace(builder.Configuration["MSG91:AuthKey"])
+        || string.IsNullOrWhiteSpace(builder.Configuration["MSG91:TemplateId"]))
+    {
+        Console.Error.WriteLine(
+            "WARNING: MSG91:AuthKey and/or MSG91:TemplateId are not configured. The public API will "
+            + "work, but owner OTP sign-in will fail on every attempt until both are set.");
+    }
+}
+
+/* Dummy OTP: a temporary testing switch that replaces the random login code with a fixed one and
+   sends no SMS, so owner sign-in can be exercised before MSG91 delivery is proven. Off unless
+   `Auth:DummyOtpEnabled` says otherwise.
+
+   Announced rather than refused outside Development, because this project has no staging
+   environment -- the deployed API runs as Production -- so refusing it there would make the switch
+   useless in the one place it is needed. The trade is that it has to be loud: this is an
+   authentication bypass, and the only way it must never fail is quietly. */
+if (authSettings.DummyOtpEnabled)
+{
+    Console.Error.WriteLine(new string('!', 78));
+    Console.Error.WriteLine(
+        $"WARNING: Auth:DummyOtpEnabled is ON in the {builder.Environment.EnvironmentName} environment.");
+    Console.Error.WriteLine(
+        "Owner sign-in accepts one fixed code for every phone number, and sends no SMS at all.");
+    Console.Error.WriteLine(
+        "Anyone who can reach this API can sign in as any owner. Before this site goes live:");
+    Console.Error.WriteLine(
+        "  set Auth:DummyOtpEnabled to false (or remove the setting), then restart the API.");
+    Console.Error.WriteLine(new string('!', 78));
+}
+
+// ---- Notifications (email) -------------------------------------------------------------
+// Configured under `Email:` only. There is no provider adapter yet: Resend is the candidate
+// (decision D14) but it has never been configured or tested, and nothing here pretends otherwise.
+// In Development the message is written to this console; everywhere else sending throws, and the
+// Notifier records that as a failed notification instead of losing it (see V0010).
+var emailSettings = EmailSettings.Load(builder.Configuration);
+builder.Services.AddSingleton(emailSettings);
+builder.Services.AddSingleton<Notifier>();
+if (builder.Environment.IsDevelopment() && !string.Equals(emailSettings.Provider, "resend", StringComparison.OrdinalIgnoreCase))
+{
+    // Development, unless it deliberately asks for the real provider: prints the whole message in
+    // the API console so templates can be checked without an email leaving the machine.
+    builder.Services.AddSingleton<IEmailSender, ConsoleEmailSender>();
+}
+else if (string.Equals(emailSettings.Provider, "resend", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddHttpClient<IEmailSender, ResendEmailSender>();
+
+    /* The same late-failure problem MSG91 had: with Email:Provider set to resend but no key, every
+       notification would fail one at a time with nothing said at deploy time. A warning, not a
+       throw -- an email that does not send is recorded as a failed notification and loses nothing,
+       so it is not worth refusing to start the API over. */
+    if (string.IsNullOrWhiteSpace(emailSettings.ApiKey) || string.IsNullOrWhiteSpace(emailSettings.FromAddress))
+    {
+        Console.Error.WriteLine(
+            "WARNING: Email:Provider is 'resend' but Email:ApiKey and/or Email:FromAddress are not "
+            + "configured. Every notification will be recorded as failed until both are set.");
+    }
+}
+else
+{
+    // No provider chosen. Sending throws and the Notifier records a failed notification, which is
+    // honest: nothing reports that an owner was told something when nobody was.
+    builder.Services.AddSingleton<IEmailSender, UnconfiguredEmailSender>();
+}
+
+// ---- Payments (the Rs 399 Verified plan) ----------------------------------------------
+// Configured under `Payments:` only. With no provider set there is no checkout at all: the
+// subscription endpoints answer 503 and write nothing, rather than opening a payment that could not
+// then be verified. Razorpay is the only adapter written, and nothing in this project has taken a
+// real payment yet.
+var paymentSettings = PaymentSettings.Load(builder.Configuration);
+builder.Services.AddSingleton(paymentSettings);
+if (string.Equals(paymentSettings.Provider, "razorpay", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddHttpClient<IPaymentGateway, RazorpayGateway>();
+
+    /* Half a configuration is the one case worth warning about loudly: a key id with no secret
+       opens a checkout whose result nothing can verify, which ends with a customer charged and no
+       subscription. PaymentSettings.IsConfigured already refuses that at request time -- this line
+       is so it is visible at deploy time instead of to the first paying customer. */
+    if (paymentSettings.LiveModeBlocked)
+    {
+        /* A live key with no approval. Refused rather than used: the owner asked for test mode until
+           they approve live payments, and a live key is the one setting that can charge a real card
+           by accident. Payments stay off until Payments:LiveModeApproved is set. */
+        Console.Error.WriteLine(
+            "WARNING: Payments:KeyId is a LIVE Razorpay key but Payments:LiveModeApproved is not true. "
+            + "Payments are refused. Set a test key (rzp_test_...), or set Payments:LiveModeApproved=true "
+            + "to take real money.");
+    }
+    else if (!paymentSettings.IsConfigured)
+    {
+        Console.Error.WriteLine(
+            "WARNING: Payments:Provider is 'razorpay' but Payments:KeyId and/or Payments:KeySecret are "
+            + "not configured. The Verified plan cannot be bought until both are set.");
+    }
+    else if (!paymentSettings.WebhooksConfigured)
+    {
+        Console.Error.WriteLine(
+            "WARNING: Payments:WebhookSecret is not configured. Payments will still complete when the "
+            + "customer's browser returns, but a customer who closes the tab will be charged without "
+            + "their listing being verified.");
+    }
+}
+else
+{
+    builder.Services.AddSingleton<IPaymentGateway, UnconfiguredPaymentGateway>();
+}
+
+// ---- Media storage (Cloudflare R2, or Azure Blob Storage) -----------------------------
+// Media:Provider chooses, and is inferred from whichever credentials are present when unset. With
+// nothing configured, or a provider missing a setting, uploads are refused rather than accepted and
+// silently dropped (see UnconfiguredMediaStorage) — and the reason is logged once, below, because a
+// deploy where photos quietly fail is worse than one that says why on boot.
+var mediaSettings = MediaSettings.Load(builder.Configuration);
+builder.Services.AddSingleton(mediaSettings);
+if (mediaSettings.IsUsable && mediaSettings.Provider == MediaProvider.R2)
+{
+    builder.Services.AddSingleton<R2MediaStorage>();
+    builder.Services.AddSingleton<IMediaStorage>(services => services.GetRequiredService<R2MediaStorage>());
+}
+else if (mediaSettings.IsUsable && mediaSettings.Provider == MediaProvider.Azure)
+{
+    builder.Services.AddSingleton<BlobMediaStorage>();
+    builder.Services.AddSingleton<IMediaStorage>(services => services.GetRequiredService<BlobMediaStorage>());
+}
+else
+{
+    builder.Services.AddSingleton<IMediaStorage, UnconfiguredMediaStorage>();
+}
+
+// Two bearer schemes, one per realm: both check the same signature, but each accepts only its own
+// audience. Pinning the scheme to the policy is what stops an owner token working on an admin route.
+var tokenService = new TokenService(authSettings);
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = tokenService.ValidationParameters;
+    })
+    // Customers are a realm of their own, in their own table. Without this scheme an owner token
+    // would satisfy a customer route, and the identity split would be a naming convention.
+    .AddJwtBearer(CustomerAccess.Scheme, options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = tokenService.CustomerValidationParameters;
+    })
+    .AddJwtBearer(AdminAccess.Scheme, options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = tokenService.AdminValidationParameters;
+    })
+    .AddJwtBearer(AdminAccess.SuperScheme, options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = tokenService.SuperAdminValidationParameters;
+    })
+    // The two halfway states of an admin sign-in get schemes of their own, so a token issued after
+    // the password but before the authenticator code cannot satisfy the admin policy at all.
+    .AddJwtBearer(AdminAccess.MfaScheme, options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = tokenService.AdminMfaValidationParameters;
+    })
+    .AddJwtBearer(AdminAccess.EnrollScheme, options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = tokenService.AdminEnrollValidationParameters;
+    });
+builder.Services.AddAuthorization(options =>
+{
+    // Separate audiences keep customer, owner, admin and super-admin tokens from being accepted by
+    // each other's endpoints.
+    options.AddPolicy("Owner", policy => policy
+        .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
+        .RequireAuthenticatedUser());
+    options.AddPolicy(CustomerAccess.Policy, policy => policy
+        .AddAuthenticationSchemes(CustomerAccess.Scheme)
+        .RequireAuthenticatedUser());
+    options.AddPolicy(AdminAccess.Policy, policy => policy
+        .AddAuthenticationSchemes(AdminAccess.Scheme)
+        .RequireAuthenticatedUser());
+    options.AddPolicy(AdminAccess.SuperPolicy, policy => policy
+        .AddAuthenticationSchemes(AdminAccess.SuperScheme)
+        .RequireAuthenticatedUser());
+    options.AddPolicy(AdminAccess.MfaPolicy, policy => policy
+        .AddAuthenticationSchemes(AdminAccess.MfaScheme)
+        .RequireAuthenticatedUser());
+    options.AddPolicy(AdminAccess.EnrollPolicy, policy => policy
+        .AddAuthenticationSchemes(AdminAccess.EnrollScheme)
+        .RequireAuthenticatedUser());
+});
+
+/* ---- The caller's real IP address ------------------------------------------------------
+   Everything below that partitions or counts by IP -- the rate limiter here, the OTP allowance in
+   OtpFlow, the enquiry and abuse-report limits -- reads Connection.RemoteIpAddress, which behind
+   App Service is the front end rather than the caller. ClientIpForwarding explains the options and
+   why reading exactly one hop is what keeps them safe. */
+var trustForwardedHeaders = ClientIpForwarding.ShouldTrust(builder.Configuration, builder.Environment.IsDevelopment());
+var hostAlreadyForwards = ClientIpForwarding.HostAlreadyForwards(builder.Configuration);
+builder.Services.Configure<ForwardedHeadersOptions>(ClientIpForwarding.Configure);
+
+if (!trustForwardedHeaders && !builder.Environment.IsDevelopment())
+{
+    // Deliberately loud: with this off behind a proxy, every per-IP limit in the application is
+    // measuring one address and protecting nobody.
+    Console.Error.WriteLine(
+        $"WARNING: {ClientIpForwarding.TrustSetting} is false outside Development. Rate limiting and "
+        + "the per-IP OTP, enquiry and report limits will all see the proxy's address, not the caller's.");
+}
+
+// Baseline per-IP limit. Stricter, database-backed OTP limits are in OwnerAuthEndpoints.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+    {
+        if (context.Request.Path.StartsWithSegments("/health"))
+        {
+            return RateLimitPartition.GetNoLimiter("health");
+        }
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = globalPermitPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            });
+    });
+});
+
+var app = builder.Build();
+
+// Storage is checked once at startup, so a wrong key or a missing bucket shows up in the boot log
+// rather than in an owner's error the first time they add a photo. None of it is fatal: the site
+// serves listings perfectly well while uploads are down, and uploads say so for themselves.
+if (mediaSettings.ConfigurationError is { } mediaConfigurationError)
+{
+    // A provider was chosen but cannot be built. Loud, because the deploy otherwise looks healthy.
+    app.Logger.LogError("Media storage is not usable: {Reason} Uploads will be refused.", mediaConfigurationError);
+}
+else if (mediaSettings.Provider == MediaProvider.None)
+{
+    app.Logger.LogWarning("No media storage is configured, so uploads will be refused. Set the Media: settings.");
+}
+
+if (app.Services.GetService<R2MediaStorage>() is { } r2Storage)
+{
+    try
+    {
+        await r2Storage.VerifyBucketAsync(CancellationToken.None);
+    }
+    catch (Exception ex)
+    {
+        // Usually a wrong account id, a revoked R2 API token, or a bucket that has not been created
+        // yet. R2MediaStorage.VerifyBucketAsync says why it does not create one.
+        app.Logger.LogError(ex, "Cloudflare R2 could not be reached. Uploads will fail until it can be.");
+    }
+}
+
+// Azure creates its container if it is missing; see EnsureContainerAsync for why R2 does not.
+if (app.Services.GetService<BlobMediaStorage>() is { } blobStorage)
+{
+    try
+    {
+        await blobStorage.EnsureContainerAsync(CancellationToken.None);
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Media storage container could not be prepared. Uploads will fail until it is reachable.");
+    }
+}
+
+// ---- Pipeline ------------------------------------------------------------------------
+/* First, before anything that reads the caller's address or logs it: behind Azure App Service the
+   real client IP arrives in X-Forwarded-For, and the rate limiter further down partitions on it.
+
+   Skipped when the host has already added this middleware from ASPNETCORE_FORWARDEDHEADERS_ENABLED
+   -- two passes would read one entry too far to the left, which is the entry a caller can write
+   for themselves. Either route gives the same behaviour; this one does not depend on an environment
+   variable being remembered. */
+if (trustForwardedHeaders && !hostAlreadyForwards)
+{
+    app.UseForwardedHeaders();
+}
+
+app.UseExceptionHandler();   // returns a generic problem response, never a stack trace
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+}
+
+app.Use(async (context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["X-Frame-Options"] = "DENY";
+    headers["Referrer-Policy"] = "no-referrer";
+    if (context.Request.Path.StartsWithSegments("/api"))
+    {
+        headers["Cache-Control"] = "no-store";   // API responses must not be cached by default
+    }
+    await next();
+});
+
+app.UseRateLimiter();
+app.UseCors("ConfiguredOrigins");
+app.UseAuthentication();
+app.UseAuthorization();
+
+// ---- Endpoints -----------------------------------------------------------------------
+/* /openapi/v1.json. Served in Development, and elsewhere only when OpenApi:Enabled says so:
+   a generated client is built from it, so CI and staging want it, while production has no reason
+   to hand out a map of the staff API. ApiDescription.ShouldPublish is the whole rule. */
+if (ApiDescription.ShouldPublish(app.Configuration, app.Environment.IsDevelopment()))
+{
+    app.MapOpenApi();
+}
+
+// live = the process is up (runs no checks, so a database outage never restarts the app).
+// ready = the process can reach its database.
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
+
+// Route groups follow the audience split: /public, /me (owners), /admin, /super-admin.
+var publicApi = app.MapGroup("/api/v1/public");
+publicApi.MapGet("/meta", () => Results.Ok(new
+{
+    service = "BusinessDirectory.Api",
+    version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "unknown",
+}));
+publicApi.MapPublicDirectoryEndpoints();
+publicApi.MapPublicSearchEndpoints();
+publicApi.MapPublicHighlightsEndpoints();  // the homepage's Featured and Trending shelves
+publicApi.MapPublicEnquiryEndpoints();   // customers contacting a business through its listing
+publicApi.MapPublicReviewEndpoints();     // approved reviews and the rating average
+publicApi.MapPublicSitemapEndpoints();    // every page the public site should list for search engines
+publicApi.MapPublicReportEndpoints();     // anyone reporting a listing or a review
+publicApi.MapPublicBlogEndpoints();       // published posts; drafts answer 404 like anything else
+publicApi.MapPublicSearchTuningEndpoints();  // the search box placeholder, as data
+publicApi.MapPublicPageMetaEndpoints();   // staff-written titles and descriptions, as overrides
+publicApi.MapPublicPlanEndpoints();       // what a listing costs, for the pricing page
+publicApi.MapPublicHomepageEndpoints();   // staff-curated popular categories and the scrolling strip
+
+app.MapPaymentWebhookEndpoints();   // /api/v1/webhooks/razorpay: the path that does not need a browser
+
+app.MapOwnerAuthEndpoints();   // /api/v1/auth/owner: request code, verify code, refresh, logout
+app.MapMeEndpoints();          // /api/v1/me: signed-in owner
+
+app.MapCustomerAuthEndpoints();  // /api/v1/auth/customer: the other public sign-in, into `customers`
+app.MapCustomerEndpoints();      // /api/v1/customer: saved businesses, reviews, the customer's own details
+
+app.MapAdminAuthEndpoints()   // /api/v1/auth/admin: email + password, then the mandatory second step
+   .MapAdminMfaEndpoints();   // /mfa/verify and /mfa/enroll/*: where an admin session is actually created
+app.MapAdminEndpoints();       // /api/v1/admin: signed-in administrator, listing moderation
+app.MapSuperAdminEndpoints();  // /api/v1/super-admin: platform administration, its own token audience
+
+app.Run();
+
+// Makes the entry point visible to the integration test project.
+public partial class Program;

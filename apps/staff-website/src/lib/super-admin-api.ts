@@ -1,0 +1,863 @@
+import { redirect } from "next/navigation";
+import { readTokens } from "./session";
+import type { SessionTokens } from "./session-cookies";
+
+// Server-side only. The browser never calls the API: server components and server actions do,
+// attaching the super-admin token from the httpOnly cookie.
+const API_BASE_URL = process.env.API_BASE_URL ?? "http://localhost:5080";
+
+export type SuperAdminProfile = {
+  id: number;
+  email: string;
+  displayName: string;
+  roles: string[];
+  permissions: string[];
+};
+
+export type CountRow = { key: string; count: number };
+
+export type Overview = {
+  listingsByStatus: CountRow[];
+  listingsByPlan: CountRow[];
+  businesses: number;
+  owners: number;
+  adminAccounts: number;
+  pendingReviews: number;
+  openReports: number;
+  newEnquiries: number;
+};
+
+export type AdminAccount = {
+  id: number;
+  email: string;
+  displayName: string;
+  status: string;
+  roles: string[];
+  /** False until the account has set up an authenticator. It cannot sign in without one. */
+  mfaEnrolled: boolean;
+  unusedRecoveryCodes: number;
+  lastSignInAt: string | null;
+  createdAt: string;
+};
+
+export type Role = { slug: string; name: string; permissions: string[] };
+
+export type AuditEntry = {
+  id: number;
+  occurredAt: string;
+  actorType: string;
+  /** Null when the account that acted has since been deleted: the log outlives it. */
+  actorName: string | null;
+  action: string;
+  entityType: string | null;
+  entityId: string | null;
+  details: string | null;
+};
+
+export type AuditPage = {
+  items: AuditEntry[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+};
+
+export type ApiFailure = { ok: false; status: number; message: string; fieldErrors: Record<string, string> };
+export type ApiResult<T> = { ok: true; data: T } | ApiFailure;
+
+async function toFailure(response: Response): Promise<ApiFailure> {
+  let message = "Something went wrong. Please try again.";
+  const fieldErrors: Record<string, string> = {};
+  try {
+    const body = (await response.json()) as { detail?: unknown; errors?: Record<string, unknown> };
+    if (body.errors && typeof body.errors === "object") {
+      for (const [field, messages] of Object.entries(body.errors)) {
+        if (Array.isArray(messages) && typeof messages[0] === "string") fieldErrors[field] = messages[0];
+      }
+      message = Object.values(fieldErrors)[0] ?? "Please fix the fields marked below.";
+    } else if (typeof body.detail === "string") {
+      message = body.detail;
+    }
+  } catch {
+    // Not JSON: keep the generic message.
+  }
+  return { ok: false, status: response.status, message, fieldErrors };
+}
+
+async function send<T>(path: string, init: RequestInit, accessToken?: string): Promise<ApiResult<T>> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body) headers.set("Content-Type", "application/json");
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, cache: "no-store" });
+  } catch {
+    return { ok: false, status: 0, message: "We could not reach the API. Please try again in a moment.", fieldErrors: {} };
+  }
+  if (!response.ok) return toFailure(response);
+  if (response.status === 204) return { ok: true, data: undefined as T };
+  return { ok: true, data: (await response.json()) as T };
+}
+
+/** Calls a super-admin endpoint with the stored token. No token, or a rejected one, means sign in again. */
+async function authed<T>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
+  const { access } = await readTokens("super");
+  if (!access) redirect("/login/reset?surface=super");
+  const result = await send<T>(path, init, access);
+  if (!result.ok && result.status === 401) redirect("/login/reset?surface=super");
+  return result;
+}
+
+const json = (value: unknown): string => JSON.stringify(value);
+
+// ---- sign in -----------------------------------------------------------------------------------
+// Signing in uses the *admin* auth endpoints: there is one staff sign-in, and it is the same
+// password and the same authenticator. What differs is which token this site keeps — see
+// session-cookies.ts.
+
+export type MfaRequired = { stage: "mfa" | "enroll"; mfaToken: string; expiresInSeconds: number };
+
+export type Enrollment = { secret: string; otpauthUri: string };
+
+/**
+ * `superAdminAccessToken` is present only for an account holding `admins.manage`. An ordinary
+ * administrator can sign in here and will be told they have no platform access, rather than being
+ * shown a site whose every request would then be refused.
+ */
+export type StaffSession = SessionTokens & { superAdminAccessToken?: string | null };
+
+export type Enrolled = StaffSession & { recoveryCodes: string[] };
+
+export const staffLogin = (email: string, password: string) =>
+  send<MfaRequired>("/api/v1/auth/admin/login", { method: "POST", body: json({ email, password }) });
+
+export const startEnrollment = (mfaToken: string) =>
+  send<Enrollment>("/api/v1/auth/admin/mfa/enroll/start", { method: "POST" }, mfaToken);
+
+export const confirmEnrollment = (mfaToken: string, code: string) =>
+  send<Enrolled>("/api/v1/auth/admin/mfa/enroll/confirm", { method: "POST", body: json({ code }) }, mfaToken);
+
+export const verifyMfa = (mfaToken: string, input: { code?: string; recoveryCode?: string }) =>
+  send<StaffSession>("/api/v1/auth/admin/mfa/verify", { method: "POST", body: json(input) }, mfaToken);
+
+export const staffLogout = (refreshToken: string) =>
+  send<void>("/api/v1/auth/admin/logout", { method: "POST", body: json({ refreshToken }) });
+
+// ---- platform administration -----------------------------------------------------------------
+export const getProfile = () => authed<SuperAdminProfile>("/api/v1/super-admin/me");
+export const getOverview = () => authed<Overview>("/api/v1/super-admin/overview");
+export const listAdmins = () => authed<AdminAccount[]>("/api/v1/super-admin/admins");
+export const listRoles = () => authed<Role[]>("/api/v1/super-admin/roles");
+
+export const setAdminRoles = (id: number, roles: string[]) =>
+  authed<void>(`/api/v1/super-admin/admins/${id}/roles`, { method: "PUT", body: json({ roles }) });
+
+export const setAdminStatus = (id: number, status: "active" | "disabled") =>
+  authed<void>(`/api/v1/super-admin/admins/${id}/status`, { method: "PUT", body: json({ status }) });
+
+export const resetAdminMfa = (id: number) =>
+  authed<void>(`/api/v1/super-admin/admins/${id}/reset-mfa`, { method: "POST" });
+
+export const getAudit = (options: { action?: string; entityType?: string; page?: number } = {}) => {
+  const query = new URLSearchParams();
+  if (options.action) query.set("action", options.action);
+  if (options.entityType) query.set("entityType", options.entityType);
+  if (options.page && options.page > 1) query.set("page", String(options.page));
+  const suffix = query.toString();
+  return authed<AuditPage>("/api/v1/super-admin/audit" + (suffix ? "?" + suffix : ""));
+};
+
+/** Dates in the format the rest of the staff tools use. */
+export function formatWhen(value: string | null): string {
+  if (!value) return "—";
+  return new Date(value).toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+// ---- listings: add, correct, archive, delete
+// These moved off the admin surface: an admin reviews what owners submit, and writing a listing is
+// platform work. Mirrors BusinessDirectory.Api.Endpoints.SuperAdminListingEndpoints.
+export const PERMISSION_LISTINGS_CREATE = "listings.create";
+export const PERMISSION_LISTINGS_EDIT = "listings.edit";
+export const PERMISSION_LISTINGS_DELETE = "listings.delete";
+
+export type ListingRow = {
+  id: number;
+  name: string;
+  slug: string;
+  status: string;
+  localityName: string;
+  categoryName: string | null;
+  phonePrimary: string;
+  /** Paid up right now, from the entitlement view — not what the listing once bought. */
+  isVerified: boolean;
+  paidUntil: string | null;
+  createdAt: string;
+  /** When a super admin put this on the homepage Featured shelf, or null (S0017). */
+  featuredAt: string | null;
+};
+
+export type ListingPage = {
+  items: ListingRow[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+};
+
+/** The same shape the admin site reads, because both surfaces describe a listing identically. */
+export type ListingDetail = {
+  id: number;
+  slug: string;
+  name: string;
+  status: string;
+  description: string | null;
+  addressLine: string | null;
+  pincode: string | null;
+  phonePrimary: string;
+  phoneWhatsapp: string | null;
+  email: string | null;
+  websiteUrl: string | null;
+  latitude: number;
+  longitude: number;
+  citySlug: string;
+  localitySlug: string;
+  localityName: string;
+  categorySlug: string | null;
+  categoryName: string | null;
+  submittedByPhone: string | null;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+  url: string | null;
+  isVerified: boolean;
+  paidUntil: string | null;
+  /** When a super admin put this on the homepage Featured shelf, or null (S0017). */
+  featuredAt: string | null;
+};
+
+export const LISTING_STATUSES = ["pending_review", "active", "rejected", "draft", "suspended", "archived"] as const;
+
+export function describeStatus(status: string): { label: string; tone: "grey" | "amber" | "green" | "red" } {
+  switch (status) {
+    case "pending_review":
+      return { label: "Waiting for review", tone: "amber" };
+    case "active":
+      return { label: "Live", tone: "green" };
+    case "rejected":
+      return { label: "Rejected", tone: "red" };
+    case "draft":
+      return { label: "Draft", tone: "grey" };
+    case "suspended":
+      return { label: "Suspended", tone: "red" };
+    case "archived":
+      return { label: "Archived", tone: "grey" };
+    default:
+      return { label: status, tone: "grey" };
+  }
+}
+
+/** The plan filters behind Free Listings and Verified Listings. */
+export const LISTING_PLANS = ["free", "verified"] as const;
+export type ListingPlan = (typeof LISTING_PLANS)[number];
+
+export const listListings = (
+  options: { q?: string; status?: string; plan?: string; page?: number } = {},
+) => {
+  const query = new URLSearchParams();
+  if (options.q) query.set("q", options.q);
+  if (options.status) query.set("status", options.status);
+  if (options.plan) query.set("plan", options.plan);
+  query.set("page", String(options.page ?? 1));
+  return authed<ListingPage>(`/api/v1/super-admin/listings?${query.toString()}`);
+};
+
+export const getListing = (id: number) => authed<ListingDetail>(`/api/v1/super-admin/listings/${id}`);
+
+/** Takes a listing off the public site and keeps everything attached to it. Always available. */
+export const archiveListing = (id: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/archive`, { method: "POST" });
+
+/**
+ * Removes the listing outright. The API refuses this while a subscription or payment exists,
+ * because those rows cascade and a financial record must not vanish with a listing.
+ */
+export const deleteListing = (id: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}`, { method: "DELETE" });
+
+// ---- reference data for the listing form (public endpoints, no token needed)
+export type SubCategory = { slug: string; name: string };
+export type Category = { slug: string; name: string; children: SubCategory[] };
+export type Locality = { slug: string; name: string };
+
+/** The city the directory covers today. Localities are listed per city. */
+export const DEFAULT_CITY = "hyderabad";
+
+async function getPublic<T>(path: string, fallback: T): Promise<T> {
+  const result = await send<T>(path, { method: "GET" });
+  return result.ok ? result.data : fallback;
+}
+
+export const getCategories = () => getPublic<Category[]>("/api/v1/public/categories", []);
+export const getLocalities = () => getPublic<Locality[]>(`/api/v1/public/cities/${DEFAULT_CITY}/localities`, []);
+
+/** What the listing form sends. The API trims and validates every field again. */
+export type ListingFormInput = {
+  name: string;
+  description: string;
+  categorySlug: string;
+  localitySlug?: string;
+  addressLine: string;
+  pincode: string;
+  phonePrimary: string;
+  phoneWhatsapp: string;
+  websiteUrl: string;
+};
+
+const orNull = (value: string | undefined) => (value && value.trim() !== "" ? value.trim() : null);
+
+function toPayload(input: ListingFormInput) {
+  return {
+    name: orNull(input.name),
+    description: orNull(input.description),
+    categorySlug: orNull(input.categorySlug),
+    localitySlug: orNull(input.localitySlug),
+    addressLine: orNull(input.addressLine),
+    pincode: orNull(input.pincode),
+    phonePrimary: orNull(input.phonePrimary),
+    phoneWhatsapp: orNull(input.phoneWhatsapp),
+    websiteUrl: orNull(input.websiteUrl),
+  };
+}
+
+export const createListing = (input: ListingFormInput) =>
+  authed<ListingDetail>("/api/v1/super-admin/listings", { method: "POST", body: JSON.stringify(toPayload(input)) });
+
+/** The area is fixed after creation — it is part of the public URL — so it is never sent on an edit. */
+export const updateListing = (id: number, input: ListingFormInput) =>
+  authed<ListingDetail>(`/api/v1/super-admin/listings/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(toPayload({ ...input, localitySlug: undefined })),
+  });
+
+// ---------------------------------------------------------------- alerts and the Featured shelf
+/** Writing to an owner. Shared with the admin surface, which holds listings.alert for the same act. */
+export const PERMISSION_LISTINGS_ALERT = "listings.edit";
+
+/** Choosing the homepage Featured shelf. Super-admin only, and the admin role does not hold it. */
+export const PERMISSION_LISTINGS_FEATURE = "listings.feature";
+
+export type ListingAlert = {
+  id: number;
+  reason: string;
+  reasonLabel: string;
+  message: string;
+  sentByName: string;
+  createdAt: string;
+  acknowledgedAt: string | null;
+};
+
+/**
+ * The alerts on a listing, plus the reasons the API accepts.
+ *
+ * `reasons` comes from the API so the dropdown is built from the same list the API validates
+ * against and the database constrains. A reason hard-coded here would be refused at the moment of
+ * sending, after the whole message had been written.
+ */
+export type ListingAlerts = { items: ListingAlert[]; reasons: Record<string, string> };
+
+export const getListingAlerts = (id: number) =>
+  authed<ListingAlerts>(`/api/v1/super-admin/listings/${id}/alerts`);
+
+export const sendListingAlert = (id: number, reason: string, message: string) =>
+  authed<ListingAlert>(`/api/v1/super-admin/listings/${id}/alerts`, {
+    method: "POST",
+    body: json({ reason, message }),
+  });
+
+/** One listing on the homepage Featured shelf. */
+export type FeaturedRow = {
+  id: number;
+  name: string;
+  status: string;
+  url: string | null;
+  featuredAt: string;
+  /** Null when the admin who chose it has since been removed. */
+  featuredBy: string | null;
+  /** The shelf it is on, or null for the default Featured strip. */
+  homepageGroupId: number | null;
+};
+
+/** `remaining` is sent so a full shelf disables the button rather than offering a refused action. */
+export type FeaturedList = { items: FeaturedRow[]; max: number; remaining: number };
+
+export const getFeatured = () => authed<FeaturedList>("/api/v1/super-admin/listings/featured");
+
+/** Featuring one that is already featured moves it to the front, which is the only ordering there is. */
+export const featureListing = (id: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/featured`, { method: "PUT" });
+
+export const unfeatureListing = (id: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/featured`, { method: "DELETE" });
+
+// ---------------------------------------------------------------- homepage groups
+export type HomepageGroup = {
+  id: number;
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  listingCount: number;
+};
+
+/** `maxActive` is the cap the API enforces, so the UI can say so before a save is refused. */
+export type HomepageGroupList = { items: HomepageGroup[]; maxActive: number };
+
+export const getHomepageGroups = () =>
+  authed<HomepageGroupList>("/api/v1/super-admin/homepage-groups");
+
+export const createHomepageGroup = (input: {
+  title: string;
+  subtitle: string;
+  sortOrder: number;
+  isActive: boolean;
+}) => authed<HomepageGroup>("/api/v1/super-admin/homepage-groups", { method: "POST", body: json(input) });
+
+/** The slug never changes: it is how the group is addressed, like a listing's or a post's. */
+export const updateHomepageGroup = (
+  id: number,
+  input: { title: string; subtitle: string; sortOrder: number; isActive: boolean },
+) => authed<void>(`/api/v1/super-admin/homepage-groups/${id}`, { method: "PUT", body: json(input) });
+
+/** Listings in a deleted group stay featured and fall back to the default shelf. */
+export const deleteHomepageGroup = (id: number) =>
+  authed<void>(`/api/v1/super-admin/homepage-groups/${id}`, { method: "DELETE" });
+
+/** Moves a featured listing onto a named shelf. Group 0 means the default shelf. */
+export const featureListingInGroup = (listingId: number, groupId: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${listingId}/featured/group/${groupId}`, { method: "PUT" });
+
+// ---- listings by category, and the people who own them ----------------------------------------
+
+export const PERMISSION_USERS_VIEW = "users.view";
+export const PERMISSION_ADMINS_MANAGE = "admins.manage";
+
+/** One category or subcategory with what is filed under it. `parentSlug` is null at the top level. */
+export type CategoryCount = {
+  id: number;
+  level: number;
+  slug: string;
+  name: string;
+  parentSlug: string | null;
+  parentName: string | null;
+  isActive: boolean;
+  /** Live listings whose primary category this is. */
+  activeCount: number;
+  /** Listings filed here in any status, drafts and suspended ones included. */
+  totalCount: number;
+};
+
+export type AccountRow = {
+  id: number;
+  phoneE164: string;
+  name: string | null;
+  email: string | null;
+  status: string;
+  phoneVerified: boolean;
+  listingCount: number;
+  createdAt: string;
+};
+
+export type AccountPage = {
+  items: AccountRow[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+};
+
+export type AccountListing = {
+  id: number;
+  name: string;
+  slug: string;
+  status: string;
+  localityName: string;
+};
+
+export type AccountDetail = { account: AccountRow; listings: AccountListing[] };
+
+export const getCategoryCounts = () =>
+  authed<CategoryCount[]>("/api/v1/super-admin/category-counts");
+
+/** The listings filed under one category, for the drill-in from a count. */
+export const listListingsInCategory = (category: string, page = 1) => {
+  const query = new URLSearchParams({ category, page: String(page) });
+  return authed<ListingPage>(`/api/v1/super-admin/listings?${query.toString()}`);
+};
+
+export const listAccounts = (options: { q?: string; status?: string; page?: number } = {}) => {
+  const query = new URLSearchParams();
+  if (options.q) query.set("q", options.q);
+  if (options.status) query.set("status", options.status);
+  query.set("page", String(options.page ?? 1));
+  return authed<AccountPage>(`/api/v1/super-admin/accounts?${query.toString()}`);
+};
+
+export const getAccount = (id: number) =>
+  authed<AccountDetail>(`/api/v1/super-admin/accounts/${id}`);
+
+export const setAccountStatus = (id: number, status: "active" | "suspended") =>
+  authed<void>(`/api/v1/super-admin/accounts/${id}/status`, {
+    method: "PUT",
+    body: json({ status }),
+  });
+
+// ---- staff editing a listing's written content -------------------------------------------------
+
+/** A collection with the plan's allowance beside it, so a screen can say why a slot is refused. */
+export type Allowanced<T> = { items: T[]; limit: number; used: number; planName: string };
+
+/**
+ * The links collection, which is the one with no allowance.
+ *
+ * Links became unlimited on every plan in S0029, so the API sends `limit: null` here. It has a type
+ * of its own rather than widening `Allowanced` because FAQs and content sections still have real
+ * numeric limits, and making their screens handle a null that cannot happen would be the wrong
+ * trade.
+ */
+export type UnlimitedAllowanced<T> = {
+  items: T[];
+  /** Null means unlimited, which is every plan today. */
+  limit: number | null;
+  used: number;
+  planName: string;
+};
+
+export type ListingFaq = { id: number; question: string; answer: string; sortOrder: number };
+
+export type ListingContentSection = {
+  id: number;
+  heading: string;
+  body: string;
+  sortOrder: number;
+};
+
+export type ListingLink = {
+  id: number;
+  linkType: string;
+  label: string;
+  url: string;
+  sortOrder: number;
+};
+
+export const getListingFaqs = (id: number) =>
+  authed<Allowanced<ListingFaq>>(`/api/v1/super-admin/listings/${id}/faqs`);
+
+export const addListingFaq = (id: number, question: string, answer: string) =>
+  authed<ListingFaq>(`/api/v1/super-admin/listings/${id}/faqs`, {
+    method: "POST",
+    body: json({ question, answer }),
+  });
+
+export const deleteListingFaq = (id: number, faqId: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/faqs/${faqId}`, { method: "DELETE" });
+
+export const getListingContent = (id: number) =>
+  authed<Allowanced<ListingContentSection>>(`/api/v1/super-admin/listings/${id}/content`);
+
+export const addListingContent = (id: number, heading: string, body: string) =>
+  authed<ListingContentSection>(`/api/v1/super-admin/listings/${id}/content`, {
+    method: "POST",
+    body: json({ heading, body }),
+  });
+
+export const deleteListingContent = (id: number, sectionId: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/content/${sectionId}`, { method: "DELETE" });
+
+export const getListingLinks = (id: number) =>
+  authed<UnlimitedAllowanced<ListingLink>>(`/api/v1/super-admin/listings/${id}/links`);
+
+export const addListingLink = (id: number, linkType: string, label: string, url: string) =>
+  authed<ListingLink>(`/api/v1/super-admin/listings/${id}/links`, {
+    method: "POST",
+    body: json({ linkType, label, url }),
+  });
+
+export const deleteListingLink = (id: number, linkId: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/links/${linkId}`, { method: "DELETE" });
+
+/** The link types `listing_links_type_check` allows, for the picker. */
+export const LINK_TYPES = [
+  "website",
+  "instagram",
+  "facebook",
+  "youtube",
+  "linkedin",
+  "x",
+  "other",
+] as const;
+
+// ---- admin account management ------------------------------------------------------------------
+// The Admin Accounts screen (S0028). Creating, editing, resetting a password and ending sessions;
+// roles, status and reset-MFA are above, unchanged.
+//
+// A password only ever travels one way: up, in the body of a request. The one exception is the
+// temporary password the API echoes back when it is set, so it can be handed to the person once.
+// Nothing here stores it, and no response ever carries a hash.
+
+export type AdminSummary = {
+  total: number;
+  active: number;
+  superAdmins: number;
+  disabled: number;
+};
+
+export type AdminRow = {
+  id: number;
+  email: string;
+  displayName: string;
+  status: string;
+  roles: string[];
+  mfaEnrolled: boolean;
+  unusedRecoveryCodes: number;
+  mustChangePassword: boolean;
+  locked: boolean;
+  lastLoginAt: string | null;
+  passwordChangedAt: string | null;
+  createdAt: string;
+};
+
+export type AdminPage = {
+  items: AdminRow[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+};
+
+export type AdminSession = {
+  createdAt: string;
+  expiresAt: string;
+  revoked: boolean;
+  ip: string | null;
+};
+
+export type AdminDetail = {
+  account: AdminRow;
+  activeSessions: number;
+  lockedUntil: string | null;
+  failedLoginCount: number;
+  invitedByName: string | null;
+  recentSessions: AdminSession[];
+};
+
+export type AdminFilters = {
+  search?: string;
+  role?: string;
+  status?: string;
+  sort?: string;
+  page?: number;
+};
+
+export const getAdminSummary = () => authed<AdminSummary>("/api/v1/super-admin/admins/summary");
+
+export function listAdminPage(filters: AdminFilters = {}) {
+  const query = new URLSearchParams();
+  if (filters.search) query.set("search", filters.search);
+  if (filters.role && filters.role !== "all") query.set("role", filters.role);
+  if (filters.status && filters.status !== "all") query.set("status", filters.status);
+  if (filters.sort) query.set("sort", filters.sort);
+  if (filters.page && filters.page > 1) query.set("page", String(filters.page));
+  const suffix = query.toString();
+  return authed<AdminPage>(`/api/v1/super-admin/admins/page${suffix ? `?${suffix}` : ""}`);
+}
+
+export const getAdminDetail = (id: number) => authed<AdminDetail>(`/api/v1/super-admin/admins/${id}`);
+
+/** The response carries the temporary password once. Show it, then forget it. */
+export const createAdmin = (input: {
+  email: string;
+  displayName: string;
+  password: string;
+  confirmPassword: string;
+  role: string;
+}) => authed<{ id: number; temporaryPassword: string }>("/api/v1/super-admin/admins", {
+  method: "POST",
+  body: json(input),
+});
+
+export const editAdmin = (id: number, input: { email: string; displayName: string }) =>
+  authed<void>(`/api/v1/super-admin/admins/${id}`, { method: "PUT", body: json(input) });
+
+export const resetAdminPassword = (id: number, input: { password: string; confirmPassword: string }) =>
+  authed<{ id: number; temporaryPassword: string }>(`/api/v1/super-admin/admins/${id}/password`, {
+    method: "POST",
+    body: json(input),
+  });
+
+export const revokeAdminSessions = (id: number) =>
+  authed<void>(`/api/v1/super-admin/admins/${id}/revoke-sessions`, { method: "POST" });
+
+// ---- your own password -------------------------------------------------------------------------
+// Mounted on both staff surfaces, because a session carries one audience or the other. Neither the
+// current nor the new password is stored anywhere on this side; they go straight up in the body.
+
+export type PasswordState = { mustChangePassword: boolean };
+
+export const getPasswordState = () => authed<PasswordState>("/api/v1/super-admin/me/password");
+
+export const changeMyPassword = (input: {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}) => authed<PasswordState>("/api/v1/super-admin/me/password", { method: "POST", body: json(input) });
+
+// ---- subscriptions -----------------------------------------------------------------------------
+/**
+ * Who is paying, what for, and until when.
+ *
+ * Read-only, because the API is: there is no endpoint to grant a plan, extend a period, change a
+ * price or refund a payment. Each of those is money, and nothing in this project changes payment
+ * behaviour without the owner's say-so. `canWrite` comes back false for that reason, and the screen
+ * says so in one place rather than drawing buttons that would be refused.
+ */
+export const PERMISSION_PLANS_MANAGE = "plans.manage";
+
+export type SubscriptionRow = {
+  listingId: number;
+  listingName: string;
+  listingStatus: string;
+  localityName: string;
+  ownerPhone: string | null;
+  /** What is in force now: 'free' the moment a period lapses, worked out against the clock. */
+  effectivePlanSlug: string;
+  effectivePlanName: string;
+  verified: boolean;
+  paidUntil: string | null;
+  /** Whole days left, negative once past, null when nothing was ever bought. */
+  daysRemaining: number | null;
+  /** What was last bought, which is what lets a lapsed listing say which plan it had. */
+  subscribedPlanSlug: string;
+  lastPaymentAt: string | null;
+  lastPaymentStatus: string | null;
+  lastPaymentPaise: number | null;
+  /** The provider's reference, for reconciliation. An identifier, not a credential. */
+  lastPaymentReference: string | null;
+
+  /**
+   * How the period in force came about: `payment` or `complimentary` (S0033). Null when there is
+   * none.
+   *
+   * This is what keeps a gift from being read as revenue. A complimentary period grants exactly
+   * what a paid one grants -- the entitlements view does not care how a subscription arrived -- so
+   * without this the two are indistinguishable in any report.
+   */
+  source: "payment" | "complimentary" | null;
+  /** Why it was granted, for a complimentary period. */
+  grantReason: string | null;
+  /** Who granted it. Null when that admin account has since been removed. */
+  grantedBy: string | null;
+  /** The listing's public page, so an action can refresh what it may show. Null without a category. */
+  url: string | null;
+};
+
+export type SubscriptionSummary = {
+  listings: number;
+  verified: number;
+  expiring: number;
+  lapsed: number;
+  neverPaid: number;
+  paidPayments: number;
+  paidPaiseAllTime: number;
+  paidPaiseLast30Days: number;
+  refundedPayments: number;
+  failedPayments: number;
+  /** Periods in force that nobody paid for. Counted apart from `verified` deliberately. */
+  complimentary: number;
+};
+
+export type PlanRow = {
+  slug: string;
+  name: string;
+  pricePaise: number;
+  photoLimit: number;
+  videoLimit: number;
+  logoLimit: number;
+  faqLimit: number;
+  contentSectionLimit: number;
+  grantsVerifiedBadge: boolean;
+  mediaLimitsConfirmed: boolean;
+  isActive: boolean;
+  listingsOnPlan: number;
+};
+
+export type SubscriptionsPage = {
+  items: SubscriptionRow[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  state: string;
+  summary: SubscriptionSummary;
+  plans: PlanRow[];
+  canWrite: boolean;
+};
+
+export const listSubscriptions = (input: { state?: string; page?: number }) => {
+  const query = new URLSearchParams();
+  if (input.state) query.set("state", input.state);
+  if (input.page && input.page > 1) query.set("page", String(input.page));
+  const suffix = query.toString();
+  return authed<SubscriptionsPage>("/api/v1/super-admin/subscriptions" + (suffix ? "?" + suffix : ""));
+};
+
+/**
+ * Granting, extending, moving and ending a period by hand (S0033).
+ *
+ * Every one of these needs a reason, which is stored on the subscription and read months later.
+ * None of them writes a payment record: a complimentary period is a subscription with no payment
+ * behind it, and `source` says so. Ending a *paid* period is refused by the API -- that would be a
+ * refund, which is a Razorpay operation this project does not perform.
+ */
+export const grantSubscription = (
+  listingId: number,
+  input: { planSlug: string; months: number; reason: string },
+) =>
+  authed<void>("/api/v1/super-admin/subscriptions/" + listingId + "/grant", {
+    method: "POST",
+    body: json(input),
+  });
+
+export const extendSubscription = (listingId: number, input: { months: number; reason: string }) =>
+  authed<void>("/api/v1/super-admin/subscriptions/" + listingId + "/extend", {
+    method: "POST",
+    body: json(input),
+  });
+
+export const changeSubscriptionPlan = (
+  listingId: number,
+  input: { planSlug: string; reason: string },
+) =>
+  authed<void>("/api/v1/super-admin/subscriptions/" + listingId + "/plan", {
+    method: "POST",
+    body: json(input),
+  });
+
+export const revokeSubscription = (listingId: number, input: { reason: string }) =>
+  authed<void>("/api/v1/super-admin/subscriptions/" + listingId + "/revoke", {
+    method: "POST",
+    body: json(input),
+  });
+
+/** Paise to rupees, the way the pricing page does it: no paise are ever shown. */
+export const rupees = (paise: number) => "₹" + Math.round(paise / 100).toLocaleString("en-IN");

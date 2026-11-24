@@ -1,0 +1,726 @@
+import { redirect } from "next/navigation";
+import { readTokens } from "./session";
+import { API_BASE_URL } from "./api-base";
+import { json, send, toFailure, type ApiResult } from "./api-call";
+import type { SessionTokens } from "./session-cookies";
+
+// Server-side only. The browser never calls the API: server components and server actions do,
+// attaching the owner's token from the httpOnly cookie.
+//
+// Favourites and reviews are NOT here. They belong to a customer, not to a business owner, and
+// live in customer-api.ts against /api/v1/customer.
+export type OwnerListing = {
+  id: number;
+  slug: string;
+  name: string;
+  description: string | null;
+  addressLine: string | null;
+  pincode: string | null;
+  phonePrimary: string;
+  phoneWhatsapp: string | null;
+  websiteUrl: string | null;
+  latitude: number;
+  longitude: number;
+  citySlug: string;
+  localitySlug: string;
+  localityName: string;
+  categorySlug: string;
+  categoryName: string;
+  status: string;
+  /** Why a reviewer rejected it. Shown to the owner so they know what to fix. */
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  url: string;
+
+  /**
+   * The plan this one listing is on. Each listing is paid for separately, so a user with three
+   * businesses can hold a Verified plan on two and leave the third Free — which is why this is on
+   * the listing and not on the account.
+   */
+  planSlug: string;
+  planName: string;
+  verified: boolean;
+  paidUntil: string | null;
+
+  /** Staff requests to correct something that the owner has not marked read yet. */
+  openAlerts: number;
+
+  /**
+   * The owner's edit to this listing, waiting to go live (S0034). Null when there is none.
+   *
+   * Everything above is what the public sees. The edit is a listing of its own -- a complete copy,
+   * with its own photos, opening hours, questions and links -- and `listingId` is the one the
+   * editor opens. Saving a published listing no longer takes it off the site; the copy is reviewed
+   * and published in one go.
+   */
+  pendingChanges?: PendingChanges | null;
+
+  /**
+   * The published listing this row is a staged copy of, or null for an ordinary listing.
+   *
+   * Set on the copy itself, so a screen handed one knows it is looking at a proposal: the editor
+   * says so, Submit sends it for review, and nothing it contains is public.
+   */
+  stagedForListingId?: number | null;
+
+  /**
+   * True for a new listing that has been started and never saved (S0034).
+   *
+   * It exists so photos, opening times and questions -- all of which belong to a listing -- can be
+   * added before anything is saved. It is kept out of the five-listing limit, and the first save
+   * clears it.
+   */
+  isPlaceholder?: boolean;
+};
+
+/** An edit to a published listing, held aside until it is approved (S0034). */
+export type PendingChanges = {
+  /** The staged copy's own listing id: what the editor opens. */
+  listingId: number;
+  /** `draft` saved privately, `pending_review` in the queue, `rejected` with a note to read. */
+  status: "draft" | "pending_review" | "rejected";
+  /** Why a moderator refused it. The owner reads this and changes something. */
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  updatedAt: string;
+};
+
+/** What the owner's screens say about a staged edit, in one place so they cannot disagree. */
+export function describePendingChanges(pending: PendingChanges): { label: string; help: string } {
+  switch (pending.status) {
+    case "pending_review":
+      return {
+        label: "Changes in review",
+        help: "We are checking every section you changed. Your listing stays on the site exactly as it is until they are approved.",
+      };
+    case "rejected":
+      return {
+        label: "Changes need work",
+        help: "We could not publish these changes. Your listing is still on the site as it was; change what you need to and send it again.",
+      };
+    default:
+      return {
+        label: "Unsent changes",
+        help: "Your changes are saved in a copy only you can see, across every section. Your listing is on the site as it was. Press Submit when you want us to review them.",
+      };
+  }
+}
+
+/** A staff request to correct something on a listing. */
+export type ListingAlert = {
+  id: number;
+  reason: string;
+  reasonLabel: string;
+  message: string;
+  sentByName: string;
+  createdAt: string;
+  acknowledgedAt: string | null;
+};
+
+/** `needsOnboarding` is the API's own rule (an owner with no name has not registered yet), not ours. */
+export type OwnerProfile = {
+  id: number;
+  phone: string;
+  name: string | null;
+  email: string | null;
+  needsOnboarding: boolean;
+};
+
+/**
+ * The dashboard's figures. Every number is counted from the owner's own rows; there is deliberately
+ * nothing here about views, leads or ratings, because no table records them.
+ */
+export type OwnerOverview = {
+  listings: {
+    total: number;
+    active: number;
+    pendingReview: number;
+    draft: number;
+    rejected: number;
+    suspended: number;
+  };
+  profile: {
+    completed: number;
+    total: number;
+    steps: { key: string; label: string; done: boolean }[];
+  };
+};
+
+/** What the one-time registration form sends. */
+export type OnboardingInput = {
+  name: string;
+  email: string;
+  businessName: string;
+  localitySlug: string;
+  categorySlug: string;
+};
+
+/** `created` is false when the request was a repeat and the account already existed. */
+export type OnboardingResult = { name: string; email: string; listingId: number | null; created: boolean };
+
+/** What the listing form sends. The API trims and validates everything again. */
+export type ListingFormInput = {
+  name: string;
+  description: string;
+  categorySlug: string;
+  localitySlug?: string;
+  addressLine: string;
+  pincode: string;
+  phonePrimary: string;
+  phoneWhatsapp: string;
+  websiteUrl: string;
+  /** True when the owner pressed Submit. Absent or false is Save Changes. */
+  submitForReview?: boolean;
+};
+
+// The HTTP helper and the result types live in api-call.ts, shared with customer-api.ts.
+// Re-exported here because many pages already import them from this module.
+export type { ApiFailure, ApiResult } from "./api-call";
+
+/** Calls an owner endpoint with the signed-in owner's token. No token or a rejected token sends the person to sign in again. */
+async function authed<T>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
+  const { access } = await readTokens();
+  if (!access) redirect("/login/reset");
+  const result = await send<T>(path, init, access);
+  if (!result.ok && result.status === 401) redirect("/login/reset");
+  return result;
+}
+
+const orNull = (value: string | undefined) => (value && value.trim() !== "" ? value.trim() : null);
+
+function toPayload(input: ListingFormInput) {
+  return {
+    name: orNull(input.name),
+    description: orNull(input.description),
+    categorySlug: orNull(input.categorySlug),
+    localitySlug: orNull(input.localitySlug),
+    addressLine: orNull(input.addressLine),
+    pincode: orNull(input.pincode),
+    phonePrimary: orNull(input.phonePrimary),
+    phoneWhatsapp: orNull(input.phoneWhatsapp),
+    websiteUrl: orNull(input.websiteUrl),
+    /* Which button was pressed. The API creates a draft and leaves an existing listing where
+       it is unless this is true, so omitting it is the safe default rather than a silent
+       submission. */
+    submitForReview: input.submitForReview === true,
+  };
+}
+
+// ---- sign in (no token needed)
+export const requestOtp = (phone: string) =>
+  send<{ expiresInSeconds: number; resendAfterSeconds: number }>("/api/v1/auth/owner/otp/request", {
+    method: "POST",
+    body: json({ phone }),
+  });
+
+export const verifyOtp = (phone: string, code: string) =>
+  send<SessionTokens>("/api/v1/auth/owner/otp/verify", { method: "POST", body: json({ phone, code }) });
+
+export const logoutSession = (refreshToken: string) =>
+  send<void>("/api/v1/auth/owner/logout", { method: "POST", body: json({ refreshToken }) });
+
+// ---- signed-in owner
+export const getMe = () => authed<OwnerProfile>("/api/v1/me");
+
+/**
+ * The signed-in owner, or null when nobody is signed in.
+ *
+ * `getMe` above redirects to sign-in when there is no usable token, which is right on an owner
+ * page and wrong in the site header: every public page would bounce a logged-out visitor to the
+ * login screen. This one answers the question instead of acting on it, and never throws — a header
+ * must render even when the API is down, so an unreachable API reads as "signed out" rather than
+ * taking the whole page with it.
+ */
+export async function getMeIfSignedIn(): Promise<OwnerProfile | null> {
+  const { access } = await readTokens();
+  if (!access) return null;
+  const result = await send<OwnerProfile>("/api/v1/me", {}, access);
+  return result.ok ? result.data : null;
+}
+
+/**
+ * Reads the profile with a token passed in directly, for the moment just after sign-in when the
+ * cookie has been set but we would rather not depend on reading back what we only just wrote.
+ */
+export const getMeWithToken = (accessToken: string) => send<OwnerProfile>("/api/v1/me", {}, accessToken);
+
+/**
+ * What came back from asking for an area or a category that is not in the list (S0032).
+ *
+ * `pending` means it is now in the staff queue. `already_exists` means the directory has it under
+ * `existingName` and nothing was stored -- which is the useful answer, not a failure.
+ */
+export type SuggestionResult = {
+  id: number | null;
+  kind: "locality" | "category";
+  suggestedName: string;
+  status: "pending" | "already_exists";
+  existingName: string | null;
+  /** True when somebody had already asked for this. The same answer, not a second request. */
+  alreadyRequested: boolean;
+};
+
+/**
+ * Records a request for an area or a category that does not exist yet.
+ *
+ * Nothing public is created by this: an area decides a listing's web address and a category decides
+ * where it is filed, so both are added by a person through the admin screens. What this changes is
+ * that the request is in a queue instead of in an email somebody may not have sent.
+ */
+export const suggestTaxonomy = (input: {
+  kind: "locality" | "category";
+  name: string;
+  listingId?: number;
+}) =>
+  authed<SuggestionResult>("/api/v1/me/taxonomy-suggestions", { method: "POST", body: json(input) });
+
+export const onboard = (input: OnboardingInput) =>
+  authed<OnboardingResult>("/api/v1/me/onboarding", { method: "POST", body: json(input) });
+/** One customer enquiry as its owner sees it. The phone is private customer data. */
+export type OwnerEnquiry = {
+  id: number;
+  listingId: number;
+  listingName: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  message: string;
+  status: string;
+  createdAt: string;
+};
+
+export type OwnerEnquiryPage = {
+  items: OwnerEnquiry[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  /** Unread across every listing, not just this page. */
+  newCount: number;
+};
+
+export const getOverview = () => authed<OwnerOverview>("/api/v1/me/overview");
+
+export const updateProfile = (input: { name: string; email: string }) =>
+  authed<{ phone: string; name: string; email: string }>("/api/v1/me/profile", { method: "PUT", body: json(input) });
+
+export const listEnquiries = (options: { status?: string; page?: number } = {}) => {
+  const query = new URLSearchParams();
+  if (options.status) query.set('status', options.status);
+  if (options.page && options.page > 1) query.set('page', String(options.page));
+  const suffix = query.toString();
+  return authed<OwnerEnquiryPage>('/api/v1/me/enquiries' + (suffix ? '?' + suffix : ''));
+};
+
+export const setEnquiryStatus = (id: number, status: string) =>
+  authed<void>('/api/v1/me/enquiries/' + id + '/status', { method: 'PUT', body: json({ status }) });
+
+export const listMyListings = () => authed<OwnerListing[]>("/api/v1/me/listings");
+export const getMyListing = (id: number) => authed<OwnerListing>(`/api/v1/me/listings/${id}`);
+export const createListing = (input: ListingFormInput) =>
+  authed<OwnerListing>("/api/v1/me/listings", { method: "POST", body: json(toPayload(input)) });
+/* The area goes with the save now. It used to be stripped here, because an existing listing's
+   area was fixed and sending it could only confuse the request. A new listing is started as a
+   draft before its owner has said where it is (S0034), so the area has to be changeable for as
+   long as no moderator has seen it -- the API decides that, and refuses the change on anything
+   else, so this call sends what the form holds and lets it answer. */
+export const updateListing = (id: number, input: ListingFormInput) =>
+  authed<OwnerListing>(`/api/v1/me/listings/${id}`, { method: "PUT", body: json(toPayload(input)) });
+/* The /submit endpoint is still there and still serves an older client; nothing on this site
+   calls it, because Submit is a button on the listing form now and goes through the same
+   create/update call as Save with the intent set. */
+
+/**
+ * Takes a copy of a published listing for its owner to edit (S0034).
+ *
+ * The copy includes every section -- photos, opening hours, questions, content, amenities, links --
+ * so the whole listing is edited and reviewed together, and the published one keeps serving every
+ * part of itself in the meantime. Returns the copy, whose `id` is what the editor opens.
+ *
+ * Idempotent: called twice, it returns the copy that already exists.
+ */
+export const startPendingChanges = (id: number) =>
+  authed<OwnerListing>(`/api/v1/me/listings/${id}/pending-changes`, { method: "POST" });
+
+/**
+ * Throws away a staged edit, so the editor shows the published version again. Takes the published
+ * listing's id, because that is what the owner is looking at.
+ */
+export const discardPendingChanges = (id: number) =>
+  authed<OwnerListing>(`/api/v1/me/listings/${id}/pending-changes`, { method: "DELETE" });
+
+/**
+ * The owner's unsaved new listing, created if they do not have one (S0034).
+ *
+ * This is what lets somebody fill all five sections of a new business before saving anything: a
+ * photo, an opening time and a question all belong to a listing, so the listing exists from the
+ * moment they press Add. It is a draft, so nobody else can see it, and pressing Add twice returns
+ * the same one rather than leaving a trail of empty drafts.
+ */
+export const startNewListing = () =>
+  authed<OwnerListing>("/api/v1/me/listings/placeholder", { method: "POST" });
+
+export const listListingAlerts = (id: number) => authed<ListingAlert[]>(`/api/v1/me/listings/${id}/alerts`);
+export const acknowledgeListingAlert = (id: number, alertId: number) =>
+  authed<void>(`/api/v1/me/listings/${id}/alerts/${alertId}/acknowledge`, { method: "POST" });
+
+/** One photo, logo or video on a listing. `url` is the address the browser loads the file from. */
+export type ListingMediaItem = {
+  id: number;
+  kind: "logo" | "photo" | "video";
+  url: string;
+  contentType: string;
+  byteSize: number;
+  width: number | null;
+  height: number | null;
+  sortOrder: number;
+  /** Hidden after a downgrade: kept, but not shown on the public page (decision D10). */
+  isHidden: boolean;
+  createdAt: string;
+};
+
+/**
+ * What the listing's plan allows and what it has used.
+ * `limitsConfirmed` is false while the per-tier allowances are still provisional, and the screen
+ * says so rather than presenting an unconfirmed number as a promise.
+ */
+export type ListingMediaAllowance = {
+  planSlug: string;
+  planName: string;
+  photoLimit: number;
+  videoLimit: number;
+  logoLimit: number;
+  photosUsed: number;
+  videosUsed: number;
+  logosUsed: number;
+  limitsConfirmed: boolean;
+  uploadsAvailable: boolean;
+};
+
+export type ListingMedia = { allowance: ListingMediaAllowance; items: ListingMediaItem[] };
+
+export const getListingMedia = (id: number) => authed<ListingMedia>(`/api/v1/me/listings/${id}/media`);
+
+/** Moves one photo one place earlier or later within its own kind. */
+export const moveListingMedia = (id: number, mediaId: number, direction: "up" | "down") =>
+  authed<void>(`/api/v1/me/listings/${id}/media/${mediaId}/move?direction=${direction}`, { method: "POST" });
+
+export const deleteListingMedia = (id: number, mediaId: number) =>
+  authed<void>(`/api/v1/me/listings/${id}/media/${mediaId}`, { method: "DELETE" });
+
+/** One website or social link on a listing. */
+export type ListingLinkItem = {
+  id: number;
+  linkType: ListingLinkType;
+  /** As stored: the owner's own name on a paid listing, the position on a free one. */
+  label: string;
+  /**
+   * What a visitor sees — the stored name while the plan is in force, `Link 1`, `Link 2`, … while
+   * it is not. Optional because an API deployed before S0029 does not send it; fall back to
+   * `label`, which is what that API was publishing anyway.
+   */
+  displayLabel?: string;
+  url: string;
+  sortOrder: number;
+};
+
+export type ListingLinkType =
+  | "website"
+  | "instagram"
+  | "facebook"
+  | "youtube"
+  | "linkedin"
+  | "x"
+  | "other";
+
+/**
+ * What this listing may do with links right now.
+ *
+ * Since S0029 every plan may add as many links as it likes, so `limit` is `null` — "no limit" is a
+ * state this side has to handle rather than a number it can print. What the paid plan buys is
+ * `canNameLinks`: a free listing's links are named after their position by the API, and a Verified
+ * one's are the owner's own words.
+ *
+ * Both come from the API, which works them out from the subscription period against the clock — so
+ * a lapsed listing reports `canNameLinks: false` without anything on this side having to reason
+ * about expiry. `paidUntil` is what lets the screen say when it runs out.
+ */
+export type ListingLinkAllowance = {
+  planSlug: string;
+  planName: string;
+  /**
+   * Legacy, and still a number. Before S0029 this was the allowance; it is kept so that a website
+   * build from before this change keeps rendering what it always did during a rollout. Read
+   * `unlimited` instead.
+   */
+  limit: number;
+  /**
+   * Whether there is no cap at all. Optional because an API deployed before S0029 does not send it,
+   * and in that case there genuinely is a cap — so `undefined` must read as `false`, not as
+   * "probably unlimited".
+   */
+  unlimited?: boolean;
+  used: number;
+  verified: boolean;
+  /**
+   * Whether this listing may choose its own link names — the "Make your own field" feature.
+   * Optional for the same reason: against an older API it is absent, and the honest fallback is
+   * `verified`, which is what that API used to decide the same thing.
+   */
+  canNameLinks?: boolean;
+  paidUntil: string | null;
+};
+
+export type ListingLinks = { allowance: ListingLinkAllowance; items: ListingLinkItem[] };
+
+export const getListingLinks = (id: number) =>
+  authed<ListingLinks>(`/api/v1/me/listings/${id}/links`);
+
+/**
+ * `label` is optional because a free listing has no label field to fill in: the API names the link
+ * after its position instead. Sending one from a free listing is not an error, it is simply
+ * ignored, so the form can leave it out rather than inventing a value.
+ */
+export const addListingLink = (
+  id: number,
+  link: { linkType: string; label?: string; url: string },
+) =>
+  authed<ListingLinkItem>(`/api/v1/me/listings/${id}/links`, {
+    method: "POST",
+    body: json(link),
+  });
+
+/**
+ * Renames a link the listing already has. Only the label changes — the API will not let this move,
+ * repoint or retype a link — and it refuses with 402 unless the listing may name its own links.
+ */
+export const renameListingLink = (id: number, linkId: number, label: string) =>
+  authed<ListingLinkItem>(`/api/v1/me/listings/${id}/links/${linkId}`, {
+    method: "PUT",
+    body: json({ label }),
+  });
+
+export const deleteListingLink = (id: number, linkId: number) =>
+  authed<void>(`/api/v1/me/listings/${id}/links/${linkId}`, { method: "DELETE" });
+
+/** The paid plan as the database has it. The price is in paise, so Rs 399 arrives as 39900. */
+export type PaidPlan = {
+  slug: string;
+  name: string;
+  pricePaise: number;
+  photoLimit: number;
+  videoLimit: number;
+  /** Legacy: the old link allowance. Kept for websites deployed before S0029; read `canNameLinks`. */
+  linkLimit?: number;
+  /**
+   * Whether the plan lets an owner name their own links. Links themselves are unlimited. Optional
+   * because an API from before S0029 does not send it; the fallback is the plan being a paid one.
+   */
+  canNameLinks?: boolean;
+  periodMonths: number;
+};
+
+/**
+ * What this listing has, and what it could buy.
+ *
+ * `planSlug` is what is in force right now — it reads `free` the moment a period lapses, with no
+ * job having run — while `subscribedPlanSlug` remembers what was last bought, which is what lets
+ * the screen say "your Verified plan ended on the 3rd" instead of silently showing less.
+ *
+ * `paymentsAvailable` is false when no payment provider is configured. The plan and its price are
+ * still shown; only the pay button is not, so nobody is sent into a checkout that cannot finish.
+ */
+export type ListingSubscription = {
+  planSlug: string;
+  planName: string;
+  verified: boolean;
+  paidUntil: string | null;
+  subscribedPlanSlug: string;
+  paidPlan: PaidPlan | null;
+  paymentsAvailable: boolean;
+};
+
+export const getListingSubscription = (id: number) =>
+  authed<ListingSubscription>(`/api/v1/me/listings/${id}/subscription`);
+
+/** One row per listing on the dashboard's plans screen. */
+export type SubscriptionSummary = {
+  listingId: number;
+  listingName: string;
+  listingStatus: string;
+  planSlug: string;
+  planName: string;
+  verified: boolean;
+  paidUntil: string | null;
+  subscribedPlanSlug: string;
+};
+
+export type Subscriptions = {
+  items: SubscriptionSummary[];
+  paidPlan: PaidPlan | null;
+  paymentsAvailable: boolean;
+};
+
+/** Every listing's plan in one request, rather than one request per listing. */
+export const getSubscriptions = () => authed<Subscriptions>("/api/v1/me/subscriptions");
+
+/** What the checkout needs. `keyId` is Razorpay's publishable key and authorises nothing on its own. */
+export type PaymentOrder = {
+  orderId: string;
+  amountPaise: number;
+  currency: string;
+  keyId: string;
+  planName: string;
+  businessName: string;
+};
+
+export const startSubscriptionPayment = (id: number) =>
+  authed<PaymentOrder>(`/api/v1/me/listings/${id}/subscription/order`, { method: "POST" });
+
+export type PaymentConfirmation = {
+  planSlug: string;
+  paidUntil: string | null;
+  /** True when this payment had already been applied — a refreshed page, or the webhook got here first. */
+  alreadyApplied: boolean;
+};
+
+/**
+ * Hands the checkout's signed result to the API, which is the only side that can verify it: the key
+ * secret never leaves the server, so nothing here can decide a payment was real.
+ */
+export const confirmSubscriptionPayment = (
+  id: number,
+  result: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
+) =>
+  authed<PaymentConfirmation>(`/api/v1/me/listings/${id}/subscription/verify`, {
+    method: "POST",
+    body: json(result),
+  });
+
+/**
+ * Sends the file to the API. Written out rather than going through `send`, because that sets a JSON
+ * content type: a multipart body must keep the boundary fetch generates for it.
+ */
+export async function uploadListingMedia(
+  id: number,
+  kind: "logo" | "photo" | "video",
+  file: File,
+): Promise<ApiResult<ListingMediaItem>> {
+  const { access } = await readTokens();
+  if (!access) redirect("/login/reset");
+
+  const body = new FormData();
+  body.set("kind", kind);
+  body.set("file", file);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/me/listings/${id}/media`, {
+      method: "POST",
+      headers: { Accept: "application/json", Authorization: `Bearer ${access}` },
+      body,
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, status: 0, message: "We could not reach the server. Please try again in a moment.", fieldErrors: {} };
+  }
+
+  if (response.status === 401) redirect("/login/reset");
+  if (!response.ok) return toFailure(response);
+  return { ok: true, data: (await response.json()) as ListingMediaItem };
+}
+
+/** Plain-language status for the owner. */
+export function describeStatus(status: string): { label: string; tone: "grey" | "amber" | "green" | "red"; help: string } {
+  switch (status) {
+    case "draft":
+      return { label: "Draft", tone: "grey", help: "Only you can see this. Add the address and a description, and saving will send it for review." };
+    case "pending_review":
+      return { label: "In review", tone: "amber", help: "We are checking your listing. It will appear on the site once approved." };
+    case "active":
+      return { label: "Live", tone: "green", help: "Visible to everyone on the site. Editing it sends it back for review, so it comes off the site until we approve the change." };
+    case "rejected":
+      return { label: "Needs changes", tone: "red", help: "We could not publish it as it is. Make the change below and save; that sends it back to us." };
+    case "suspended":
+      return { label: "Suspended", tone: "red", help: "This listing is hidden. Please contact support." };
+    default:
+      return { label: status, tone: "grey", help: "" };
+  }
+}
+
+// ---------------------------------------------------------------- opening hours
+/** `dayOfWeek` is 0 for Monday through 6 for Sunday; times are "HH:mm" in Hyderabad. */
+export type OpeningInterval = { dayOfWeek: number; opens: string; closes: string };
+
+export type OpeningWeek = { intervals: OpeningInterval[] };
+
+export const getOpeningHours = (id: number) =>
+  authed<OpeningWeek>(`/api/v1/me/listings/${id}/hours`);
+
+/** The whole week replaces what was there: hours are edited as a week, not a row at a time. */
+export const saveOpeningHours = (id: number, intervals: OpeningInterval[]) =>
+  authed<OpeningWeek>(`/api/v1/me/listings/${id}/hours`, {
+    method: "PUT",
+    body: json({ intervals }),
+  });
+
+// ---------------------------------------------------------------- FAQs and content sections
+export type ListingFaq = { id: number; question: string; answer: string; sortOrder: number };
+
+export type ListingContentSection = { id: number; heading: string; body: string; sortOrder: number };
+
+/**
+ * `limit` is what the current plan allows and `used` how many exist — including any over the
+ * allowance, which are kept and hidden rather than deleted when a plan lapses.
+ */
+export type OwnerCollection<T> = { items: T[]; limit: number; used: number; planName: string };
+
+export const getListingFaqs = (id: number) =>
+  authed<OwnerCollection<ListingFaq>>(`/api/v1/me/listings/${id}/faqs`);
+
+export const addListingFaq = (id: number, question: string, answer: string) =>
+  authed<ListingFaq>(`/api/v1/me/listings/${id}/faqs`, {
+    method: "POST",
+    body: json({ question, answer }),
+  });
+
+export const deleteListingFaq = (id: number, faqId: number) =>
+  authed<void>(`/api/v1/me/listings/${id}/faqs/${faqId}`, { method: "DELETE" });
+
+export const getListingContent = (id: number) =>
+  authed<OwnerCollection<ListingContentSection>>(`/api/v1/me/listings/${id}/content`);
+
+export const addListingContent = (id: number, heading: string, body: string) =>
+  authed<ListingContentSection>(`/api/v1/me/listings/${id}/content`, {
+    method: "POST",
+    body: json({ heading, body }),
+  });
+
+export const deleteListingContent = (id: number, sectionId: number) =>
+  authed<void>(`/api/v1/me/listings/${id}/content/${sectionId}`, { method: "DELETE" });
+
+// ---------------------------------------------------------------- offerings, languages, amenities
+export type ListingAttribute = { id: number; kind: string; label: string; sortOrder: number };
+
+/**
+ * The three lists, plus what to call each and what to suggest. The kinds and suggestions come from
+ * the API so the form offers exactly what the database will accept.
+ */
+export type ListingAttributes = {
+  items: ListingAttribute[];
+  kinds: Record<string, string>;
+  suggestions: Record<string, string[]>;
+  maxPerKind: number;
+};
+
+export const getListingAttributes = (id: number) =>
+  authed<ListingAttributes>(`/api/v1/me/listings/${id}/attributes`);
+
+export const addListingAttribute = (id: number, kind: string, label: string) =>
+  authed<ListingAttribute>(`/api/v1/me/listings/${id}/attributes`, {
+    method: "POST",
+    body: json({ kind, label }),
+  });
+
+export const deleteListingAttribute = (id: number, attributeId: number) =>
+  authed<void>(`/api/v1/me/listings/${id}/attributes/${attributeId}`, { method: "DELETE" });

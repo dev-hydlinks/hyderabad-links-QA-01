@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+/*
+ * The same brand colours as the public site, and now actually the same values.
+ *
+ * These were Tailwind's teal-700 (#0f766e) while the public site used #05677d, so a comment saying
+ * "same brand colours" was describing an intention rather than a fact: the panels and the site
+ * were visibly different greens side by side. The palette below is the one the public site and the
+ * original Hyderabad Links both use, so the three applications read as one product.
+ */
+@theme {
+  --color-brand-50: #f2fafb;
+  --color-brand-100: #d9eef1;
+  --color-brand-200: #b7dde3;
+  --color-brand-700: #05677d; /* primary teal: buttons, links, headings */
+  --color-brand-800: #004b5d;
+  --color-brand-900: #00343f;
+
+  /* Mulish for everything, as the original site used. The staff panels do not use Capriola:
+     a display face belongs on a marketing page, not on a screen somebody works in all day. */
+  --font-sans: var(--font-mulish), "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+}
+
+/*
+ * The working surface.
+ *
+ * The original's admin sat on a light grey with white cards floating on it, which is what makes a
+ * dense table readable: the card edge does the separating, so the table itself needs no heavy
+ * borders. Ours was white on white, and every panel ran into the next.
+ *
+ * Set on `body` rather than on each page so a screen added later gets it without being told.
+ */
+body {
+  background: #f4f6f8;
+  color: #2b3a40;
+}
+
+/* Page headings, the original's `page-title-box`: one size, one weight, everywhere. */
+main h1 {
+  font-weight: 900;
+  color: var(--color-brand-900);
+}
+
+/*
+ * A screen that stands on its own -- the error, not-found and global-error boundaries -- is one
+ * white card on that grey, which is the original admin's shape.
+ *
+ * `:not(.page-content)` is what keeps it to those. The Minia shell's working surface is now a
+ * <main> too (it had no landmark at all, which an accessibility pass reported), and it is the grey
+ * the theme's own panels float on: given this card it would have gained a white box and a margin
+ * on every staff screen. The shell's element is the only `main` carrying `.page-content`, so
+ * naming that class here leaves the theme exactly as it was. See components/minia/MiniaShell.tsx.
+ */
+main:not(.page-content) {
+  background: #fff;
+  border: 1px solid #e3e8eb;
+  border-radius: 12px;
+  box-shadow: 0 6px 20px #002a340a;
+  margin: 18px;
+}
+
+@media (min-width: 1024px) {
+  main:not(.page-content) {
+    margin: 24px;
+  }
+}

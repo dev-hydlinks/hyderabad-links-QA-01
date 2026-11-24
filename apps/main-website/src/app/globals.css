@@ -1,0 +1,173 @@
+@import "tailwindcss";
+
+/*
+ * The design system's tokens. Everything visual on the public site is built from these, so
+ * re-theming the whole site means changing values here and nothing else.
+ *
+ * The palette is taken from the owner's reference build (wwwroot/css/public-home.css in
+ * HyderabadLinks_Reference_Build_V2): teal, white and near-black, with a cyan accent.
+ *
+ * `brand-50/100/700/900` keep the names the pre-redesign components already used, so those
+ * components pick up the new palette without being edited.
+ */
+@theme {
+  --color-brand-50: #f2fafb;
+  --color-brand-100: #d9eef1;
+  --color-brand-200: #b7dde3;
+  --color-brand-300: #7cc6d1;
+  --color-brand-400: #31c4d5; /* cyan accent: kickers, highlights on dark */
+  --color-brand-500: #0aa8be;
+  --color-brand-600: #05819a;
+  --color-brand-700: #05677d; /* primary teal: buttons, links, headings */
+  --color-brand-800: #004b5d;
+  --color-brand-900: #00343f;
+
+  /* Neutrals. `ink` is body text, `muted` secondary text, `line` every hairline border. */
+  --color-ink: #102a32;
+  --color-muted: #657b82;
+  --color-line: #d9e8eb;
+  --color-night: #050708; /* the dark band behind the business cards */
+
+  /* Mulish for body copy and Capriola for headings, as the original Hyderabad Links used. The
+     system stack stays behind them: it is what renders while the webfont loads, and what renders
+     if it never does. */
+  --font-sans: var(--font-mulish), "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  --font-display: var(--font-capriola), var(--font-mulish), "Segoe UI", system-ui, sans-serif;
+}
+
+/*
+ * Anchor links from the homepage land below the sticky header rather than under it.
+ * 126px is the top bar (50) plus the main nav (76).
+ */
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 126px;
+}
+
+/* A visible focus ring everywhere, since the nav and the hero sit on dark backgrounds. */
+:focus-visible {
+  outline: 2px solid var(--color-brand-400);
+  outline-offset: 2px;
+}
+
+/*
+ * The category mega-menu's entrance: a short fade and a few pixels of downward travel. Deliberately
+ * small - this is a menu opening, not a flourish. The panel is centred with -translate-x-1/2, so
+ * the X half of the transform has to be repeated here or it would jump sideways as it animates.
+ */
+/*
+ * The panel is centred with Tailwind's `left-1/2 -translate-x-1/2`, so its horizontal position
+ * lives in `transform`. This keyframe used to animate `transform` too, which meant that for the
+ * frame before the animation took hold the panel rendered with its transform unresolved: it
+ * appeared at left: 50% -- a long way right of centre -- and then snapped into place. That is the
+ * "flashing from left to middle".
+ *
+ * Animating `top` instead leaves `transform` alone, so the centring is in force from the first
+ * painted frame. The movement is the same few pixels of rise, and it ends on the value
+ * `top-full` already sets, so nothing shifts when the animation finishes.
+ */
+@keyframes category-panel-in {
+  from {
+    opacity: 0;
+    top: calc(100% - 0.375rem);
+  }
+  to {
+    opacity: 1;
+    top: 100%;
+  }
+}
+
+.category-panel {
+  /* 320ms, up from 220 and originally 140. The earlier timings read as the panel appearing rather
+     than opening; this is slow enough to watch and still short enough that it is never in the way
+     of the link you came for. The chevron on the trigger runs on the same easing so the arrow and
+     the menu look like one movement. */
+  animation: category-panel-in 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/*
+ * One motion default for the things that change on hover or focus across the site: links, buttons
+ * and cards. Each of those used to pick its own duration, or none, so the same gesture felt
+ * different depending on where you made it.
+ *
+ * Deliberately narrow. It names the properties that are cheap to animate -- colour, shadow,
+ * opacity, transform -- rather than `all`, which would also animate layout and make the page feel
+ * like it is settling after every interaction. Anything that sets its own `transition` still wins.
+ */
+a,
+button,
+[role="button"] {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: 200ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/*
+ * Anyone who asks for less motion gets none of it - including the smooth scrolling above, which
+ * would otherwise keep animating for them.
+ */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .category-panel {
+    animation: none;
+  }
+
+  /* The hover and focus transitions above, too: "less motion" has to mean all of it. */
+  a,
+  button,
+  [role="button"] {
+    transition-duration: 0ms;
+  }
+}
+
+/*
+ * Headings in Capriola, as the original Hyderabad Links set them.
+ *
+ * Applied here rather than as a class on every heading: there are headings in a dozen components,
+ * and a rule somebody has to remember to add is a rule that gets forgotten. Anything that needs
+ * the body face back can still say `font-sans`, since a utility class beats an element selector.
+ *
+ * Capriola has a single weight, so `font-weight` is left alone — asking a one-weight face for bold
+ * makes the browser synthesise it, which looks like a smudge rather than a bolder letter.
+ */
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+}
+
+/*
+ * The scrolling strip. The track holds two identical copies of the list, so moving it left by
+ * exactly half its width lands the second copy where the first began — the loop has no seam and
+ * no JavaScript.
+ *
+ * 40s is slow enough to read a word as it passes. Faster looks busy; slower reads as broken.
+ */
+@keyframes marquee-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.marquee-track {
+  animation: marquee-scroll 40s linear infinite;
+}
+
+/* Pausing on hover lets somebody actually click a link they just saw go past. */
+.marquee-track:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Not slowed — stopped. Perpetual motion is a genuine problem for some readers, and the strip
+     is still perfectly usable as a static row of links. */
+  .marquee-track {
+    animation: none;
+  }
+}

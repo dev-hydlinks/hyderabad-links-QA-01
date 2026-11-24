@@ -1,0 +1,122 @@
+/*
+ * The only CSS written by hand for the Minia panels, and it exists for one reason.
+ *
+ * Tailwind's preflight is still loaded application-wide, because 34 staff pages have not been
+ * migrated yet and would lose their styling the day it is removed. Full isolation is therefore not
+ * reachable until the last page is migrated — those pages live *inside* these panels, so the two
+ * stylesheets have to share the route group until then.
+ *
+ * Bootstrap's reboot loads after preflight and wins every rule the two both set: body font,
+ * headings, links, `hr`, `small`, `b`/`strong`, tables, fieldsets, form controls, placeholders.
+ * What follows is the complete set of preflight rules that Bootstrap has **no** counterpart for,
+ * established by reading tailwindcss/preflight.css against the reboot in bootstrap.min.css rather
+ * than by guessing. Each is undone, scoped to the Minia wrapper so nothing outside it is affected.
+ *
+ * Delete this file when the last page is migrated and Tailwind leaves the panels for good.
+ * Nothing here is a design decision; every rule restores a browser default Bootstrap assumes.
+ */
+
+/*
+ * preflight: `img, svg, video, canvas, audio, iframe, embed, object { display: block }`
+ *
+ * Bootstrap sets `vertical-align: middle` on img and svg but never touches display, so every
+ * replaced element would break onto its own line — the topbar logo and the avatar are both inline
+ * images inside a link, and that is what showed it.
+ */
+#layout-wrapper img,
+#layout-wrapper svg,
+#layout-wrapper video,
+#layout-wrapper canvas,
+#layout-wrapper audio,
+#layout-wrapper iframe,
+#layout-wrapper embed,
+#layout-wrapper object {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/*
+ * preflight: `img, video { max-width: 100%; height: auto }`
+ *
+ * This one is not cosmetic, and an earlier version of this file dismissed it as harmless. A CSS
+ * `height` beats the HTML `height` attribute, so `height: auto` silently cancels the `height="24"`
+ * the original puts on the brand image. logo.png is 520x621, the brand box is 250x70, and the
+ * result is an enormous portrait logo cropped by its own container.
+ *
+ * The height is stated here in CSS, where preflight cannot reach it, and `width: auto` keeps the
+ * aspect ratio. 30px rather than the original's 24: logo.png is a tall portrait mark (520x621), so
+ * at 24px it is only 20px wide and reads as an afterthought beside 18px brand text. 30px gives it
+ * 25px of width and squares it up against the type without crowding the 70px topbar.
+ *
+ * The avatar needs nothing — `.header-profile-user` is a class, and a class already outranks
+ * preflight's element selector.
+ */
+#layout-wrapper .navbar-brand-box img {
+  height: 30px;
+  width: auto;
+  max-width: 100%;
+}
+
+/*
+ * The same rule for the sign-in page, which has no `#layout-wrapper` to hang off. The original's
+ * `auth-logo` sets `height="28"` on the image, and preflight cancels it exactly as it did in the
+ * topbar. 34px here rather than 28: the sign-in logo sits alone above the form with nothing to
+ * balance against, and the original's 28 leaves it smaller than the wordmark beside it.
+ */
+.auth-logo img {
+  display: inline-block;
+  vertical-align: middle;
+  height: 34px;
+  width: auto;
+  max-width: 100%;
+}
+
+/*
+ * The brand row itself. `.logo` is given `line-height: 69px` by the theme to centre a single line
+ * of text in the 70px topbar; an image and a label of different heights sitting on that line box
+ * drift apart. Laying the row out as a flex line centres both against each other instead.
+ */
+#layout-wrapper .navbar-brand-box .logo-lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#layout-wrapper .navbar-brand-box .logo-txt {
+  margin-left: 0;
+  line-height: 1;
+}
+
+/*
+ * preflight: `ol, ul, menu { list-style: none }` — DELIBERATELY NOT UNDONE.
+ *
+ * Bootstrap never sets `list-style`, so restoring the markers here looked like the right call. It
+ * was not. Every unmigrated page in these panels uses a bare `<ul>` as a layout list — the admin
+ * listings queue is one — and was written against preflight, which had removed the markers. Giving
+ * them back put a bullet beside each card, which is what shipped and what had to be reported.
+ *
+ * Nothing migrated to Minia so far wants a marker, and a page that does can ask for one. A rule
+ * that repaints 34 pages to protect a case that does not exist is a bad trade.
+ */
+
+/*
+ * preflight: `*, ::before, ::after { border: 0 solid }`
+ *
+ * Almost every Bootstrap component restates the whole `border` shorthand and is unaffected. The
+ * exception is the table, which sets only a width: `.table > :not(caption) > * > *` carries
+ * `border-bottom-width`, and `.table-bordered` carries `border-width`. Neither states a style.
+ *
+ * The horizontal rules inside a plain `.table` happen to survive: `.table` sets `border-color`,
+ * and preflight's `* { border: 0 solid }` is what supplies the `solid`. `.table-bordered` needs
+ * the widths restated, below, because its own shorthand was zeroed by that same rule.
+ *
+ * NOTE for whoever deletes this file. Removing Tailwind also removes the `solid` that the plain
+ * table's borders are currently leaning on, and a table cell's style defaults to `none`. Check the
+ * tables after that change: they may need a `border-style: solid` of their own.
+ */
+#layout-wrapper .table-bordered > :not(caption) > * {
+  border-width: 1px 0;
+}
+#layout-wrapper .table-bordered > :not(caption) > * > * {
+  border-width: 0 1px;
+}

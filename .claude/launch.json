@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "main-website",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev:main"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "staff-website",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev:staff"
+      ],
+      "port": 3001
+    }
+  ]
+}
