@@ -42,8 +42,9 @@
 
   **Untested.** The database is on shared hosting rather than Azure SQL and may only accept
   allow-listed addresses, which a GitHub-hosted runner does not have. If that is how it is
-  configured, this needs a self-hosted runner or an allow-list entry, and `npm run db:migrate` from
-  a trusted machine stays the fallback.
+  configured, this needs a self-hosted runner or an allow-list entry, and "Applying a migration by
+  hand" below stays the fallback — not `npm run db:migrate`, which the database target guard
+  refuses for any production server.
 - App Service settings: HTTPS Only on; `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` on the API; Key Vault references for secrets;
   health check path `/health/live` (API) and `/health` (websites); `APP_ENV` = STAGING or PRODUCTION on each website.
 - **Storage for listing media** (needed the moment photos go live). `Media__Provider` picks the service; with nothing
@@ -115,6 +116,119 @@
     checked against `subscriptions` and `subscription_payments` before the plan is advertised.
 - No paid resource is created without an itemised cost estimate and explicit approval.
 
+## Applying a migration by hand
+
+The `migrate` job above is the normal route. Two cases still need a person: the job declined a
+non-additive migration (it says so and succeeds deliberately), or it cannot reach the database at
+all — see "Untested" above.
+
+**Not through `npm run db:migrate`.** Every `db:` script runs `scripts/check-db-target.mjs` before
+anything is spawned, and that guard refuses any server on its production list outright; no flag
+turns it off. That is deliberate, and it is why a stale connection string can no longer apply a
+migration to production by accident. It also means the guarded scripts are not the route for a
+migration you *do* intend to apply there.
+
+The supported route is the same command the `migrate` job runs, with the connection string supplied
+for that one command and taken away again:
+
+```powershell
+# This session only. Never in appsettings, user-secrets or a shell profile: a connection string
+# that outlives the command is the thing the target guard exists to catch.
+$env:ConnectionStrings__Default = '<the production connection string>'
+
+# Reads the journal and changes nothing. Read it before running the line below.
+dotnet run --project backend/BusinessDirectory.Api --no-launch-profile -- migrate --what-if
+
+dotnet run --project backend/BusinessDirectory.Api --no-launch-profile -- migrate
+
+Remove-Item Env:\ConnectionStrings__Default
+```
+
+`migrate` is the one database verb with no local-target check of its own, because this procedure and
+the deploy job both need it (`db-reset`, `db-repair` and `seed-dev` refuse without the flag the
+wrapper adds — see `Data/LocalOnlyCommands.cs`). So it is written out in full here rather than
+wrapped in a convenience script, because a convenience script is a thing that gets run by mistake.
+
+## The schema contract
+
+The API declares the database schema it needs, and a command can check a database against that
+declaration. **Phase 1: the declaration and the check exist, and nothing gates the deployment on
+them yet.** Wiring it into the pipeline is Phase 2, and that needs a read-only database credential
+which does not exist today.
+
+### What is declared, and where
+
+`SchemaContract.MinimumSchemaVersion`, in `backend/BusinessDirectory.Api/Data/SchemaContract.cs`.
+
+Read it as **the oldest schema this build can run against**, not the newest migration in the
+repository. The two are different numbers, and keeping them apart is the whole point:
+
+- A build written to tolerate the schema **both before and after** a migration declares the
+  **lower** number. That is what lets the API ship first and the migration follow, which is the
+  order "Deploying S0029" below sets out.
+- A build that reads a column which does not exist yet declares the **higher** number, and the
+  check refuses to call the database ready for it.
+
+A migration above the minimum that the build genuinely does not need goes in
+`SchemaContract.ToleratedAbove` with the reason it is not needed. That list is empty today.
+
+It lives in C# rather than in a data file or a repository variable because it ships with the
+artifact, it is reviewed in the same diff as the code that creates the requirement, and it is
+visible to the tests that keep it honest.
+
+### Checking a database against it
+
+```powershell
+dotnet run --project backend/BusinessDirectory.Api --no-launch-profile -- db-verify
+```
+
+Read-only: it reads `dbo.SchemaVersions` and the filenames in `database/sqlserver/migrations`, and
+writes nothing. It prints the catalogue, never the server or the login.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | every migration at or below the declared minimum is recorded as applied |
+| 1 | the journal was read, and a required migration is missing — each one is named |
+| 2 | it could not tell: no connection string, no journal table, an unreadable migration filename, or a SQL error |
+
+**1 and 2 are both failures.** "I could not establish this" must never read as "it is fine", which
+is why there is no exit code meaning "probably".
+
+**It is a set check, not a comparison of highest numbers.** Every migration at or below the minimum
+has to be present. A journal holding S0030 to S0033 but not S0034 is a partial application and
+fails, and so does one with a gap in the middle — which DbUp can produce if a lower-numbered script
+is added after a higher one has already run.
+
+### Why verification is not the migration job
+
+`migrate` reports what it applied. `db-verify` reports what the database holds. Those are different
+claims, and only the second one can gate anything safely:
+
+- A `migrate` job that was **skipped** (`RUN_MIGRATIONS` unset) applied nothing and proves nothing.
+- A `migrate` job that **declined** a destructive migration succeeded deliberately, having applied
+  nothing. Also not proof.
+- A `migrate` job that **succeeded** proves it applied what it was willing to apply, which is not
+  the same as the schema this build needs being present.
+
+### Keeping the declaration from going stale
+
+`SchemaContractTests` fails when a migration exists that is neither at or below the minimum nor
+listed in `ToleratedAbove`. Adding `S0035` therefore turns the build red until somebody either
+raises the minimum or writes down why the API does not need it. Those tests cannot check that the
+declaration is *true* — only that the decision was made rather than forgotten.
+
+`.github/workflows/ci-api.yml` also triggers on `database/sqlserver/migrations/**` for this reason:
+otherwise a pull request that only added a migration would not run the test whose job is to notice
+it.
+
+### What Phase 2 would add
+
+A `verify-schema` job running `db-verify`, with `deploy` gated on that job succeeding instead of on
+the `migrate` job's result. It needs a read-only login holding `SELECT` on `dbo.SchemaVersions` —
+not the migration credential — and an environment without required reviewers, or every deployment
+would stop for an approval. It fails closed, so if a GitHub runner cannot reach the database, which
+is the open question under "Untested" above, every deployment is blocked until that is resolved.
+
 ## Deploying S0029 (Verified limits and unlimited links)
 
 `S0029__verified_limits_and_unlimited_links.sql` is the first migration in this project that is not
@@ -126,7 +240,7 @@ below only shortens the window:
 | Step | What it is | Why it is safe |
 |---|---|---|
 | 1 | **Deploy the API** | It reads `link_limit` as a nullable: a number is a cap it still enforces (old schema), NULL is no limit (new). It also still *sends* the old `linkLimit` and `limit` fields, so the three live websites keep rendering what they always did. |
-| 2 | **Run the migration** | `npm run db:migrate -- --what-if` first. The API from step 1 already handles the NULL this introduces. Its own post-conditions refuse to leave the database half-changed. |
+| 2 | **Run the migration** | By hand, by the route in "Applying a migration by hand" above, `--what-if` first — not `npm run db:migrate`, which the target guard refuses for a production server. The API from step 1 already handles the NULL this introduces. Its own post-conditions refuse to leave the database half-changed. |
 | 3 | **Deploy the websites** | They read `unlimited` and `canNameLinks`, and fall back when those are absent — `canNameLinks ?? verified` on the owner screens, `canNameLinks ?? grantsVerifiedBadge` on the pricing pages — so a website deployed *before* step 1 is also correct. |
 
 What each window actually looks like, which is the part worth knowing before starting:

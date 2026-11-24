@@ -1,0 +1,85 @@
+namespace BusinessDirectory.Api.Data;
+
+/// <summary>
+/// What this build of the API needs from the database.
+///
+/// <para>
+/// <b>Read <see cref="MinimumSchemaVersion"/> as "the oldest schema this code can run against",
+/// not "the newest migration in the repository".</b> The two are different numbers and confusing
+/// them is the whole point of this file. A build written to tolerate the schema both before and
+/// after a migration declares the <i>lower</i> number, and that is what lets the API be deployed
+/// first and the migration applied afterwards -- the order `docs/deployment.md` sets out for
+/// `S0029`. A build that reads a column which does not exist yet declares the higher number, and
+/// `db-verify` refuses to call the database ready for it.
+/// </para>
+///
+/// <para>
+/// Nothing here proves the claim is true. It records a decision, in the same commit as the code
+/// that creates the requirement, where a reviewer can see it. What <c>SchemaContractTests</c>
+/// guarantees is narrower and still worth having: a migration cannot be added to this repository
+/// without someone saying whether the API needs it.
+/// </para>
+/// </summary>
+public static class SchemaContract
+{
+    /// <summary>
+    /// The lowest migration version this build can run against. Every migration numbered at or
+    /// below it must be recorded in <c>dbo.SchemaVersions</c> before this build is deployed.
+    ///
+    /// <para>
+    /// <b>Why 34, and how it was arrived at.</b> Not because <c>S0034</c> is the highest migration
+    /// present -- that would make this number meaningless. It is 34 because the code in this build
+    /// reads objects from <c>S0034</c> in ordinary queries, with no feature flag, no
+    /// <c>COL_LENGTH</c> or <c>OBJECT_ID</c> probe and no fallback, so against an <c>S0029</c>
+    /// database those queries fail at runtime rather than degrading:
+    /// </para>
+    ///
+    /// <list type="bullet">
+    /// <item><c>S0030</c> -- the taxonomy's third tier is a <c>categories</c> row at level 0, which
+    /// the pre-S0030 <c>categories_three_levels</c> CHECK forbids. <c>AdminTaxonomyEndpoints.cs</c>
+    /// maps <c>/segments</c> (GET and POST) and says so at line 34: "A segment (level 0, S0030)".
+    /// Creating one against the old constraint is a constraint violation.</item>
+    /// <item><c>S0031</c> -- its <c>listing_pending_changes</c> table is referenced by no code in
+    /// this build (0 occurrences), and <c>S0034</c> drops it. Required only because it sits below
+    /// the minimum; see the note on gaps below.</item>
+    /// <item><c>S0032</c> -- <c>dbo.taxonomy_suggestions</c> is read and written directly, e.g.
+    /// <c>AdminSuggestionEndpoints.cs:340, 375, 403</c>.</item>
+    /// <item><c>S0033</c> -- <c>subscriptions.source</c>, <c>grant_reason</c> and
+    /// <c>granted_by_admin_id</c> are selected and joined in
+    /// <c>SuperAdminSubscriptionEndpoints.cs:245, 256, 264</c>.</item>
+    /// <item><c>S0034</c> -- <c>listings.staged_for_listing_id</c> appears in 13 files and
+    /// <c>is_placeholder</c> in 11, including <c>WHERE</c> and <c>JOIN</c> clauses such as
+    /// <c>AdminListingEndpoints.cs:185</c> and <c>AdminPendingChangeEndpoints.cs:128, 192, 194</c>.
+    /// It also rewrites the <c>listing_entitlements</c> view, which 19 files read. <b>This is the
+    /// migration that sets the number.</b></item>
+    /// </list>
+    ///
+    /// <para>
+    /// <b>Why every migration below the minimum is required, not just this one.</b> The check is a
+    /// set difference, not a comparison of highest numbers. A journal holding S0030-S0033 but not
+    /// S0034 is a partial application, and so is one with a gap in the middle -- which DbUp can
+    /// produce if a lower-numbered script is added after a higher one has already run. Only "every
+    /// required script is present" distinguishes those from a database that is genuinely ready.
+    /// </para>
+    /// </summary>
+    public const int MinimumSchemaVersion = 34;
+
+    /// <summary>
+    /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately
+    /// does not need, each with the reason, keyed by version number.
+    ///
+    /// <para>
+    /// This is the deploy-first case written down. A migration listed here may be absent from the
+    /// database when this build ships, because the code was written to work without it. Empty
+    /// today: there is no migration above S0034 in this repository.
+    /// </para>
+    ///
+    /// <para>
+    /// It exists to stop the declaration going quietly stale. <c>SchemaContractTests</c> fails when
+    /// a migration is present that is neither at-or-below the minimum nor listed here, so adding
+    /// <c>S0035</c> turns the build red until someone either raises the minimum or states here why
+    /// the API does not need it. "Forgot to think about it" is not one of the options.
+    /// </para>
+    /// </summary>
+    public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>();
+}

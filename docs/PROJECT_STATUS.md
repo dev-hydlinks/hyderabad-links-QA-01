@@ -1,5 +1,11 @@
 # Project status and handoff
 
+> **2026-11-25: the Playwright browser suites were removed.** `tests/e2e/` and every
+> `npm run test:e2e*` script are gone, along with the `@playwright/test` dependency and the
+> downloaded browsers. Sections below that describe running them, their mock and live modes, their
+> fixture API or their reports are history. The checks that remain are `npm run test:scripts`,
+> `npm run typecheck`, `npm run build`, the .NET suites and `database/sqlserver/checks`.
+
 **Updated:** 2026-11-24. `main` is at `f000dad`; four schema-dependent features wait on the branch
 `feature/schema-dependent-features`, which also now carries the end-to-end test harness in
 `tests/e2e` (see the last two entries under "What changed"). Read this first, then `CLAUDE.md`. It

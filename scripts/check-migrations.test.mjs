@@ -227,3 +227,150 @@ test("the real folders pass, with S0027 reserved by manual", () => {
   const dir = path.join(here, "..", "database", "sqlserver", "migrations");
   assert.deepEqual(checkMigrations(dir), []);
 });
+
+// ------------------------------------------------------------------ rule 6: destructive in dynamic SQL
+/*
+ * The hole these cover. Rule 5 requires a constraint drop to be built as a string and run through
+ * sp_executesql; rule 4 reads the SQL with its literals blanked out. So the one form the project
+ * mandates was the one form the checker could not see, no approval marker was demanded, and CI
+ * reads that marker to decide whether a pending migration may be applied unattended.
+ *
+ * Rule 6 applies from HIDDEN_DESTRUCTIVE_FLOOR, so these fixtures fill in the versions below it.
+ */
+
+/** A folder of harmless migrations 1..n-1, so `n` can be tested without a version gap. */
+function upTo(n, last) {
+  const files = {};
+  for (let v = 1; v < n; v++) {
+    files[`S${String(v).padStart(4, "0")}__filler_${v}.sql`] = `CREATE TABLE t${v} (id int);`;
+  }
+  return { ...files, ...last };
+}
+
+const DYNAMIC_DROP = `
+DECLARE @name sysname = (SELECT TOP (1) name FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('dbo.categories'));
+DECLARE @sql nvarchar(400) = N'ALTER TABLE dbo.categories DROP CONSTRAINT ' + QUOTENAME(@name) + N';';
+EXEC sp_executesql @sql;
+`;
+
+test("rule 6: a constraint drop built in a string needs approval", () => {
+  withMigrations(upTo(30, { "S0030__segments.sql": DYNAMIC_DROP }), (d) =>
+    assert.match(checkMigrations(d).join("\n"), /S0030__segments\.sql: destructive statement\(s\) found \(DROP CONSTRAINT\), including inside dynamic SQL/),
+  );
+});
+
+test("rule 6: the approval marker lets it pass", () => {
+  withMigrations(
+    upTo(30, { "S0030__segments.sql": `-- approved-destructive: widens the level CHECK\n${DYNAMIC_DROP}` }),
+    (d) => assert.deepEqual(checkMigrations(d), []),
+  );
+});
+
+test("rule 6: a DROP TABLE hidden in a string literal needs approval", () => {
+  withMigrations(
+    upTo(30, { "S0030__sneaky.sql": "DECLARE @s nvarchar(100) = N'DROP TABLE dbo.listings;';\nEXEC sp_executesql @s;" }),
+    (d) => assert.match(checkMigrations(d).join("\n"), /DROP TABLE.*inside dynamic SQL/),
+  );
+});
+
+test("rule 6: SQL assembled from several variables is still caught", () => {
+  withMigrations(
+    upTo(30, {
+      "S0030__assembled.sql":
+        "DECLARE @verb nvarchar(20) = N'TRUNCATE TABLE ';\nDECLARE @t sysname = N'dbo.reviews';\nEXEC (@verb + @t);",
+    }),
+    (d) => assert.match(checkMigrations(d).join("\n"), /TRUNCATE/),
+  );
+});
+
+test("rule 6: nested dynamic SQL is caught", () => {
+  withMigrations(
+    upTo(30, {
+      "S0030__nested.sql":
+        "DECLARE @inner nvarchar(200) = N'EXEC sp_executesql N''DROP INDEX ix ON dbo.listings;''';\nEXEC sp_executesql @inner;",
+    }),
+    (d) => assert.match(checkMigrations(d).join("\n"), /DROP INDEX/),
+  );
+});
+
+test("rule 6: a destructive statement inside a conditional branch is caught", () => {
+  withMigrations(
+    upTo(30, {
+      "S0030__conditional.sql":
+        "IF OBJECT_ID('dbo.old_table', 'U') IS NOT NULL\nBEGIN\n    DECLARE @s nvarchar(200) = N'DROP TABLE dbo.old_table;';\n    EXEC sp_executesql @s;\nEND;",
+    }),
+    (d) => assert.match(checkMigrations(d).join("\n"), /DROP TABLE/),
+  );
+});
+
+test("rule 6: sp_rename needs approval, because the old name stops existing", () => {
+  withMigrations(upTo(30, { "S0030__rename.sql": "EXEC sp_rename 'dbo.listings.name', 'title', 'COLUMN';" }), (d) =>
+    assert.match(checkMigrations(d).join("\n"), /sp_rename/),
+  );
+});
+
+test("rule 6: ALTER COLUMN without the word TYPE needs approval", () => {
+  /* Rule 4 only matched "ALTER COLUMN ... TYPE". Narrowing a column loses data without it. */
+  withMigrations(upTo(30, { "S0030__narrow.sql": "ALTER TABLE dbo.listings ALTER COLUMN name nvarchar(10) NOT NULL;" }), (d) =>
+    assert.match(checkMigrations(d).join("\n"), /ALTER COLUMN/),
+  );
+});
+
+test("rule 6: a literal DROP VIEW or DROP TRIGGER needs approval", () => {
+  withMigrations(upTo(30, { "S0030__views.sql": "DROP VIEW dbo.listing_entitlements;" }), (d) =>
+    assert.match(checkMigrations(d).join("\n"), /DROP VIEW/),
+  );
+  withMigrations(upTo(30, { "S0030__triggers.sql": "DROP TRIGGER dbo.listings_trgm;" }), (d) =>
+    assert.match(checkMigrations(d).join("\n"), /DROP TRIGGER/),
+  );
+});
+
+test("rule 6: no false positive for a confidently additive migration", () => {
+  withMigrations(
+    upTo(30, {
+      "S0030__additive.sql":
+        "CREATE TABLE dbo.segments (id int PRIMARY KEY, name nvarchar(80) NOT NULL);\nALTER TABLE dbo.categories ADD segment_id int NULL;\nCREATE INDEX ix_cat_segment ON dbo.categories (segment_id);",
+    }),
+    (d) => assert.deepEqual(checkMigrations(d), []),
+  );
+});
+
+test("rule 6: prose about what a migration does NOT do is not a destructive statement", () => {
+  /* S0030's own header says the checker "refuses a migration containing DROP TABLE, DROP COLUMN,
+     TRUNCATE...". Comments are stripped before the rules run, so saying so is not doing so. */
+  withMigrations(
+    upTo(30, {
+      "S0030__prose.sql":
+        "-- This file contains no DROP TABLE, no DROP COLUMN and no TRUNCATE.\n/* Nor any DROP CONSTRAINT or sp_rename. */\nCREATE TABLE dbo.ok (id int);",
+    }),
+    (d) => assert.deepEqual(checkMigrations(d), []),
+  );
+});
+
+test("rule 6 does not apply below its floor, so applied migrations are left alone", () => {
+  /* S0010 to S0029 carry drops of exactly this kind and no marker. They are in production journals;
+     DbUp journals by name, so re-reading them cannot make them safer. */
+  withMigrations(upTo(29, { "S0029__older.sql": DYNAMIC_DROP }), (d) => assert.deepEqual(checkMigrations(d), []));
+});
+
+test("a malformed approval marker does not count", () => {
+  const malformed = [
+    "-- approved-destructive\n",            // no colon, no reason
+    "-- approved-destructive:\n",           // colon, no reason
+    "-- approved destructive: reason\n",    // no hyphen
+    "/* approved-destructive: reason */\n", // block comment, not a line comment
+  ];
+  for (const header of malformed) {
+    withMigrations(upTo(30, { "S0030__segments.sql": header + DYNAMIC_DROP }), (d) =>
+      assert.match(checkMigrations(d).join("\n"), /DROP CONSTRAINT/, `accepted a malformed marker: ${header.trim()}`),
+    );
+  }
+});
+
+test("the real migrations folder passes, and S0030 carries its marker", () => {
+  const dir = path.join(scriptDir, "..", "database", "sqlserver", "migrations");
+  assert.deepEqual(checkMigrations(dir), []);
+
+  const s0030 = readFileSync(path.join(dir, "S0030__category_segments.sql"), "utf8");
+  assert.match(s0030, /^[ \t]*--[ \t]*approved-destructive:[ \t]*\S+/im, "S0030 drops a constraint and must carry the marker");
+});

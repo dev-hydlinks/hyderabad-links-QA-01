@@ -67,7 +67,9 @@ jobs:
   # Unverified from here: the database is on shared hosting rather than Azure SQL, so it may only
   # accept connections from allow-listed addresses, and a GitHub-hosted runner's address is not
   # fixed. If that is how it is configured, this needs a self-hosted runner or an allow-list entry,
-  # and `npm run db:migrate` from a trusted machine stays the fallback.
+  # and the by-hand route in `docs/deployment.md` ("Applying a migration by hand") stays the
+  # fallback. The guarded `db:` npm scripts cannot be that fallback: each one runs
+  # `scripts/check-db-target.mjs` first, which refuses every server on its production list.
   migrate:
     if: vars.RUN_MIGRATIONS == 'true'
     runs-on: ubuntu-latest
@@ -117,7 +119,10 @@ jobs:
       # "Non-additive" is read from the `approved-destructive:` marker the script carries. That
       # marker is not decoration: `scripts/check-migrations.mjs` requires it on any migration with a
       # destructive statement in it, so a script that needs this treatment cannot reach main without
-      # the thing this step looks for.
+      # the thing this step looks for. Rule 6 of that checker reads inside string literals as well,
+      # because a constraint drop built for sp_executesql -- the form rule 5 mandates -- used to be
+      # invisible to it, which meant a destructive migration written in the required style was
+      # classified additive here and applied unattended.
       - name: List what would be applied, and check it is additive
         id: pending
         env:
@@ -162,10 +167,14 @@ jobs:
           echo "A pending migration is marked approved-destructive, so this job applied nothing."
           echo
           echo "The deployment continues: the new API ships first, by design."
-          echo "Apply the migration by hand once it is verified, from a trusted machine:"
+          echo "Apply the migration by hand once it is verified, from a trusted machine."
+          echo "Not through the db: npm scripts -- they run the database target guard, which"
+          echo "refuses a production server outright. Supply the connection string for one"
+          echo "command instead, as this job does. See \"Applying a migration by hand\" in"
+          echo "docs/deployment.md for the full procedure:"
           echo
-          echo "  npm run db:migrate -- --what-if   # read this before the next line"
-          echo "  npm run db:migrate"
+          echo "  dotnet run --project backend/BusinessDirectory.Api --no-launch-profile -- migrate --what-if"
+          echo "  dotnet run --project backend/BusinessDirectory.Api --no-launch-profile -- migrate"
           echo
           echo "See docs/deployment.md for the order and the rollback path."
 

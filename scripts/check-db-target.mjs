@@ -2,7 +2,7 @@
  * Answers one question, in a way a script can act on: is `ConnectionStrings:Default` pointing at a
  * local QA database, or at something real?
  *
- * **Why this exists.** `tests/e2e/support/guard.ts` already refuses to aim the browser suites at a
+ * **Why this exists.** The destructive work in this project (`db:reset`, `db:migrate`, `db:seed-dev`,
  * production host, and it says plainly what it cannot see: it checks the website and API URLs, and
  * the database connection string is not one of them. So a local API happily serving
  * `http://127.0.0.1:5080` passes that guard while connected to a shared server — and the
@@ -41,7 +41,7 @@ function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
 }
 
-/* Keep in step with PRODUCTION_HOSTS in tests/e2e/support/guard.ts. */
+/* The known-production hosts. This list is now the only copy. */
 const PRODUCTION_HOSTS = [
   "hyderabadlinks.com",
   "vercel.app",

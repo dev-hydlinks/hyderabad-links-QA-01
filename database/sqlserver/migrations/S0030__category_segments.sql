@@ -63,6 +63,16 @@
 -- approval line is added, so an edit that started removing categories could not pass review
 -- quietly. Section 5 then checks the structure the script is supposed to have produced.
 --
+-- approved-destructive: replaces the `categories_two_levels` CHECK on dbo.categories with one that
+-- allows level 0, which section 4 does by finding the existing constraint in sys and dropping it
+-- through QUOTENAME (rule 5 -- production's constraint carries a server-generated name). No row,
+-- column, index or table is dropped and no data is lost; the drop is of a constraint this script
+-- immediately re-creates in a wider form. The marker is here because a constraint drop built as a
+-- string is still a constraint drop, and `scripts/check-migrations.mjs` rule 6 now reads inside the
+-- string to find it rather than letting the mandated dynamic form hide it. The effect is that CI
+-- will not apply this migration unattended, which is the correct default for any schema change that
+-- removes something.
+--
 -- ---------------------------------------------------------------------------- going back
 -- See database/sqlserver/manual/S0030_down.sql. It is fully reversible: clear the segment
 -- assignments, delete the seven segment rows, restore the two-level CHECK.

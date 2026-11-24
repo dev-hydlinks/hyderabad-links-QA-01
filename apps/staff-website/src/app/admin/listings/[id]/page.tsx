@@ -142,7 +142,8 @@ export default async function ReviewListingPage({ params, searchParams }: Props)
                 <StatusBadge status={listing.status} />
               </div>
 
-              <table className="table table-sm mb-0">
+              <div className="table-responsive mb-0">
+                <table className="table table-sm mb-0">
                 <tbody>
                   <Field label="Description" value={listing.description} block />
                   <Field label="Address" value={listing.addressLine} />
@@ -152,7 +153,8 @@ export default async function ReviewListingPage({ params, searchParams }: Props)
                   <Field label="Email" value={listing.email} />
                   <Field label="Website" value={listing.websiteUrl} />
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -161,7 +163,8 @@ export default async function ReviewListingPage({ params, searchParams }: Props)
           <div className="card h-100">
             <div className="card-body">
               <h4 className="card-title mb-3">History and plan</h4>
-              <table className="table table-sm mb-3">
+              <div className="table-responsive mb-3">
+                <table className="table table-sm mb-0">
                 <tbody>
                   {/* The plan, from the entitlement view: "Verified until …" while a period is
                       running, and plain "Free" once it is not. Worth knowing before suspending a
@@ -191,7 +194,8 @@ export default async function ReviewListingPage({ params, searchParams }: Props)
                     value={`${listing.latitude.toFixed(5)}, ${listing.longitude.toFixed(5)}`}
                   />
                 </tbody>
-              </table>
+                </table>
+              </div>
 
               <div className="d-flex flex-wrap gap-2">
                 <a href={mapsLink} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-secondary">

@@ -4,11 +4,19 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      # A migration added on its own changes what SchemaContractTests asserts, and that test lives
+      # in the .NET suite. Without this path, a migration-only change would not run the test whose
+      # job is to notice it. Build-and-test only: this workflow deploys nothing.
+      - "database/sqlserver/migrations/**"
       - ".github/workflows/ci-api.yml"
   push:
     branches: [main]
     paths:
       - "backend/**"
+      # A migration added on its own changes what SchemaContractTests asserts, and that test lives
+      # in the .NET suite. Without this path, a migration-only change would not run the test whose
+      # job is to notice it. Build-and-test only: this workflow deploys nothing.
+      - "database/sqlserver/migrations/**"
       - ".github/workflows/ci-api.yml"
 
 permissions:

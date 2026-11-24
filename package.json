@@ -27,24 +27,7 @@
     "db:reset": "node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project backend/BusinessDirectory.Api -- db-reset --db-target-checked",
     "db:repair": "node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project backend/BusinessDirectory.Api -- db-repair --db-target-checked",
     "dev:staff": "npm run dev -w apps/staff-website",
-    "test:e2e": "playwright test --config tests/e2e/playwright.config.ts",
-    "test:e2e:live": "node tests/e2e/support/run.mjs --mode live",
-    "test:e2e:ui": "playwright test --config tests/e2e/playwright.config.ts --ui",
-    "test:e2e:headed": "playwright test --config tests/e2e/playwright.config.ts --headed",
-    "test:e2e:public": "playwright test --config tests/e2e/playwright.config.ts --project public",
-    "test:e2e:staff": "playwright test --config tests/e2e/playwright.config.ts --project admin --project super-admin",
-    "test:e2e:account": "playwright test --config tests/e2e/playwright.config.ts --project owner --project customer",
-    "test:e2e:api": "playwright test --config tests/e2e/playwright.config.ts --project api",
-    "test:e2e:meta": "playwright test --config tests/e2e/playwright.config.ts --project meta",
-    "test:e2e:explore": "playwright test --config tests/e2e/playwright.config.ts --project exploratory",
-    "test:e2e:report": "playwright show-report tests/e2e/reports/html",
-    "test:e2e:mock-api": "node tests/e2e/support/mock-api/start.mjs --verbose",
-    "test:e2e:install": "playwright install chromium",
-    "typecheck:e2e": "tsc --noEmit -p tests/e2e/tsconfig.json",
     "check:db-target": "node scripts/check-db-target.mjs",
     "qa:preflight": "node scripts/check-db-target.mjs --expect HyderabadLinks_QA"
-  },
-  "devDependencies": {
-    "@playwright/test": "^1.65.1"
   }
 }

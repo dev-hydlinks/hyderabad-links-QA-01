@@ -198,23 +198,6 @@ client connected to the server:
 IF DB_ID('hyderabad_links') IS NULL CREATE DATABASE hyderabad_links;
 ```
 
-## Browser tests (Playwright)
-
-```powershell
-npm run test:e2e:install   # once: downloads Chromium
-npm run test:e2e           # the whole platform in a browser, with no database
-npm run test:e2e:report    # the HTML report from the last run
-```
-
-The default mode starts a fixture API and both websites and drives them in Chromium, so it needs no
-database and no secrets — it is the one way to look at every screen on this machine. It renders
-screens; it does not judge rules. Anything about a permission, an entitlement or a moderation
-decision skips in that mode and runs in `npm run test:e2e:live` against a real API on a development
-database. These tests refuse to start against production, and that refusal cannot be switched off.
-
-`tests/e2e/README.md` is the full documentation, including how to add a page, a test or a fixture.
-It is not part of `npm run verify`: that has to keep working on a machine with no browser installed.
-
 ## Repository layout
 
 ```
@@ -227,7 +210,6 @@ database/sqlserver/     the live path: migrations/ (forward-only T-SQL), seeds/,
                         manual/ (never run by DbUp), repair/
 database/migrations     the original PostgreSQL migrations, kept as history; never run
 database/seeds, database/checks, database/queries, database/rollback   likewise history
-tests/e2e/              Playwright: suites per surface, fixture API, the page inventory
 infrastructure/azure/   a README only; no infrastructure as code yet
 docs/                   requirements, architecture, decisions, security, deployment
 scripts/                repository tooling (migration and seed checks, with their own tests)

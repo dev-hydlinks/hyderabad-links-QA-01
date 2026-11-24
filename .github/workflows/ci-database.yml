@@ -16,6 +16,19 @@ on:
 permissions:
   contents: read
 
+# The other four workflows each have one of these and this was the only one without, so a run was
+# never superseded: pushing twice to a branch left two migration-safety runs racing to report on
+# code only one of which was current.
+#
+# Cancelling is safe here in a way it is not in the deployment workflow. This job reads files --
+# `node --test` over the checker's own tests, then `check-migrations.mjs` -- and touches no
+# database, so a cancelled run leaves nothing half-done. (`deploy-api` sets
+# `cancel-in-progress: false` for the opposite reason: a cancelled run there could be part way
+# through a migration.) Keyed by ref so branches never cancel each other.
+concurrency:
+  group: ci-database-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   migration-safety:
     runs-on: ubuntu-latest

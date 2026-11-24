@@ -105,21 +105,25 @@ test("--quiet prints nothing and still answers through the exit code", () => {
   assert.equal(unsafe.out.trim(), "");
 });
 
-test("every production host the browser guard refuses is refused here too", async () => {
-  /* The two lists are duplicated on purpose (the browser guard is TypeScript). This fails if they
-     drift, which is the only thing that makes duplicating them safe. */
+test("the production host list still holds the hosts it must refuse", async () => {
+  /*
+   * This used to compare the list against a second copy in the browser suites' guard. Those suites
+   * are gone, so this is the only copy -- which makes the list itself worth asserting directly,
+   * rather than leaving nothing in its place. Each entry below is a server this project must never
+   * aim a destructive database command at.
+   */
   const { readFileSync } = await import("node:fs");
-  const guard = readFileSync(resolve(repoRoot, "tests/e2e/support/guard.ts"), "utf8");
-  const script_ = readFileSync(resolve(repoRoot, "scripts/check-db-target.mjs"), "utf8");
+  const source = readFileSync(resolve(repoRoot, "scripts/check-db-target.mjs"), "utf8");
 
-  const hostsIn = (source) => {
-    const block = /PRODUCTION_HOSTS\s*=\s*\[([\s\S]*?)\]/.exec(source)?.[1] ?? "";
-    return [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
-  };
+  const block = /PRODUCTION_HOSTS\s*=\s*\[([\s\S]*?)\]/.exec(source)?.[1] ?? "";
+  const hosts = [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 
-  assert.deepEqual(
-    hostsIn(script_),
-    hostsIn(guard),
-    "scripts/check-db-target.mjs and tests/e2e/support/guard.ts disagree about which hosts are production",
+  for (const required of ["hyderabadlinks.com", "azurewebsites.net", "database.windows.net", "vercel.app"]) {
+    assert.ok(hosts.includes(required), `PRODUCTION_HOSTS no longer refuses ${required}`);
+  }
+  /* The shared host is an address rather than a name, so it is checked by shape, not printed. */
+  assert.ok(
+    hosts.some((host) => /^\d+\.\d+\.\d+\.\d+$/.test(host)),
+    "PRODUCTION_HOSTS no longer refuses the shared database server's address",
   );
 });

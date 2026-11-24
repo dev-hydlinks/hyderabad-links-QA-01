@@ -153,7 +153,8 @@ export default async function ListingPage({ params, searchParams }: Props) {
                 <span className={`badge ${TONES[tone.tone] ?? TONES.grey}`}>{tone.label}</span>
               </div>
 
-              <table className="table table-sm mb-0">
+              <div className="table-responsive mb-0">
+                <table className="table table-sm mb-0">
                 <tbody>
                   <Fact label="Web address" value={listing.url ?? "No category, so no public page"} block />
                   <Fact label="Submitted by" value={listing.submittedByPhone ?? "Added by staff"} />
@@ -172,7 +173,8 @@ export default async function ListingPage({ params, searchParams }: Props) {
                     }
                   />
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
           </div>
 

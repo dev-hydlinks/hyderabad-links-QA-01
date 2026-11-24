@@ -119,7 +119,8 @@ export default async function AccountPage({ params, searchParams }: Props) {
 
               {/* A compact definition table rather than a two-column card grid: four short facts
                   read faster stacked with their labels than spread across a wide panel. */}
-              <table className="table table-sm mb-3">
+              <div className="table-responsive mb-3">
+                <table className="table table-sm mb-0">
                 <tbody>
                   <tr>
                     <th scope="row" className="fw-normal text-muted ps-0">
@@ -151,7 +152,8 @@ export default async function AccountPage({ params, searchParams }: Props) {
                     <td className="text-end pe-0 fw-semibold">{account.listingCount}</td>
                   </tr>
                 </tbody>
-              </table>
+                </table>
+              </div>
 
               <p className="text-muted font-size-12 mb-0">
                 The name, email and phone belong to the account holder and are edited by them. Staff

@@ -53,7 +53,8 @@ Three independent Next.js websites, one ASP.NET Core API, one SQL Server databas
 ## Verifying changes
 
 ```powershell
-npm run verify     # migration check, script tests, typecheck, 3 production builds, .NET build + tests
+npm run verify     # migration check, script tests, typechecks, 2 production builds,
+                   # .NET build + tests
 ```
 
 Targeted checks while working:

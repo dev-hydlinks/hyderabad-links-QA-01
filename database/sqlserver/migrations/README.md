@@ -31,3 +31,43 @@ has no PostgreSQL equivalent to compare with. Changes from here on are new numbe
 | generated `tsvector` column + GIN | full-text index over the base columns | See `S0008`. |
 | `pg_trgm` similarity | a maintained trigram table | See `S0008`. |
 | PostGIS `geography(Point,4326)` | `geography` | SQL Server's own spatial type, SRID 4326, with a spatial index. |
+
+## The destructive-approval marker, and the legacy exceptions
+
+A migration containing a destructive statement must carry a line of the form
+
+```
+-- approved-destructive: <reason>
+```
+
+`scripts/check-migrations.mjs` refuses the migration without it (rule 4, and rule 6 for statements
+built inside string literals), and the deployment workflow greps for the same marker to decide
+whether a pending migration may be applied unattended. One marker, two consumers: the checker makes
+it impossible to land such a migration unreviewed, and CI makes it impossible to apply one without a
+person.
+
+Files carrying it today: `S0011`, `S0013`, `S0014`, `S0029`, `S0030`, `S0034`.
+
+### Legacy exceptions, recorded rather than fixed
+
+Three migrations contain destructive statements and carry **no** marker:
+
+| Migration | What it removes | Why it has no marker |
+|---|---|---|
+| `S0010` | `ALTER TABLE dbo.permissions DROP CONSTRAINT permissions_code_format` (a named CHECK, replaced immediately) | Predates rule 5; `DROP CONSTRAINT` was not in rule 4's list at all |
+| `S0017` | a CHECK on `dbo.notifications`, found in `sys` and dropped through `QUOTENAME`, then re-created wider | Built as a string, so rule 4 could not see it — the gap rule 6 closes |
+| `S0026` | two `DROP INDEX`, several constraint drops through `QUOTENAME`, and two `ALTER COLUMN ... NULL` | Same: the drops were inside literals, and `ALTER COLUMN` without the word `TYPE` was outside rule 4 |
+
+**They are deliberately left unchanged.** All three are recorded in production's `dbo.SchemaVersions`,
+and DbUp journals by name: editing them cannot make an applied database safer, it only makes the
+history misleading about what was reviewed and when. For the same reason rule 6 has a floor
+(`HIDDEN_DESTRUCTIVE_FLOOR`, S0030 — the first migration not applied anywhere) rather than applying
+retrospectively and demanding markers that would be back-dated approvals.
+
+**None of the three can be applied automatically by CI.** The migrate job classifies only the
+*pending* set, which it reads from `migrate --what-if` against the journal. An applied migration is
+never pending, so these three are never candidates for auto-apply. The exposure the marker protects
+against is a *future* migration, which rule 6 now covers.
+
+What remains is an audit-trail gap, not a safety gap: none of the three records a human approval for
+its destructive statements, and this table is that record. Any new migration must carry the marker.

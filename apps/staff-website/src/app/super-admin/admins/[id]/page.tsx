@@ -188,13 +188,15 @@ export default async function AdminAccountPage({ params }: { params: Promise<{ i
 
         <div className="col-xl-6">
           <Panel title="History" description="Where this account came from.">
-            <table className="table table-sm mb-3">
+            <div className="table-responsive mb-3">
+              <table className="table table-sm mb-0">
               <tbody>
                 <Row label="Created" value={formatWhen(account.createdAt)} />
                 <Row label="Created by" value={detail.data.invitedByName ?? "the command line"} />
                 <Row label="Failed sign-ins" value={String(detail.data.failedLoginCount)} />
               </tbody>
-            </table>
+              </table>
+            </div>
             <p className="text-muted font-size-12 mb-0">
               Accounts are never deleted, only disabled, so the audit log and the record of what they
               approved stay intact.

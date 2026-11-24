@@ -4,7 +4,18 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <UserSecretsId>3ea4a279-8f2e-478b-af74-5b4f9fe431c1</UserSecretsId>
+    <!-- This project's own secrets store, and it must stay its own.
+
+         It previously carried the same UserSecretsId as the personal development checkout of this
+         codebase, which meant both read and wrote one `secrets.json` on this machine. Nothing in
+         either repository said so, and the effect was that a connection string set for one silently
+         became the other's: the two checkouts could not be pointed at different databases, which is
+         the whole reason there are two of them. Separate repositories, remotes and branches did not
+         help, because the thing that decides which database you connect to lives outside all three.
+
+         If this ever needs to be regenerated, `dotnet user-secrets init` writes a fresh one, but
+         check it differs from the other checkout's before trusting it. -->
+    <UserSecretsId>9f42c7a1-6b83-4e25-a9d4-72c1b8e6f503</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

@@ -26,6 +26,16 @@ if (args.Contains("migrate"))
     Environment.Exit(MigrationRunner.Run(builder.Configuration, builder.Environment.ContentRootPath, args.Contains("--what-if")));
 }
 
+// `-- db-verify` reads dbo.SchemaVersions and answers one question: does this database hold every
+// migration this build declares it needs (SchemaContract.MinimumSchemaVersion)? It is verification,
+// not execution -- it applies nothing, and a migration step that was skipped, or that ran and
+// declined a destructive script, is not evidence that the schema is there. Read-only, and it fails
+// closed: 0 satisfied, 1 a required migration is missing, 2 could not tell.
+if (args.Contains("db-verify"))
+{
+    Environment.Exit(SchemaVerification.Run(builder.Configuration, builder.Environment.ContentRootPath));
+}
+
 // `-- seed-dev` loads clearly labelled sample data. It refuses to run outside the Development
 // environment, and -- see LocalOnlyCommands -- without the flag saying the database target has been
 // checked. `npm run db:seed-dev` checks it and passes the flag.

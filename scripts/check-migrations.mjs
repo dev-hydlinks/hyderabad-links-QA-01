@@ -26,6 +26,19 @@
 //     Find the constraint in `sys` by what it is, then drop it through QUOTENAME -- S0013, S0017
 //     and S0026 all show the pattern. The floor is S0026 because earlier migrations are already
 //     applied and cannot be changed.
+//  6. From S0030 onward, destructive statements are also looked for INSIDE string literals, because
+//     rule 5 requires constraint drops to be built as a string and run through sp_executesql -- and
+//     rule 4 reads the SQL with its literals stripped out, so exactly the form rule 5 mandates was
+//     the one form rule 4 could not see. A DROP hidden in a literal demanded no approval marker,
+//     and CI reads that same marker to decide whether a pending migration may be applied
+//     unattended, so a destructive migration written in the required style was classified additive.
+//     This pass also covers the verbs rule 4 never listed: DROP CONSTRAINT, DROP INDEX, DROP VIEW,
+//     DROP TRIGGER/FUNCTION/PROCEDURE, sp_rename and any ALTER COLUMN. It is conservative by
+//     design: a statement it cannot place is treated as destructive, and the cost of a false
+//     positive is one reviewed comment line. The floor is S0030 because that is the first migration
+//     not yet applied anywhere -- S0010 to S0029 carry such statements and are already in
+//     production journals, where editing them would change nothing (DbUp journals by name) while
+//     making the history harder to read.
 
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -53,6 +66,38 @@ export function stripSql(sql) {
         else i++;
       }
       out += "''";
+    } else {
+      out += sql[i++];
+    }
+  }
+  return out;
+}
+
+/**
+ * Remove comments but keep string literals, for the rule 6 pass.
+ *
+ * Rule 4 uses stripSql, which blanks literals so prose inside them is not read as SQL. Rule 6 needs
+ * the opposite: the literal body is where a dynamic statement lives. Comments still have to go, or
+ * a migration explaining what it does not do ("no DROP TABLE here") would be flagged for saying so.
+ */
+export function stripComments(sql) {
+  let out = "";
+  let i = 0;
+  while (i < sql.length) {
+    const two = sql.slice(i, i + 2);
+    if (two === "--") {
+      while (i < sql.length && sql[i] !== "\n") i++;
+    } else if (two === "/*") {
+      const end = sql.indexOf("*/", i + 2);
+      i = end === -1 ? sql.length : end + 2;
+    } else if (sql[i] === "'") {
+      /* Copy the literal through, quotes and all, so its contents reach the rules. */
+      out += sql[i++];
+      while (i < sql.length) {
+        if (sql[i] === "'" && sql[i + 1] === "'") { out += "''"; i += 2; }
+        else if (sql[i] === "'") { out += sql[i++]; break; }
+        else out += sql[i++];
+      }
     } else {
       out += sql[i++];
     }
@@ -93,6 +138,39 @@ const DESTRUCTIVE_RULES = [
   },
 ];
 
+/**
+ * Rule 6 applies from this version on: the first migration not applied to any database.
+ *
+ * Deliberately not 1. S0010 to S0029 contain drops of exactly the kind rule 6 looks for and carry
+ * no marker; they are recorded in production's journal, so re-reading them cannot make them safer,
+ * and adding a comment to an applied migration only makes the history misleading. S0030 is where
+ * the rule can still change an outcome.
+ */
+export const HIDDEN_DESTRUCTIVE_FLOOR = 30;
+
+/**
+ * The verbs rule 4 never listed. Each loses data or breaks something that depends on it, and none
+ * was detectable at all before -- a literal `DROP CONSTRAINT` passed the checker as readily as one
+ * built in a string.
+ */
+const EXTRA_DESTRUCTIVE_RULES = [
+  { name: "DROP CONSTRAINT", test: (s) => /\bDROP\s+CONSTRAINT\b/i.test(s) },
+  { name: "DROP INDEX", test: (s) => /\bDROP\s+INDEX\b/i.test(s) },
+  { name: "DROP VIEW", test: (s) => /\bDROP\s+VIEW\b/i.test(s) },
+  { name: "DROP TRIGGER", test: (s) => /\bDROP\s+TRIGGER\b/i.test(s) },
+  { name: "DROP FUNCTION", test: (s) => /\bDROP\s+FUNCTION\b/i.test(s) },
+  { name: "DROP PROCEDURE", test: (s) => /\bDROP\s+(PROCEDURE|PROC)\b/i.test(s) },
+  { name: "DROP DEFAULT", test: (s) => /\bDROP\s+DEFAULT\b/i.test(s) },
+  /* A rename is a drop as far as anything reading the old name is concerned. */
+  { name: "sp_rename", test: (s) => /\bsp_rename\b/i.test(s) },
+  /* Rule 4 only caught "ALTER COLUMN ... TYPE". Narrowing a column, or making it NOT NULL, loses
+     just as much without the word TYPE anywhere in it. */
+  { name: "ALTER COLUMN", test: (s) => /\bALTER\s+COLUMN\b/i.test(s) },
+];
+
+/** Rule 6 looks for everything rule 4 does, plus the verbs above. */
+export const HIDDEN_DESTRUCTIVE_RULES = [...DESTRUCTIVE_RULES, ...EXTRA_DESTRUCTIVE_RULES];
+
 /** Returns a list of human-readable problems. Empty list means the migrations pass. */
 export function checkMigrations(dir) {
   const problems = [];
@@ -122,6 +200,21 @@ export function checkMigrations(dir) {
         `${file}: destructive statement(s) found (${hits.join(", ")}). ` +
           `Add a line "-- approved-destructive: <reason>" only after explicit approval.`,
       );
+    }
+
+    /* Rule 6. Same approval marker as rule 4, because the question it answers is the same one:
+       may CI apply this unattended? The message says where the statement was found, since the whole
+       problem is that it is somewhere rule 4 does not look. */
+    if (Number(match[1]) >= HIDDEN_DESTRUCTIVE_FLOOR && !APPROVAL_PATTERN.test(raw)) {
+      const withLiterals = stripComments(raw);
+      const hidden = HIDDEN_DESTRUCTIVE_RULES.filter((r) => r.test(withLiterals)).map((r) => r.name);
+      if (hidden.length > 0) {
+        problems.push(
+          `${file}: destructive statement(s) found (${hidden.join(", ")}), including inside dynamic SQL or ` +
+            `string literals. Add a line "-- approved-destructive: <reason>" only after explicit approval. ` +
+            `CI reads that marker to decide whether a pending migration may be applied unattended.`,
+        );
+      }
     }
 
     if (Number(match[1]) >= DYNAMIC_DROP_FLOOR) {

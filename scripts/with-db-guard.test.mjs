@@ -264,3 +264,80 @@ test("the three verbs the API refuses without the flag are the three that carry 
     "migrate must not require the local-target flag; the production migrate job runs it",
   );
 });
+
+// ------------------------------------------------------------------ migrate, and the CI route
+/*
+ * `migrate` has the widest blast radius of any verb here and is the only destructive one with no
+ * local-target check inside the API, because the production deployment runs that exact verb. The
+ * three tests below hold both halves of that arrangement in place: the npm route is guarded and
+ * pinned to a named catalogue, a refusal stops it before any migration process exists, and the
+ * deployment workflow keeps using the direct route that the guard is deliberately not in.
+ */
+
+test("db:migrate is guarded, and names the catalogue it expects", () => {
+  const pkg = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
+  const script = pkg.scripts?.["db:migrate"];
+
+  assert.ok(script, "there is no db:migrate script to guard");
+  assert.ok(script.includes(`node ${wrapper}`), "db:migrate must go through the wrapper");
+  /* `--expect` is what turns a local server with the wrong database into a refusal. Without it the
+     guard accepts any local catalogue, which is a weaker gate than this script is documented to
+     have -- and dropping the flag would be an easy, silent way to loosen it. */
+  assert.match(script, /--expect\s+\S+/, "db:migrate must name a catalogue, not merely require 'local'");
+});
+
+test("an unsafe target stops migrate before the migration process starts", () => {
+  /* The first test in this file made this claim of a command in general; this makes it of the verb
+     that writes schema. The stand-in records the arguments it was given, so the assertion is not
+     "a refusal was printed" but "nothing was ever started". */
+  const marker = join(scratch, "migrate-never-ran.txt");
+  const { code, out } = run(PRODUCTION, [
+    "--expect",
+    "HyderabadLinks_QA",
+    "--",
+    ...commandThatRuns(marker),
+    "--",
+    "migrate",
+  ]);
+
+  assert.equal(code, 1);
+  assert.match(out, /REFUSED - production/);
+  assert.equal(existsSync(marker), false, "migrate was started against a production target");
+});
+
+test("the deploy workflow applies migrations by the direct route, not a guarded npm script", () => {
+  /*
+   * The legitimate production pathway, checked against the workflow file as a fixture: nothing is
+   * run, no database is opened, no secret is read.
+   *
+   * This test exists because of a real regression. When the guard was put in front of every `db:`
+   * script, this workflow still told whoever had to apply a declined migration to run it through
+   * npm -- a command that now refuses a production server and cannot be talked out of it.
+   * Instructions that dead-end in a refusal teach people to go around the guard instead, so the
+   * workflow must not carry them.
+   */
+  const workflow = readFileSync(resolve(repoRoot, ".github/workflows/main_hyderabad-links-api.yml"), "utf8");
+
+  assert.ok(
+    workflow.includes("-- migrate --what-if"),
+    "the workflow must still list what it would apply before applying it",
+  );
+  assert.match(
+    workflow,
+    /run: dotnet run[^\n]*-- migrate\s*$/m,
+    "the apply step must run the migrate verb directly; the guard is deliberately not in this path",
+  );
+
+  const viaNpm = workflow
+    .split("\n")
+    .map((line, index) => [index + 1, line])
+    .filter(([, line]) => line.includes("npm run db:"))
+    .map(([number]) => number);
+
+  assert.deepEqual(
+    viaNpm,
+    [],
+    `the workflow routes a production database command through a guarded npm script, which the ` +
+      `target guard will refuse: line(s) ${viaNpm.join(", ")}`,
+  );
+});
