@@ -84,7 +84,7 @@ public sealed class AuthSettings
     /// <summary>
     /// Development and testing only (`Auth:DummyOtpEnabled`). When on, every login code is
     /// <see cref="DummyOtpCode"/> and no SMS is sent, so owner sign-in can be exercised before
-    /// MSG91 delivery is proven. Only the code's *value* changes: it is still hashed, stored,
+    /// real delivery is proven. Only the code's *value* changes: it is still hashed, stored,
     /// rate-limited, attempt-counted and consumed the same way, so the account, the session and the
     /// tokens are the production path exactly.
     ///

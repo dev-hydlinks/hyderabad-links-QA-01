@@ -91,9 +91,10 @@ if (args.Contains("db-check"))
     Environment.Exit(DatabaseChecks.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
 }
 
-// `-- sms-test --phone +91XXXXXXXXXX` sends one real login code through MSG91 and reports what MSG91
-// said. It answers "are the credentials and the DLT template right?" without deploying and asking a
-// real person to try signing in. It costs money, and it never prints the code.
+// `-- sms-test --phone +91XXXXXXXXXX` sends one real login code through the configured SMS provider
+// and reports what that provider said. It answers "are the credentials and the DLT template right?"
+// without deploying and asking a real person to try signing in. It costs money, and it never prints
+// the code.
 if (args.Contains("sms-test"))
 {
     Environment.Exit(SmsTest.Run(builder.Configuration, args));
@@ -165,42 +166,76 @@ builder.Services.AddSingleton(authSettings);
 builder.Services.AddSingleton<TokenService>();
 builder.Services.AddSingleton(new TotpSecrets(authSettings.TotpKey));
 
-if (builder.Environment.IsDevelopment())
+/* ---- Which provider sends the login code ---------------------------------------------
+   Configured under `Sms:Provider`, the same shape as Email, Payments and Media. Before this
+   switch existed one gateway was registered unconditionally outside Development -- with or without
+   its credentials -- and `UnconfiguredSmsSender` was registered nowhere, so the one class written
+   to say "there is no SMS provider" could never say it.
+
+   An unset `Sms:Provider` sends nothing outside Development. There is deliberately no "use
+   whichever credentials happen to be present": a deployment sends through the gateway it names, or
+   it does not send. See SmsSettings.Resolve. */
+var smsSettings = SmsSettings.Load(builder.Configuration);
+builder.Services.AddSingleton(smsSettings);
+
+/* A misspelt provider is not guessed at: it resolves to Unconfigured, and is announced here.
+   Announced and not thrown -- search, categories, locality lookup and every listing page work
+   without SMS, so refusing to start would take the whole public directory down over a typo in one
+   setting. */
+if (!SmsSettings.IsRecognised(smsSettings.Provider))
 {
-    // Local development: print OTP to the API console.
-    builder.Services.AddSingleton<ISmsSender, ConsoleSmsSender>();
+    Console.Error.WriteLine(
+        $"WARNING: Sms:Provider is '{smsSettings.Provider}', which this build does not recognise. "
+        + $"Known values: {string.Join(", ", SmsSettings.KnownProviders)}. No SMS will be sent, and "
+        + "every sign-in attempt will fail until it is corrected.");
 }
-else
+
+switch (SmsSettings.Resolve(smsSettings.Provider, builder.Environment.IsDevelopment()))
 {
-    /* Production: send OTP through MSG91.
+    case SmsProvider.Console:
+        // Local development: print the OTP to the API console. Nothing leaves the machine.
+        builder.Services.AddSingleton<ISmsSender, ConsoleSmsSender>();
+        break;
 
-       RemoveAllLoggers because MSG91's v5 OTP API takes the code as a query parameter, and
-       HttpClientFactory's own logging writes the request URI. The runtime redacts query strings in
-       that line -- checked, in Msg91SmsSenderTests, because the opposite was assumed first -- so
-       there is no leak today; this removes the dependency on a framework behaviour the project does
-       not control. The sender does its own logging instead, with the code never in it and the number
-       masked, which is what CLAUDE.md's rule about OTPs in logs asks for. */
-    builder.Services.AddHttpClient<ISmsSender, Msg91SmsSender>().RemoveAllLoggers();
+    case SmsProvider.Hyonweb:
+        /* RemoveAllLoggers is not optional here. HYONWEB's API is a GET, so the login code travels
+           in the query string, and HttpClientFactory's own logging writes the request URI -- which
+           would put every live OTP, and the number it went to, into the application log. That is
+           the one thing CLAUDE.md's rule about OTPs in logs forbids outright. The sender does its
+           own logging instead, with the code never in it and the number masked.
+           HyonwebSmsSenderTests asserts it. */
+        builder.Services.AddHttpClient<ISmsSender, HyonwebSmsSender>().RemoveAllLoggers();
 
-    /* Msg91SmsSender reads its credentials when it sends, not when it is constructed, so without
-       them the API starts perfectly and then throws on the first owner who tries to sign in. That
-       is the worst moment to find out, and nothing in a deployment log says it is coming.
+        /* The sender reads its credentials when it sends, not when it is constructed, so without
+           them the API starts perfectly and then throws on the first person who tries to sign in.
+           That is the worst moment to find out, and nothing in a deployment log says it is coming. */
+        if (string.IsNullOrWhiteSpace(builder.Configuration["Hyonweb:ApiKey"])
+            || string.IsNullOrWhiteSpace(builder.Configuration["Hyonweb:TemplateId"]))
+        {
+            Console.Error.WriteLine(
+                "WARNING: Sms:Provider is 'hyonweb' but Hyonweb:ApiKey and/or Hyonweb:TemplateId "
+                + "are not configured. The public API will work, but OTP sign-in will fail on every "
+                + "attempt until both are set.");
+        }
+        break;
 
-       A warning and not a throw, deliberately: OTP is only owner sign-in. Search, categories,
-       locality lookup and every listing page work without SMS, so refusing to start would take the
-       whole public directory down over a feature most visitors never touch. The line below is the
-       signal that belongs in Application Insights at deploy time. */
-    if (string.IsNullOrWhiteSpace(builder.Configuration["MSG91:AuthKey"])
-        || string.IsNullOrWhiteSpace(builder.Configuration["MSG91:TemplateId"]))
-    {
-        Console.Error.WriteLine(
-            "WARNING: MSG91:AuthKey and/or MSG91:TemplateId are not configured. The public API will "
-            + "work, but owner OTP sign-in will fail on every attempt until both are set.");
-    }
+    default:
+        /* No provider. Sending throws, OtpFlow records the failure, answers 503 and deletes the
+           challenge, so a caller's five-codes-an-hour allowance is not spent on codes that were
+           never going to arrive. */
+        builder.Services.AddSingleton<ISmsSender, UnconfiguredSmsSender>();
+
+        if (!builder.Environment.IsDevelopment())
+        {
+            Console.Error.WriteLine(
+                "WARNING: no SMS provider is configured (Sms:Provider). The public API will work, "
+                + "but owner and customer sign-in will fail on every attempt.");
+        }
+        break;
 }
 
 /* Dummy OTP: a temporary testing switch that replaces the random login code with a fixed one and
-   sends no SMS, so owner sign-in can be exercised before MSG91 delivery is proven. Off unless
+   sends no SMS, so owner sign-in can be exercised before real delivery is proven. Off unless
    `Auth:DummyOtpEnabled` says otherwise.
 
    Announced rather than refused outside Development, because this project has no staging
@@ -239,7 +274,7 @@ else if (string.Equals(emailSettings.Provider, "resend", StringComparison.Ordina
 {
     builder.Services.AddHttpClient<IEmailSender, ResendEmailSender>();
 
-    /* The same late-failure problem MSG91 had: with Email:Provider set to resend but no key, every
+    /* The same late-failure problem the SMS sender had: with Email:Provider set to resend but no key, every
        notification would fail one at a time with nothing said at deploy time. A warning, not a
        throw -- an email that does not send is recorded as a failed notification and loses nothing,
        so it is not worth refusing to start the API over. */

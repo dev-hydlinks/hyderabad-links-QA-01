@@ -1,6 +1,6 @@
 namespace BusinessDirectory.Api.Auth;
 
-/// <summary>Sends the login code. The production implementation (MSG91, DLT-registered template) is added before launch.</summary>
+/// <summary>Sends the login code. The production implementation sends through a DLT-registered template; Sms:Provider chooses it.</summary>
 public interface ISmsSender
 {
     Task SendOtpAsync(string phoneE164, string code, CancellationToken cancellationToken);

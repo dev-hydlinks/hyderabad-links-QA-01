@@ -24,7 +24,7 @@ namespace BusinessDirectory.Api.Auth;
 /// matches on <c>purpose</c> as well as on the phone number.
 /// </para>
 /// <para>
-/// MSG91 is untouched by any of this: the code is generated, hashed and stored exactly as before and
+/// The SMS provider is untouched by any of this: the code is generated, hashed and stored exactly as before and
 /// handed to <see cref="ISmsSender"/>, whichever flow asked for it.
 /// </para>
 /// </summary>
@@ -119,13 +119,13 @@ public static class OtpFlow
 
         if (settings.DummyOtpEnabled)
         {
-            /* Nothing is sent, so MSG91 is never called and no SMS is paid for. Logged on every
+            /* Nothing is sent, so the SMS provider is never called and no SMS is paid for. Logged on every
                request, at warning, because a sign-in bypass that leaves no trace is one nobody
                notices was left on. The code itself stays out of the line: it is in configuration
                and in the docs, not in a log (CLAUDE.md). */
             logger.LogWarning(
                 "Auth:DummyOtpEnabled is ON. No SMS was sent to {Phone}; the fixed test code will be accepted.",
-                Msg91SmsSender.Mask(phone));
+                PhoneNumber.Mask(phone));
             return null;
         }
 
@@ -136,12 +136,12 @@ public static class OtpFlow
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException)
         {
             /* Three kinds of failure, one answer. InvalidOperationException is the sender's own
-               refusal (no credentials, or MSG91 rejecting the template); HttpRequestException is
-               MSG91 being unreachable; TaskCanceledException is it timing out.
+               refusal (no credentials, or the gateway rejecting the template); HttpRequestException is
+               the gateway being unreachable; TaskCanceledException is it timing out.
 
                The challenge is deleted, which is the part that matters. A code nobody received must
                not count against this number's five-an-hour allowance or start its resend cooldown:
-               leaving the rows behind meant that somebody trying to sign in during an MSG91 outage
+               leaving the rows behind meant that somebody trying to sign in during a gateway outage
                burned their whole allowance on codes that never arrived and was then refused with
                429 for the rest of the hour. */
             await DeleteUnsentChallenge(db, challengeId, logger, ct);

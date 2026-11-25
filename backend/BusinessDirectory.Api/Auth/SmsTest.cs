@@ -3,12 +3,12 @@ using Microsoft.Extensions.Logging;
 namespace BusinessDirectory.Api.Auth;
 
 /// <summary>
-/// `-- sms-test --phone +91XXXXXXXXXX` sends one real login code through MSG91 and reports what
-/// MSG91 said.
+/// `-- sms-test --phone +91XXXXXXXXXX` sends one real login code through the configured SMS
+/// provider and reports what the provider said.
 ///
-/// It exists because there was no way to answer "are my MSG91 credentials right?" short of
-/// deploying and asking a real person to try signing in — and when that failed, the only evidence
-/// was a 503 and a log line. This runs the *same* `Msg91SmsSender` the API uses, with the same
+/// It exists because there was no way to answer "are my SMS credentials right?" short of deploying
+/// and asking a real person to try signing in — and when that failed, the only evidence was a 503
+/// and a log line. This runs the *same* sender the API registers, chosen the same way, with the same
 /// configuration, so a pass here means the live path works rather than that something like it does.
 ///
 /// Two things it deliberately does not do:
@@ -31,7 +31,8 @@ public static class SmsTest
             Console.Error.WriteLine(
                 "Usage: dotnet run --project backend/BusinessDirectory.Api -- sms-test --phone +919876543210");
             Console.Error.WriteLine();
-            Console.Error.WriteLine("Sends one real login code through MSG91 to that number. It costs money.");
+            Console.Error.WriteLine(
+                "Sends one real login code to that number through the configured SMS provider. It costs money.");
             return 1;
         }
 
@@ -41,35 +42,81 @@ public static class SmsTest
             return 1;
         }
 
-        var authKey = configuration["MSG91:AuthKey"];
-        var templateId = configuration["MSG91:TemplateId"];
+        var settings = SmsSettings.Load(configuration);
 
-        // Checked here as well as in the sender, so the answer is a sentence rather than a stack
-        // trace, and so it names which half is missing.
-        if (string.IsNullOrWhiteSpace(authKey) || string.IsNullOrWhiteSpace(templateId))
+        if (!SmsSettings.IsRecognised(settings.Provider))
         {
-            Console.Error.WriteLine("MSG91 is not configured.");
-            Console.Error.WriteLine($"  MSG91:AuthKey    {(string.IsNullOrWhiteSpace(authKey) ? "MISSING" : "set")}");
-            Console.Error.WriteLine($"  MSG91:TemplateId {(string.IsNullOrWhiteSpace(templateId) ? "MISSING" : "set")}");
-            Console.Error.WriteLine();
-            Console.Error.WriteLine("Set both with user-secrets locally, or as App Service settings in Azure:");
-            Console.Error.WriteLine("  dotnet user-secrets set \"MSG91:AuthKey\" \"...\" --project backend/BusinessDirectory.Api");
+            Console.Error.WriteLine($"Sms:Provider is '{settings.Provider}', which this build does not recognise.");
+            Console.Error.WriteLine($"  known values: {string.Join(", ", SmsSettings.KnownProviders)}");
             return 1;
         }
 
-        Console.WriteLine($"Sending a login code to {Msg91SmsSender.Mask(normalised)} through MSG91.");
+        /* isDevelopment: false — a real send is the whole point of this command, so the console
+           sender is never what it wants, even when run on a laptop. Resolving the provider the same
+           way the API does is what makes a pass here mean the live path works. */
+        var provider = SmsSettings.Resolve(settings.Provider, isDevelopment: false);
+
+        return provider switch
+        {
+            SmsProvider.Hyonweb => SendThroughHyonweb(configuration, normalised),
+
+            /* Only reachable by asking for it by name, since the fallback path never chooses the
+               console sender here. Refused rather than run: it would print "accepted" having sent
+               nothing, which is the one answer this command must never give. */
+            SmsProvider.Console => Refuse(
+                "Sms:Provider is 'console', which writes the code to this console and sends no SMS.",
+                "Set Sms:Provider to a real provider before using sms-test."),
+
+            _ => Refuse(
+                "No SMS provider is configured, so there is nothing to test.",
+                "Set Sms:Provider (and that provider's credentials) with user-secrets locally, or as "
+                + "App Service settings in Azure."),
+        };
+    }
+
+    private static int Refuse(string what, string next)
+    {
+        Console.Error.WriteLine(what);
+        Console.Error.WriteLine();
+        Console.Error.WriteLine(next);
+        return 1;
+    }
+
+    /// <summary>
+    /// The HYONWEB path: the same sender the API registers, the same configuration, and the
+    /// gateway's own refusal carried through to the console.
+    /// </summary>
+    private static int SendThroughHyonweb(IConfiguration configuration, string normalised)
+    {
+        var apiKey = configuration["Hyonweb:ApiKey"];
+        var templateId = configuration["Hyonweb:TemplateId"];
+
+        // Checked here as well as in the sender, so the answer is a sentence rather than a stack
+        // trace, and so it names which half is missing.
+        if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(templateId))
+        {
+            Console.Error.WriteLine("HYONWEB is selected but not configured.");
+            Console.Error.WriteLine($"  Hyonweb:ApiKey     {(string.IsNullOrWhiteSpace(apiKey) ? "MISSING" : "set")}");
+            Console.Error.WriteLine($"  Hyonweb:TemplateId {(string.IsNullOrWhiteSpace(templateId) ? "MISSING" : "set")}");
+            Console.Error.WriteLine();
+            Console.Error.WriteLine("Set both with user-secrets locally, or as App Service settings in Azure:");
+            Console.Error.WriteLine("  dotnet user-secrets set \"Hyonweb:ApiKey\" \"...\" --project backend/BusinessDirectory.Api");
+            return 1;
+        }
+
+        Console.WriteLine($"Sending a login code to {PhoneNumber.Mask(normalised)} through HYONWEB.");
         Console.WriteLine($"  template: {templateId}");
         Console.WriteLine("  the code is not printed here on purpose: look at the phone.");
         Console.WriteLine();
 
-        // The same sender the API registers, with its own logging turned down to warnings so the
-        // output is the result and not a request trace.
+        // The same sender the API registers, with its own logging turned down so the output is the
+        // result and not a request trace.
         using var loggerFactory = LoggerFactory.Create(logging => logging
             .AddSimpleConsole(options => options.SingleLine = true)
             .SetMinimumLevel(LogLevel.Information));
 
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        var sender = new Msg91SmsSender(http, configuration, loggerFactory.CreateLogger<Msg91SmsSender>());
+        var sender = new HyonwebSmsSender(http, configuration, loggerFactory.CreateLogger<HyonwebSmsSender>());
 
         try
         {
@@ -81,20 +128,20 @@ public static class SmsTest
             Console.Error.WriteLine("FAILED.");
             Console.Error.WriteLine($"  {ex.Message}");
             Console.Error.WriteLine();
-            Console.Error.WriteLine("What MSG91's usual refusals mean:");
-            Console.Error.WriteLine("  'authkey' or 401        the auth key is wrong, or the account is suspended");
+            Console.Error.WriteLine("The usual causes:");
+            Console.Error.WriteLine("  401 / invalid key       the API key is wrong, or the account is suspended");
             Console.Error.WriteLine("  template not approved   the DLT template is not live yet on this account");
             Console.Error.WriteLine("  insufficient balance    top the account up");
             Console.Error.WriteLine("  invalid number          the number is not reachable on this route");
             return 1;
         }
 
-        Console.WriteLine("MSG91 accepted it.");
+        Console.WriteLine("HYONWEB accepted the request.");
         Console.WriteLine();
         Console.WriteLine("Accepted is not delivered. If no SMS arrives within a minute or two, the");
-        Console.WriteLine("template's variables are the first thing to check: this sender passes the code");
-        Console.WriteLine("as the `otp` parameter and also as Param2, so a template whose variable is named");
-        Console.WriteLine("something else will send a message with an empty code in it.");
+        Console.WriteLine("DLT template is the first thing to check: the message this sender composes has to");
+        Console.WriteLine("match the approved template exactly, or the gateway accepts the request and the");
+        Console.WriteLine("message is dropped downstream.");
         return 0;
     }
 
