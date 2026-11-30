@@ -15,7 +15,8 @@ document is generated from the endpoints themselves, so where the two disagree, 
 | `/api/v1/auth/admin` | admin login (public) | `POST /login {email, password}` -> `{accessToken, refreshToken, expiresInSeconds}`, `POST /refresh {refreshToken}`, `POST /logout {refreshToken}`. Invite-only: there is no sign-up endpoint, and the first account is created by the CLI bootstrap |
 | `/api/v1/admin` | administrators | `GET /me`; `GET /listings?status&page&pageSize`; `POST /listings`; `GET /listings/{id}`; `PUT /listings/{id}`; `POST /listings/{id}/approve`; `POST /listings/{id}/reject {reason}` |
 | `/api/v1/super-admin` | super-administrators | Phase 7 |
-| `/webhooks/razorpay` | Razorpay (signed) | Phase 6 |
+| `/webhooks/payu` | PayU (hashed, then verified server to server) | Phase 6 |
+| `/payments/payu/callback` | PayU (hashed, then verified server to server) | Phase 6 |
 | `/health/live` | platform probes | exists |
 
 ## `GET /api/v1/public/listings/search`

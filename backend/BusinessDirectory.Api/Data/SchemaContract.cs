@@ -70,8 +70,7 @@ public static class SchemaContract
     ///
     /// <para>
     /// This is the deploy-first case written down. A migration listed here may be absent from the
-    /// database when this build ships, because the code was written to work without it. Empty
-    /// today: there is no migration above S0034 in this repository.
+    /// database when this build ships, because the code was written to work without it.
     /// </para>
     ///
     /// <para>
@@ -81,5 +80,13 @@ public static class SchemaContract
     /// the API does not need it. "Forgot to think about it" is not one of the options.
     /// </para>
     /// </summary>
-    public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>();
+    public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>
+    {
+        /* S0035 moves the default on subscription_payments.provider to 'payu'. The API never relies
+           on that default: Subscriptions.CreateAttemptAsync writes the provider explicitly on every
+           insert, and always has. So this build runs identically against a database with or without
+           S0035, and the minimum is deliberately not raised for it -- raising it would refuse to
+           start over a default nothing reads. */
+        [35] = "Changes a column default the API never reads: every insert names the provider explicitly.",
+    };
 }

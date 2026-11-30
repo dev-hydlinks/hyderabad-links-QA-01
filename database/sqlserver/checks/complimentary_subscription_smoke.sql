@@ -5,7 +5,7 @@
 -- constraints rather than application code: a complimentary period must name the admin who granted
 -- it and the reason, and a paid one must name neither. The second half is the one worth having --
 -- without it, a grant could be recorded as a payment and would then appear in a report somebody
--- reconciles against Razorpay.
+-- reconciles against PayU.
 --
 -- It also asserts the thing the whole feature rests on: that a granted period grants exactly what a
 -- paid one grants, because dbo.listing_entitlements reads the period and the clock and does not

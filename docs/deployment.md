@@ -91,22 +91,23 @@
   - A send that fails answers **503** and **deletes the challenge**, so a provider outage does not
     burn the caller's five-codes-an-hour allowance on codes that never arrived.
 - **Payments for the Verified plan** (needed the moment the ₹399 plan goes on sale). Settings on the
-  API: `Payments__Provider=razorpay`, `Payments__KeyId`, `Payments__KeySecret` and
-  `Payments__WebhookSecret` — the last two are secrets, so Key Vault references. `Payments__PlanSlug`
+  API: `Payments__Provider=payu`, `Payments__MerchantKey`, `Payments__MerchantSalt`,
+  `Payments__CallbackBaseUrl` and `Payments__ReturnBaseUrl` — the last two are secrets, so Key Vault references. `Payments__PlanSlug`
   and `Payments__PeriodMonths` default to `verified` and `12`; the price itself is read from the
   `plans` table on every request and is never configuration.
   - With no provider set the subscription endpoints answer **503** and write nothing. A key id
     without its secret counts as unconfigured, deliberately: a checkout that opens and cannot then
     be verified ends with a customer charged and no subscription.
-  - The **webhook** must be registered in Razorpay's dashboard against
-    `POST https://<api-host>/api/v1/webhooks/razorpay` for the `payment.captured` event, with the
-    same secret as `Payments__WebhookSecret`. Without it, a customer who closes the tab mid-payment
+  - The **server-to-server callback** must be registered in PayU's dashboard against
+    `POST https://<api-host>/api/v1/webhooks/payu`. It needs no separate secret: PayU hashes it
+    with the same merchant salt. Without it, a customer who closes the tab mid-payment
     is charged and their listing stays Free — the browser's return trip is not a reliable messenger.
-  - Use Razorpay's **test keys** (`rzp_test_…`) in staging. Staging and production must not share one
-    Razorpay account: a webhook from either would reach whichever endpoint is registered, and the
+  - Use PayU's **test credentials** with `Payments__Environment=test` in staging. Staging and
+    production must not share one PayU account: a callback from either would reach whichever
+    endpoint is registered, and the
     other environment's database has no record of that order.
-  - **A live key is refused until it is approved.** Razorpay puts the mode in the key id, so a
-    `rzp_live_…` key is recognised as live and ignored unless `Payments__LiveModeApproved=true` is
+  - **The live environment is refused until it is approved.** PayU does not mark its credentials as
+    test or live, so the environment is an explicit setting and ignored unless `Payments__LiveModeApproved=true` is
     also set; until then payments answer 503 exactly as if nothing were configured, and the API says
     so on boot. The flag is permission, not a mode switch: with it on, a test key is still a test
     key, so switching back to test mode needs no second change. Set it on the day live payments are

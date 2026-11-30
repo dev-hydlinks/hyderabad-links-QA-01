@@ -1,60 +1,32 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { confirmPaymentAction, startPaymentAction } from "@/app/account/listings/[id]/subscription/actions";
-
-/** Razorpay's checkout script, loaded on the first click rather than on every page view. */
-const CHECKOUT_SCRIPT = "https://checkout.razorpay.com/v1/checkout.js";
-
-type RazorpayResult = {
-  razorpay_order_id?: string;
-  razorpay_payment_id?: string;
-  razorpay_signature?: string;
-};
-
-type RazorpayInstance = { open: () => void };
-
-declare global {
-  // Added by the checkout script once it has loaded. Only ever read, never assigned here.
-  interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
-  }
-}
-
-function loadCheckout(): Promise<void> {
-  if (typeof window === "undefined") return Promise.reject(new Error("no window"));
-  if (window.Razorpay) return Promise.resolve();
-
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(`script[src="${CHECKOUT_SCRIPT}"]`);
-    if (existing) {
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error("script failed")), { once: true });
-      return;
-    }
-
-    const script = document.createElement("script");
-    script.src = CHECKOUT_SCRIPT;
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("script failed"));
-    document.head.appendChild(script);
-  });
-}
+import { useRef, useState } from "react";
+import { startPaymentAction } from "@/app/account/listings/[id]/subscription/actions";
 
 /**
  * Pays for the Verified plan.
  *
- * The sequence is deliberate. The order is opened by our own API first, so a payment can only ever
- * be made against an order this database already knows about; the checkout then runs in Razorpay's
- * own frame, so no card detail touches this site; and the result it hands back is sent straight to
- * the API, which is the only side holding the key secret and therefore the only side that can decide
- * the payment was real. This component cannot grant anything, which is the point of writing it this
- * way.
+ * <b>The sequence is deliberate, and this component cannot grant anything.</b>
  *
- * A customer who closes the tab mid-payment is not lost: Razorpay's webhook reaches the API without
- * a browser, and that path grants the same subscription.
+ * 1. Our own API prepares the payment and records the attempt, so a payment can only ever be made
+ *    against a transaction this database already knows about, for a listing it knows, for an amount
+ *    it set from the `plans` table.
+ * 2. The browser posts PayU's signed form to PayU, who take the card or UPI details on their own
+ *    page. No payment detail touches this site.
+ * 3. PayU returns the result **to the API**, not here. The API asks PayU server to server what
+ *    actually happened before any subscription is granted, and only then redirects back to this
+ *    screen with a word saying how it went.
+ *
+ * That third step is why there is nothing in this file that reports a payment as successful: a
+ * browser arriving anywhere, with anything in the URL, proves nothing. The `?payment=` parameter
+ * this screen reads afterwards is only ever displayed.
+ *
+ * A customer who closes the tab mid-payment is not lost either: PayU's server-to-server callback
+ * reaches the API without a browser, and that path grants the same subscription.
+ *
+ * <b>Why a real form submit and not fetch().</b> PayU's checkout is a page, not an API: it expects a
+ * top-level form POST and answers with HTML. A hidden auto-submitted form is the whole mechanism,
+ * and it works with no JavaScript beyond the click that builds it.
  */
 export function UpgradeButton({
   listingId,
@@ -65,10 +37,13 @@ export function UpgradeButton({
   priceLabel: string;
   renewal: boolean;
 }) {
-  const router = useRouter();
+  const form = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [checkout, setCheckout] = useState<{
+    url: string;
+    fields: Record<string, string>;
+  } | null>(null);
 
   async function pay() {
     setBusy(true);
@@ -77,71 +52,20 @@ export function UpgradeButton({
     const started = await startPaymentAction(listingId);
     if (!started.ok) {
       setBusy(false);
+      // The API's own wording: it is the side that knows whether payments are configured at all,
+      // and its messages already say "nothing has been charged", which is what an owner needs.
       setMessage(started.message);
       return;
     }
 
-    try {
-      await loadCheckout();
-    } catch {
-      setBusy(false);
-      // The order exists and is unpaid, which is harmless: it expires at the provider.
-      setMessage("The payment window could not be loaded. Check your connection and try again — nothing has been charged.");
-      return;
-    }
+    /* The fields are rendered exactly as the API supplied them and submitted unchanged. PayU's hash
+       covers them, so editing any value here would only produce a payment PayU refuses. */
+    setCheckout({ url: started.checkoutUrl, fields: started.fields });
 
-    const Razorpay = window.Razorpay;
-    if (!Razorpay) {
-      setBusy(false);
-      setMessage("The payment window could not be loaded. Nothing has been charged.");
-      return;
-    }
-
-    const checkout = new Razorpay({
-      key: started.keyId,
-      order_id: started.orderId,
-      amount: started.amountPaise,
-      currency: started.currency,
-      name: "HYDERABAD LINKS",
-      description: `${started.planName} plan — ${started.businessName}`,
-      handler: async (result: RazorpayResult) => {
-        const confirmed = await confirmPaymentAction(listingId, {
-          razorpayOrderId: result.razorpay_order_id ?? "",
-          razorpayPaymentId: result.razorpay_payment_id ?? "",
-          razorpaySignature: result.razorpay_signature ?? "",
-        });
-
-        setBusy(false);
-        if (!confirmed.ok) {
-          setMessage(confirmed.message);
-          return;
-        }
-
-        setDone(
-          confirmed.paidUntil
-            ? `Payment received. This listing is Verified until ${new Date(confirmed.paidUntil).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}.`
-            : "Payment received.",
-        );
-        router.refresh();
-      },
-      modal: {
-        // Closing the window is not a failure: no payment was made, and the order simply goes unused.
-        ondismiss: () => {
-          setBusy(false);
-          setMessage("Payment cancelled. Nothing has been charged.");
-        },
-      },
-    });
-
-    checkout.open();
-  }
-
-  if (done) {
-    return (
-      <p role="status" className="rounded-xl bg-brand-50 px-5 py-4 text-sm font-bold text-brand-800">
-        {done}
-      </p>
-    );
+    /* Submitted after React has rendered the inputs. requestAnimationFrame rather than an effect
+       because this is a one-shot handover, not state to keep in sync: the page is about to be
+       replaced by PayU's. */
+    requestAnimationFrame(() => form.current?.submit());
   }
 
   return (
@@ -152,13 +76,26 @@ export function UpgradeButton({
         disabled={busy}
         className="cursor-pointer rounded-full bg-brand-700 px-7 py-3 text-sm font-extrabold text-white hover:bg-brand-800 disabled:cursor-default disabled:opacity-60"
       >
-        {busy ? "Opening payment..." : renewal ? `Renew for ${priceLabel}` : `Get Verified for ${priceLabel}`}
+        {busy ? "Taking you to PayU..." : renewal ? `Renew for ${priceLabel}` : `Get Verified for ${priceLabel}`}
       </button>
 
       {message ? (
         <p role="alert" className="mt-3 text-sm font-bold text-red-700">
           {message}
         </p>
+      ) : null}
+
+      {/*
+        The handover to PayU. Rendered only once a payment has been prepared, and never visible: it
+        exists for the one submit above. `hidden` rather than CSS, so it is out of the accessibility
+        tree as well as off the screen.
+      */}
+      {checkout ? (
+        <form ref={form} action={checkout.url} method="post" hidden aria-hidden="true">
+          {Object.entries(checkout.fields).map(([name, value]) => (
+            <input key={name} type="hidden" name={name} value={value} readOnly />
+          ))}
+        </form>
       ) : null}
     </div>
   );

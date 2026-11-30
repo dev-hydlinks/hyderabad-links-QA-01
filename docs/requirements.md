@@ -38,7 +38,7 @@ same day.
   must never grant it automatically). It is granted only by a payment whose signature verified, and
   it lasts exactly as long as the period paid for.
 - Downgrades never silently delete media.
-- Paid features activate only after the backend confirms payment (signed, idempotent Razorpay webhooks).
+- Paid features activate only after the backend confirms payment with PayU server to server (hashed, idempotent callbacks; a browser redirect never activates anything).
 
 ## Public URL structure
 `/`, `/{city}`, `/{city}/{locality}`, `/{city}/{locality}/{category}`, `/{city}/{locality}/{category}/{business-slug}`

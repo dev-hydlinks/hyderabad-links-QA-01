@@ -8,7 +8,7 @@
  * Linux. One wrapper keeps the rule in a single place, written once, with the guard itself as the
  * only source of truth about what "safe" means.
  *
- *   node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run --project x -- db-reset
+ *   node scripts/with-db-guard.mjs --expect hyderab3_qa2_hl_db -- dotnet run --project x -- db-reset
  *
  * Everything before the first `--` is for the guard; everything after it is the command to run.
  * A second `--` is left alone, because `dotnet run` needs one of its own.
@@ -29,7 +29,7 @@ const split = argv.indexOf("--");
 
 if (split === -1 || split === argv.length - 1) {
   console.error("with-db-guard: expected `-- <command>` after the guard's own options.");
-  console.error("  example: node scripts/with-db-guard.mjs --expect HyderabadLinks_QA -- dotnet run ...");
+  console.error("  example: node scripts/with-db-guard.mjs --expect hyderab3_qa2_hl_db -- dotnet run ...");
   process.exit(2);
 }
 

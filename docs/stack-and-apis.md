@@ -25,8 +25,8 @@ reference that quietly implies more than is true is worse than no reference.
 | Cloudflare R2 | Media-storage |
 | AWS SDK for .NET (S3) | R2-client |
 | Azure Blob Storage | Fallback-storage |
-| Razorpay | Payments |
-| MSG91 | OTP-delivery |
+| PayU | Payments |
+| HYONWEB | OTP-delivery |
 | Resend | Email |
 | JWT | Authorization |
 | OTP | Authentication |
@@ -156,7 +156,6 @@ DELETE     /listings/{id}/media/{mediaId}
 GET,POST   /listings/{id}/links    DELETE /listings/{id}/links/{linkId}
 GET        /listings/{id}/subscription
 POST       /listings/{id}/subscription/order
-POST       /listings/{id}/subscription/verify
 GET        /listings/{id}/alerts
 POST       /listings/{id}/alerts/{alertId}/acknowledge
 ```
@@ -200,7 +199,8 @@ PUT,DELETE /listings/{id}/featured
 ### Webhook and health — no authentication
 
 ```
-POST /api/v1/webhooks/razorpay     GET /health/live     GET /health/ready
+POST /api/v1/webhooks/payu     POST /api/v1/payments/payu/callback
+GET  /health/live              GET  /health/ready
 ```
 
 The webhook has no token and no authorization policy by design. It authenticates by HMAC signature
@@ -213,12 +213,12 @@ was not edited in transit.
 
 | API | Role | State |
 | --- | --- | --- |
-| Razorpay Orders | Order-creation | Working, test mode |
-| Razorpay Webhooks | Payment-confirmation | Working, test mode |
+| PayU hosted checkout | Payment-initiation | Written, never used with a real payment |
+| PayU `verify_payment` | Payment-confirmation | Written, never used with a real payment |
 | Cloudflare R2 (S3) | File-storage | Working |
 | MSG91 | SMS | Not configured |
 | Resend | Email | Not configured |
 | Azure Blob Storage | File-storage | Supported, not in use |
 
-Razorpay stays in test mode until `Payments:LiveModeApproved` is set. A `rzp_live_` key is refused
+PayU stays in its test environment until `Payments:LiveModeApproved` is set. `Payments:Environment=live` is refused
 until then, and the subscription endpoints answer 503 exactly as if nothing were configured.

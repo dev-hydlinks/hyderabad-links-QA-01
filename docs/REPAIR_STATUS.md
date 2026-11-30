@@ -178,7 +178,7 @@ dev seed, which must never run against production). It will be proven by the fir
 6. **Email provider** (`Email:Provider`) — unset outside Development, so notifications are recorded
    as `failed` rather than sent. The table makes that visible, which is the design.
 7. **Payment provider for the ₹399 Verified plan.** `subscription_payments.provider` defaults to
-   `razorpay`; no keys, and no code writes the table yet.
+   `payu` (S0035); no credentials, and no code writes the table yet.
 
 ## Second pass — links, entitlements and the deployed sites
 
@@ -229,11 +229,11 @@ the public directory down over a feature most visitors never touch.
 or wrote any of them**. The links half was finished in the second pass; this pass finished the other
 half, so the Rs 399 plan can actually be bought.
 
-- **`Payments/`** — `PaymentSettings` (configured under `Payments:`), `RazorpaySignature`,
-  `IPaymentGateway` / `RazorpayGateway` / `UnconfiguredPaymentGateway`, and `Subscriptions`, which
+- **`Payments/`** — `PaymentSettings` (configured under `Payments:`), `PayUHash`,
+  `IPaymentGateway` / `PayUGateway` / `UnconfiguredPaymentGateway`, and `Subscriptions`, which
   is the only place a listing becomes Verified.
 - **`GET|POST /api/v1/me/listings/{id}/subscription`, `/order`, `/verify`** — the owner's side.
-- **`POST /api/v1/webhooks/razorpay`** — the path that does not need a browser, for the customer who
+- **`POST /api/v1/webhooks/payu`** — the path that does not need a browser, for the customer who
   closes the tab mid-payment. Signature over the raw body; redelivery is harmless.
 - **`GET /api/v1/me/subscriptions`** — every listing's plan in one request, for the dashboard.
 - **Owner screens** — `/account/subscription` (the sidebar item that waited for this table) and
@@ -270,8 +270,8 @@ with this Connection"*, so an order the database had no record of answered **500
 Neither test layer could have caught it: the integration tests run without a database and never
 reach the query, the SQL checks run without the C# and never reach the rollback.
 
-**Not proven, and will not be until the owner provides keys:** that Razorpay accepts an order, that
-a real payment's signature verifies, and that the subscription it buys appears. Nothing is
+**Not proven, and will not be until the owner provides keys:** that PayU accepts a checkout, that
+a real payment verifies, and that the subscription it buys appears. Nothing is
 simulated and no subscription row has ever been written outside a rolled-back transaction.
 
 ## Fourth pass — expiry, the receipt, and the security header (2026-10-25)
@@ -302,7 +302,7 @@ before it runs.
 Router inlines its hydration scripts and removing that needs a per-request nonce through middleware,
 which is a deliberate change rather than part of a security pass. The rest is real: no plugins, no
 base-tag hijack, no framing, no cross-origin form posts, and nothing loaded from an origin the
-policy does not name. Razorpay's script and frame origins are allowed on the public site **only**;
+policy does not name. PayU's checkout host is allowed as a form-action target on the public site **only**;
 the two admin sites allow no third party at all.
 
 **Admin panels.** A moderator could not tell a paying business from a free one before suspending it,
@@ -316,7 +316,7 @@ for ever. It now groups by the effective plan.
 |---|---|
 | `npm run db:check` | **16/16 passed, 212 assertions**, against the live database |
 | `npm run verify` | **passed** — 19 script tests, three production builds, 458 unit, 149 integration, no warnings |
-| CSP, on both running sites | **present and correct** — the real category tree and the admin login form still render, and Razorpay is named on the public site only |
+| CSP, on both running sites | **present and correct** — the real category tree and the admin login form still render, and PayU is named on the public site only |
 | `subscription_activated` notification | **accepted by the live constraint**, proved by an insert inside a rolled-back transaction |
 
 **Not verified:** that a receipt actually sends. It runs only behind a verified signature, and
@@ -324,10 +324,10 @@ manufacturing one would mean writing a paid subscription nobody paid for.
 
 ## Still to build or decide
 
-- **The payment provider is still the owner's choice** (D45). The Razorpay adapter is written and
-  refuses to run unconfigured; `Payments:KeyId`, `Payments:KeySecret` and `Payments:WebhookSecret`
-  switch it on, and the webhook must be registered in Razorpay's dashboard for `payment.captured`.
-- **MSG91's template variables.** The sender posts `Param1`/`Param2`/`Param3` alongside the `otp`
+- **The payment provider is PayU** (D60). The adapter is written and
+  refuses to run unconfigured; `Payments:MerchantKey`, `Payments:MerchantSalt` and `Payments:CallbackBaseUrl`
+  switch it on, and the callback must be registered in PayU's dashboard.
+- **HYONWEB's template variables.** The sender posts `Param1`/`Param2`/`Param3` alongside the `otp`
   query parameter. If the DLT-approved template uses different variable names, MSG91 answers success
   and no code arrives. One real send is the only way to know.
 - **The first super-admin account**, which still blocks testing the admin and super-admin sites past

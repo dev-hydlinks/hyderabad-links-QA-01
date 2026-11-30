@@ -1,6 +1,6 @@
 -- S0033: a subscription can be granted by staff, and it says so.
 --
--- Every row in `dbo.subscriptions` until now came from a payment: the Razorpay webhook verifies a
+-- Every row in `dbo.subscriptions` until now came from a payment: the payment callback verifies a
 -- signature and extends the period. There is no way for the platform owner to put a listing on the
 -- Verified plan without one -- not for a business being compensated for a mistake, not for a launch
 -- partner, not for a staff member's own listing used to check something.
@@ -15,7 +15,7 @@
 -- The CHECK ties them together in both directions: a complimentary period must name an admin and a
 -- reason, and a paid one must name neither. That second half matters more than it looks -- it is
 -- what stops a complimentary grant being recorded as a payment, which would make a listing look
--- paid-for in a report that somebody later reconciles against Razorpay.
+-- paid-for in a report that somebody later reconciles against the payment provider.
 --
 -- ---------------------------------------------------------------------------- what this does NOT do
 -- **No payment record is created, changed or deleted by a grant.** `subscription_payments` is the
@@ -23,7 +23,7 @@
 -- no payment behind it, which is exactly what the `source` column says, and the subscription screen
 -- shows the two apart.
 --
--- Nothing here touches Razorpay, the checkout, or what the owner's own screens let them buy.
+-- Nothing here touches the payment provider, the checkout, or what the owner's own screens let them buy.
 --
 -- ---------------------------------------------------------------------------- entitlements
 -- There is nothing to keep in step. `dbo.listing_entitlements` already decides what a listing may

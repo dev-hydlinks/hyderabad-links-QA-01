@@ -43,7 +43,7 @@ const TABS = [
  * payment: a granted period is a subscription with no payment behind it, which is what `source`
  * records, and the figures above count those apart from the paid ones so a gift is never read as
  * revenue. Ending a period somebody *paid* for is refused by the API, because that is a refund and
- * refunds are a Razorpay operation this project does not perform. The note at the foot says so.
+ * refunds are an operation for the payment provider, which this project does not perform. The note at the foot says so.
  *
  * Expiry is a comparison against the clock, done by the view. A period that ran out an hour ago
  * reads as lapsed here, with no job having run and nothing to go stale.
@@ -359,7 +359,7 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
             </p>
             <p className="mb-2 font-size-13">
               Ending a period that was <strong>paid for</strong> is refused. That would be a refund,
-              and refunds are done in Razorpay &mdash; nothing here touches payment records.
+              and refunds are done in PayU &mdash; nothing here touches payment records.
             </p>
             <p className="mb-0 font-size-13">
               A price change is an <code>UPDATE</code> on the <code>plans</code> table &mdash; every

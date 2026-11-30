@@ -102,7 +102,7 @@ export async function changePlanAction(
  * Ends a complimentary period now.
  *
  * The API refuses this for a period somebody paid for, and says why: that would be a refund, and
- * refunds are a Razorpay operation. Nothing is deleted either way -- the subscription is cancelled
+ * refunds are an operation for the payment provider. Nothing is deleted either way -- the subscription is cancelled
  * and its dates stay, so the record of what was granted survives.
  */
 export async function revokeAction(

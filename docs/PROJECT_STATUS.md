@@ -171,8 +171,8 @@ Unchanged in substance since 2026-10-27, and still the ceiling on the product.
    still the only way to make the *first* one. Until one exists, both staff surfaces can only be
    tested as far as their sign-in screens — and the new admin-management screens, which need a
    super admin to use them, cannot be tested at all.
-2. **A payment provider.** The Razorpay adapter is written, refuses to run unconfigured, and
-   refuses a live key without `Payments:LiveModeApproved` (D45, D50). No account exists.
+2. **A payment provider.** The PayU adapter is written, refuses to run unconfigured, and
+   refuses the live environment without `Payments:LiveModeApproved` (D45, D50). No account exists.
 3. **An email provider.** D14's Resend has never been confirmed, so no adapter was written. This
    also holds up the correction-request email (D52), the payment receipt (`S0013`) and the
    credential delivery that D59 works around by hand.
@@ -509,7 +509,7 @@ subcategory belongs under). "Already there" is its own answer, not a rejection.
 **Granted subscriptions (S0033).** A super admin can grant, extend, move or end a period, each with
 a reason stored on the subscription and an audit entry carrying the state before and after. Nothing
 writes a payment record, nothing is marked as paid, and ending a period that was *paid for* is
-refused — that is a refund, and refunds are a Razorpay operation this project does not perform. The
+refused — that is a refund, and a refund is an operation for the payment provider, which this project does not perform. The
 screen counts granted periods apart from paid ones so a gift is never read as revenue.
 
 **Verification.** `npm run verify` exit 0: 105 script tests, 843 unit, 357 integration, three
@@ -1568,8 +1568,8 @@ Ordered by what unblocks the most. The first four need the owner rather than cod
    only by a super admin who is already signed in. Until one exists on the live database, both
    staff surfaces can only be tested as far as their sign-in screens, and the new
    account-management screens cannot be tested at all.
-2. **A payment provider.** The Razorpay adapter is written, refuses to run unconfigured, and refuses
-   a live key without `Payments:LiveModeApproved` (D45, D50). No account exists and no payment has
+2. **A payment provider.** The PayU adapter is written, refuses to run unconfigured, and refuses
+   the live environment without `Payments:LiveModeApproved` (D45, D50). No account exists and no payment has
    ever been taken, so the integration is unverified end to end.
 3. **An email provider.** The abstraction, the templates and the recording are built; D14's Resend
    has never been confirmed, so no adapter was written. See "What email still needs, exactly". It
@@ -1774,8 +1774,8 @@ that, and the redesign changes no URL.
 
 ## Decisions needed from the owner
 
-1. **The payment provider** (D45). The adapter is written against Razorpay and nothing is
-   configured. Confirming the provider, and then approving live mode explicitly (D50), is what turns
+1. **Live payments** (D50, D60). The adapter is written against PayU and nothing is
+   configured. Approving live mode explicitly (D50), is what turns
    the ₹399 plan from code into revenue.
 2. **The email provider** (D14, D42). Resend is *assumed*, never approved. Nothing the platform
    sends reaches anybody until this is settled and a sending domain is verified in DNS.
@@ -1813,7 +1813,7 @@ None of these are in the repository, and none should be.
 | TOTP encryption key | `Auth:TotpEncryptionKey` | **Required in production** (base64, ≥32 bytes; only the first 32 are used). Development generates a random one per start, which invalidates enrolled authenticators on every restart. Rotating it in production forces every admin to re-enroll. |
 | Database | `ConnectionStrings:Default` | `dotnet user-secrets` locally, App Service settings in Azure. Never `appsettings.Development.json`, which is tracked. |
 | Email delivery (D14, D42) | `Email:Provider`, `Email:ApiKey`, `Email:FromAddress`, `Email:ReplyTo`, `Email:SiteBaseUrl` | **Code is wired up; no provider is configured.** See the paragraph below for exactly what is outstanding. |
-| Razorpay | `Payments:Provider`, `Payments:KeyId`, `Payments:KeySecret`, `Payments:WebhookSecret` | **Code is wired up** behind `IPaymentGateway` (D45). Not configured: every paying route answers 503 and writes nothing. A key id without its secret counts as unconfigured, and an `rzp_live_` key is refused unless `Payments:LiveModeApproved` is true (D50). No payment has ever been taken. |
+| PayU | `Payments:Provider`, `Payments:MerchantKey`, `Payments:MerchantSalt`, `Payments:CallbackBaseUrl`, `Payments:ReturnBaseUrl` | **Code is wired up** behind `IPaymentGateway` (D45). Not configured: every paying route answers 503 and writes nothing. A merchant key without its salt counts as unconfigured, and so does a missing callback URL; `Payments:Environment=live` is refused unless `Payments:LiveModeApproved` is true (D50). No payment has ever been taken. |
 | Media storage | `Media:Provider`; R2: `Media:R2AccountId`, `Media:R2AccessKeyId`, `Media:R2SecretAccessKey`, `Media:BucketName`, `Media:PublicBaseUrl`; Azure: `Media:BlobConnectionString`, `Media:ContainerName`, `Media:PublicBaseUrl` | **Code is wired up and used** for both (D49, D33). Nothing is configured, so uploads answer 503 rather than pretending. `Media:PublicBaseUrl` is **required** for R2, because a bucket serves nothing until a domain is bound to it in the dashboard. Secrets belong in user-secrets or Key Vault — `README.md` lists every key each provider needs. |
 | Dummy OTP | `Auth:DummyOtpEnabled` | **An authentication bypass**, off by default. With it on, every owner login code is `123456` and no SMS is sent, which is the only way to test the owner journey while MSG91 delivery is unproven. It is announced on every start and logged on every code issued. Turn it off before anyone else can reach the site. |
 

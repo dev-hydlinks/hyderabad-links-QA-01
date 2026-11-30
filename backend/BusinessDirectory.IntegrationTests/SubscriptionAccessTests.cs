@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Hosting;
@@ -10,12 +9,14 @@ namespace BusinessDirectory.IntegrationTests;
 
 // Buying the Verified plan, from the outside. These run with no database, so what is testable here
 // is everything that happens before a query: who may ask, what an unconfigured deployment answers,
-// and — the important one — that the webhook refuses a body it cannot authenticate.
+// and — the important one — that the callback refuses a message it cannot authenticate.
 //
-// What is *not* here: that a real payment grants a real subscription. No provider account exists
-// (docs/REPAIR_STATUS.md), so there is nothing to test and nothing is claimed. The database rules
-// are asserted in database/sqlserver/checks/subscription_smoke.sql, which creates and rolls back a
-// subscription without any payment at all.
+// What is *not* here: that a real payment grants a real subscription. No provider account has ever
+// taken a payment for this project, so there is nothing to test and nothing is claimed. The database
+// rules are asserted in database/sqlserver/checks/subscription_smoke.sql, which creates and rolls
+// back a subscription without any payment at all.
+//
+// No real merchant key or salt appears below.
 public class SubscriptionAccessTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
 {
     private readonly HttpClient _client = factory.CreateClient();
@@ -23,7 +24,19 @@ public class SubscriptionAccessTests(WebApplicationFactory<Program> factory) : I
     /// <summary>Outside Development the API refuses to start without signing keys. 32 zero bytes, for a host that signs nothing.</summary>
     private const string ThrowawayKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
-    private const string WebhookSecret = "test_webhook_secret_not_a_real_key";
+    private const string MerchantKey = "test_merchant_key_not_real";
+    private const string MerchantSalt = "test_merchant_salt_not_real";
+    private const string Txn = "listing1t3st0001";
+
+    /// <summary>A host with PayU configured for its test environment, which takes no real money.</summary>
+    private WebApplicationFactory<Program> WithPayU(params (string Key, string Value)[] extra) =>
+        With([
+            ("Payments:Provider", "payu"),
+            ("Payments:MerchantKey", MerchantKey),
+            ("Payments:MerchantSalt", MerchantSalt),
+            ("Payments:CallbackBaseUrl", "https://api.example.test"),
+            .. extra,
+        ]);
 
     private WebApplicationFactory<Program> With(params (string Key, string Value)[] settings) =>
         factory.WithWebHostBuilder(builder =>
@@ -42,13 +55,41 @@ public class SubscriptionAccessTests(WebApplicationFactory<Program> factory) : I
             }
         });
 
-    private static StringContent Json(string body) => new(body, Encoding.UTF8, "application/json");
-
-    private static string Sign(string payload, string secret)
+    /// <summary>
+    /// PayU's result as it actually arrives: a form post. The hash is computed here independently of
+    /// the code under test, from PayU's documented reverse string, so a test that passes is evidence
+    /// about the specification rather than about the implementation agreeing with itself.
+    /// </summary>
+    private static FormUrlEncodedContent Result(
+        string status,
+        string amount = "399.00",
+        string? hash = null,
+        string key = MerchantKey,
+        string txnid = Txn)
     {
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
-        return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        const string product = "Verified";
+        const string first = "Asha";
+        const string email = "owner@example.test";
+
+        var preImage =
+            $"{MerchantSalt}|{status}|||||||||||{email}|{first}|{product}|{amount}|{txnid}|{key}";
+
+        return new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["key"] = key,
+            ["txnid"] = txnid,
+            ["amount"] = amount,
+            ["productinfo"] = product,
+            ["firstname"] = first,
+            ["email"] = email,
+            ["status"] = status,
+            ["mihpayid"] = "4039937155130782530",
+            ["hash"] = hash ?? Sha512(preImage),
+        });
     }
+
+    private static string Sha512(string payload) =>
+        Convert.ToHexStringLower(SHA512.HashData(Encoding.UTF8.GetBytes(payload)));
 
     // ------------------------------------------------------------------ the owner's routes
     [Fact]
@@ -72,15 +113,18 @@ public class SubscriptionAccessTests(WebApplicationFactory<Program> factory) : I
             (await _client.PostAsync("/api/v1/me/listings/1/subscription/order", content: null)).StatusCode);
 
     [Fact]
-    public async Task Confirming_a_payment_requires_sign_in()
+    public async Task There_is_no_route_a_browser_can_call_to_claim_a_payment_succeeded()
     {
-        // The most important of the three: an anonymous caller who could post a payment result would
-        // be able to try signatures against somebody else's order.
-        var response = await _client.PostAsJsonAsync(
-            "/api/v1/me/listings/1/subscription/verify",
-            new { razorpayOrderId = "order_x", razorpayPaymentId = "pay_x", razorpaySignature = "deadbeef" });
+        /* The architectural assertion of this file. A browser-facing "I have paid, please verify
+           this" route is exactly what must not exist: the result is verified with PayU server to
+           server instead. If someone adds one back, this fails.
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+           404 or 405 — either is fine, both mean no handler. */
+        var response = await _client.PostAsync("/api/v1/me/listings/1/subscription/verify", content: null);
+
+        Assert.True(
+            response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed,
+            $"a verify route answered {(int)response.StatusCode}; it must not exist at all");
     }
 
     [Fact]
@@ -103,16 +147,16 @@ public class SubscriptionAccessTests(WebApplicationFactory<Program> factory) : I
         Assert.Equal(HttpStatusCode.Unauthorized, (await _client.SendAsync(request)).StatusCode);
     }
 
-    // ------------------------------------------------------------------ the webhook
+    // ------------------------------------------------------------------ the server-to-server callback
     [Fact]
-    public async Task With_no_webhook_secret_a_delivery_is_refused_rather_than_trusted()
+    public async Task With_no_salt_a_delivery_is_refused_rather_than_trusted()
     {
         using var app = With();
         using var client = app.CreateClient();
 
-        var response = await client.PostAsync("/api/v1/webhooks/razorpay", Json("""{"event":"payment.captured"}"""));
+        var response = await client.PostAsync("/api/v1/webhooks/payu", Result("success"));
 
-        // 503, not 200: the event is real and the fix is configuration, so this is one of the few
+        // 503, not 200: the message is real and the fix is configuration, so this is one of the few
         // cases where being retried is what we want.
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
     }
@@ -120,100 +164,149 @@ public class SubscriptionAccessTests(WebApplicationFactory<Program> factory) : I
     [Fact]
     public async Task An_unsigned_delivery_is_refused()
     {
-        using var app = With(("Payments:WebhookSecret", WebhookSecret));
+        using var app = WithPayU();
         using var client = app.CreateClient();
 
-        var response = await client.PostAsync("/api/v1/webhooks/razorpay", Json("""{"event":"payment.captured"}"""));
+        var response = await client.PostAsync("/api/v1/webhooks/payu", Result("success", hash: ""));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
-    public async Task A_delivery_signed_with_the_wrong_secret_is_refused()
+    public async Task A_delivery_hashed_with_the_wrong_salt_is_refused()
     {
-        using var app = With(("Payments:WebhookSecret", WebhookSecret));
+        using var app = WithPayU();
         using var client = app.CreateClient();
 
-        const string body = """{"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_x","order_id":"order_x","amount":39900}}}}""";
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/webhooks/razorpay") { Content = Json(body) };
-        request.Headers.Add("X-Razorpay-Signature", Sign(body, "some_other_secret"));
+        var wrong = Sha512(
+            $"someone_elses_salt|success|||||||||||owner@example.test|Asha|Verified|399.00|{Txn}|{MerchantKey}");
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(request)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await client.PostAsync("/api/v1/webhooks/payu", Result("success", hash: wrong))).StatusCode);
     }
 
     [Fact]
-    public async Task A_tampered_body_is_refused_even_with_a_signature_that_was_once_valid()
+    public async Task A_status_changed_to_success_is_refused_because_the_hash_covers_it()
     {
-        // The replay-and-edit attempt: a genuine signature kept, the amount lowered.
-        using var app = With(("Payments:WebhookSecret", WebhookSecret));
+        /* The attack that matters: a customer whose payment failed editing the posted form. The
+           hash is PayU's over the real status, so claiming another one no longer verifies. */
+        using var app = WithPayU();
         using var client = app.CreateClient();
 
-        const string original = """{"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_x","order_id":"order_x","amount":39900}}}}""";
-        var signature = Sign(original, WebhookSecret);
+        var failureHash = Sha512(
+            $"{MerchantSalt}|failure|||||||||||owner@example.test|Asha|Verified|399.00|{Txn}|{MerchantKey}");
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/webhooks/razorpay")
-        {
-            Content = Json(original.Replace("39900", "100")),
-        };
-        request.Headers.Add("X-Razorpay-Signature", signature);
-
-        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(request)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await client.PostAsync("/api/v1/webhooks/payu", Result("success", hash: failureHash))).StatusCode);
     }
 
     [Fact]
-    public async Task A_correctly_signed_event_we_do_not_act_on_is_acknowledged_and_ignored()
+    public async Task An_amount_lowered_after_signing_is_refused()
     {
-        // Verified, understood, and deliberately not acted on. It must answer 200 without touching
-        // the database — which this host could not reach anyway, so a 200 here also proves no query
-        // was attempted.
-        using var app = With(("Payments:WebhookSecret", WebhookSecret));
+        // The replay-and-edit attempt: a genuine hash kept, the amount reduced.
+        using var app = WithPayU();
         using var client = app.CreateClient();
 
-        const string body = """{"event":"payment.authorized","payload":{}}""";
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/webhooks/razorpay") { Content = Json(body) };
-        request.Headers.Add("X-Razorpay-Signature", Sign(body, WebhookSecret));
+        var genuine = Sha512(
+            $"{MerchantSalt}|success|||||||||||owner@example.test|Asha|Verified|399.00|{Txn}|{MerchantKey}");
 
-        var response = await client.SendAsync(request);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("ignored", await response.Content.ReadAsStringAsync());
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await client.PostAsync("/api/v1/webhooks/payu", Result("success", amount: "1.00", hash: genuine)))
+                .StatusCode);
     }
 
     [Fact]
-    public async Task A_correctly_signed_body_that_is_not_json_is_acknowledged_and_ignored()
+    public async Task A_result_signed_for_another_merchant_is_refused()
     {
-        using var app = With(("Payments:WebhookSecret", WebhookSecret));
+        /* Correctly hashed, with our salt, but for a different merchant key. It is not a message
+           about this merchant and must not be acted on. */
+        using var app = WithPayU();
         using var client = app.CreateClient();
 
-        const string body = "not json at all";
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/webhooks/razorpay") { Content = Json(body) };
-        request.Headers.Add("X-Razorpay-Signature", Sign(body, WebhookSecret));
-
-        var response = await client.SendAsync(request);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("ignored", await response.Content.ReadAsStringAsync());
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await client.PostAsync("/api/v1/webhooks/payu", Result("success", key: "another_merchant")))
+                .StatusCode);
     }
 
     [Fact]
     public async Task An_empty_body_is_refused()
     {
-        using var app = With(("Payments:WebhookSecret", WebhookSecret));
+        using var app = WithPayU();
         using var client = app.CreateClient();
 
-        var response = await client.PostAsync("/api/v1/webhooks/razorpay", Json(""));
+        var response = await client.PostAsync(
+            "/api/v1/webhooks/payu", new FormUrlEncodedContent(new Dictionary<string, string>()));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
-    public async Task The_webhook_does_not_answer_a_get()
+    public async Task The_server_callback_does_not_answer_a_get()
     {
-        using var app = With(("Payments:WebhookSecret", WebhookSecret));
+        using var app = WithPayU();
         using var client = app.CreateClient();
 
         Assert.Equal(
             HttpStatusCode.MethodNotAllowed,
-            (await client.GetAsync("/api/v1/webhooks/razorpay")).StatusCode);
+            (await client.GetAsync("/api/v1/webhooks/payu")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_live_environment_without_approval_accepts_no_payment_at_all()
+    {
+        /* Live is refused until it is approved, so even a perfectly hashed success is not acted on.
+           503 because the message is real and the deployment is the problem. */
+        using var app = WithPayU(("Payments:Environment", "live"));
+        using var client = app.CreateClient();
+
+        var response = await client.PostAsync("/api/v1/webhooks/payu", Result("success"));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    // ------------------------------------------------------------------ the browser's return
+    [Fact]
+    public async Task The_browser_return_refuses_an_unverifiable_result_without_claiming_success()
+    {
+        /* A customer arriving at the success URL with a message that does not verify must not be
+           told they have paid. No database is reachable from this host, so reaching a redirect at
+           all also proves nothing was written. */
+        using var app = WithPayU(("Payments:ReturnBaseUrl", "https://site.example.test"));
+        using var client = app.CreateClient(
+            new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await client.PostAsync("/api/v1/payments/payu/callback", Result("success", hash: "deadbeef"));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.NotNull(response.Headers.Location);
+
+        var target = response.Headers.Location!.ToString();
+        Assert.Contains("payment=failed", target);
+        Assert.DoesNotContain("payment=success", target);
+    }
+
+    [Fact]
+    public async Task The_browser_return_sends_an_owner_back_to_the_website_and_not_to_the_api()
+    {
+        /* Asserted on the refusal path deliberately. A result that *does* verify is then checked
+           with PayU and recorded, which needs the database -- and this suite has none by design
+           (CLAUDE.md: the integration tests are hermetic, and CI runs them without a database). So
+           what is pinned here is the redirect itself: where an owner lands, and that it is the
+           website rather than this API. The verified path is covered by the unit tests over
+           PayUGateway.Interpret and by database/sqlserver/checks/subscription_smoke.sql. */
+        using var app = WithPayU(("Payments:ReturnBaseUrl", "https://site.example.test"));
+        using var client = app.CreateClient(
+            new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await client.PostAsync(
+            "/api/v1/payments/payu/callback", Result("success", hash: "not-a-valid-hash"));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith("https://site.example.test/", response.Headers.Location!.ToString());
+        Assert.DoesNotContain("api.example.test", response.Headers.Location!.ToString());
     }
 }

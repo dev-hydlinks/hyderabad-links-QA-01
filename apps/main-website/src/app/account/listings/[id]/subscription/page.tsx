@@ -10,7 +10,16 @@ import { getListingMedia, getListingSubscription, getMyListing } from "@/lib/own
 
 export const metadata: Metadata = { title: "Plan and payment" };
 
-type Props = { params: Promise<{ id: string }> };
+type Props = {
+  params: Promise<{ id: string }>;
+  /**
+   * `payment` is set when PayU has sent the owner back here, and it is **only ever displayed**.
+   * The API verified the payment with PayU server to server before redirecting, and the subscription
+   * state rendered on this page comes from the database — so a hand-typed `?payment=success` changes
+   * a sentence and nothing else.
+   */
+  searchParams: Promise<{ payment?: string }>;
+};
 
 
 function formatDate(iso: string): string {
@@ -24,8 +33,33 @@ function formatDate(iso: string): string {
  * the clock. This page decides nothing about expiry: a lapsed listing arrives as `free` with the
  * date it ended, so the wording can explain what happened without this side having to work it out.
  */
-export default async function ListingSubscriptionPage({ params }: Props) {
+export default async function ListingSubscriptionPage({ params, searchParams }: Props) {
   const { id: rawId } = await params;
+  const { payment } = await searchParams;
+
+  /*
+   * The words for each outcome the API can redirect with. A value this map does not know shows
+   * nothing at all rather than a default -- an unrecognised status is most likely somebody typing in
+   * the address bar, and inventing reassuring text for it would be the one thing this notice must
+   * never do.
+   *
+   * "pending" is its own case and deliberately not optimistic: some methods settle later, and the
+   * server-to-server callback is what finishes them.
+   */
+  const paymentNotice =
+    {
+      success: "Payment received. Your Verified plan is active — the details below are up to date.",
+      already_applied: "This payment was already applied. Nothing has been charged twice.",
+      pending:
+        "PayU has not confirmed this payment yet. Nothing more is needed from you: if it completes, this page will show the Verified plan. Do not pay again.",
+      failed:
+        "That payment did not go through, so nothing has been charged. You can try again whenever you like.",
+      amount_mismatch:
+        "That payment did not match the order, so no plan was added. Please contact us and we will sort it out.",
+      unknown_order:
+        "We could not match that payment to this listing. Please contact us before paying again.",
+      unavailable: "Online payment is not switched on yet, so nothing was charged.",
+    }[payment ?? ""] ?? null;
   if (!/^\d{1,15}$/.test(rawId)) notFound();
   const id = Number(rawId);
 
@@ -178,6 +212,24 @@ export default async function ListingSubscriptionPage({ params }: Props) {
             />
           </div>
 
+          {/*
+            What PayU said, as a sentence. The badge, the allowances and the "paid until" date on
+            this page are all read from the database above, so this notice adds information for the
+            owner and authority for nothing.
+          */}
+          {paymentNotice ? (
+            <p
+              role="status"
+              className={
+                payment === "success" || payment === "already_applied"
+                  ? "mt-5 rounded-xl bg-brand-50 px-5 py-4 text-sm font-bold text-brand-800"
+                  : "mt-5 rounded-xl bg-amber-50 px-5 py-4 text-sm font-bold text-amber-900"
+              }
+            >
+              {paymentNotice}
+            </p>
+          ) : null}
+
           <div className="mt-5">
             {!publishable ? (
               // Taking the money before there is a public page to put a badge on would leave the
@@ -203,7 +255,7 @@ export default async function ListingSubscriptionPage({ params }: Props) {
           </div>
 
           <p className="mt-4 text-xs text-muted">
-            Payment is taken by Razorpay. Card and UPI details are entered in their window and never
+            Payment is taken by PayU. Card and UPI details are entered on their page and never
             reach HYDERABAD LINKS.
           </p>
         </section>

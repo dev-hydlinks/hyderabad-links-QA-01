@@ -5,16 +5,17 @@ namespace BusinessDirectory.Api.Payments;
 /// <summary>
 /// The one place a listing becomes Verified.
 ///
-/// Both ways in — the owner's browser returning from the checkout, and Razorpay's webhook — call
-/// <see cref="RecordVerifiedPaymentAsync"/>, and neither reaches it until a signature has been
-/// checked. There is no method here that marks a subscription paid without one, deliberately: that
-/// is the whole protection against a listing being verified for nothing.
+/// Both ways in — the owner's browser returning from the checkout, and PayU's server-to-server
+/// callback — call <see cref="RecordVerifiedPaymentAsync"/>, and neither reaches it until the
+/// provider has been asked directly what happened. There is no method here that marks a subscription
+/// paid without that, deliberately: it is the whole protection against a listing being verified for
+/// nothing.
 ///
 /// Everything happens in one transaction with the payment row locked, because the two callers can
-/// arrive at the same moment — Razorpay's webhook routinely beats the browser back — and the second
-/// one must find the work done rather than do it again. A replayed webhook, a refreshed success page
-/// and a double-clicked "Pay" button all end at <see cref="PaymentOutcome.AlreadyApplied"/>, so none
-/// of them grants a second year.
+/// arrive at the same moment — the server-to-server callback routinely beats the browser back — and
+/// the second one must find the work done rather than do it again. A replayed callback, a refreshed
+/// success page and a double-clicked "Pay" button all end at
+/// <see cref="PaymentOutcome.AlreadyApplied"/>, so none of them grants a second year.
 /// </summary>
 public static class Subscriptions
 {
@@ -202,6 +203,67 @@ public static class Subscriptions
         return new PaymentResult(
             PaymentOutcome.Activated, granted.SubscriptionId, listingId, plan, granted.ExpiresAt,
             orderAmountPaise, granted.Renewal);
+    }
+
+    /// <summary>
+    /// Which listing an attempt was opened for, or null when this provider has no such transaction.
+    ///
+    /// <para>
+    /// Used by the browser-return route to know which screen to send the owner back to. It is
+    /// deliberately not an authorisation check and grants nothing: the return from a payment page is
+    /// a cross-site POST, so it carries no session, and the listing is identified by the transaction
+    /// id this API itself generated rather than by whoever happens to be logged in.
+    /// </para>
+    /// </summary>
+    public static async Task<long?> FindListingForOrderAsync(
+        SqlConnection conn, string provider, string orderId, CancellationToken ct)
+    {
+        await using var command = new SqlCommand(
+            @"SELECT TOP (1) listing_id FROM dbo.subscription_payments
+              WHERE provider = @provider AND provider_order_id = @order", conn);
+        command.Parameters.AddWithValue("provider", provider);
+        command.Parameters.AddWithValue("order", orderId);
+
+        return await command.ExecuteScalarAsync(ct) as long?;
+    }
+
+    /// <summary>
+    /// Records that an attempt did not result in a payment: PayU reported a failure, the customer
+    /// abandoned the page, or the transaction was cancelled.
+    ///
+    /// <para>
+    /// <b>It can only move an attempt that is still an attempt.</b> The UPDATE matches on
+    /// <c>status = 'created'</c>, so a transaction that has already been paid for cannot be marked
+    /// failed afterwards — which matters because the browser and the server-to-server callback race,
+    /// and a stale "failure" arriving after a genuine success must not take a paid year away. That
+    /// condition is the whole method.
+    /// </para>
+    ///
+    /// <para>
+    /// A pending payment is deliberately left as <c>created</c> rather than written as a third
+    /// state: it is still an attempt, it may yet succeed, and the next verification is what settles
+    /// it. Nothing in the schema needs to remember "we asked once".
+    /// </para>
+    /// </summary>
+    /// <returns>True when this call was the one that marked it failed.</returns>
+    public static async Task<bool> MarkAttemptFailedAsync(
+        SqlConnection conn,
+        string provider,
+        string orderId,
+        string? providerPaymentId,
+        CancellationToken ct)
+    {
+        await using var command = new SqlCommand(
+            @"UPDATE dbo.subscription_payments
+              SET status = 'failed',
+                  provider_payment_id = COALESCE(@payment, provider_payment_id),
+                  updated_at = SYSDATETIMEOFFSET()
+              WHERE provider = @provider AND provider_order_id = @order AND status = 'created'", conn);
+        command.Parameters.AddWithValue("provider", provider);
+        command.Parameters.AddWithValue("order", orderId);
+        command.Parameters.AddWithValue("payment", (object?)providerPaymentId ?? DBNull.Value);
+
+        return await command.ExecuteNonQueryAsync(ct) > 0;
     }
 
     /// <summary>

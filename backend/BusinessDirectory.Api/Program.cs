@@ -295,40 +295,40 @@ else
 // ---- Payments (the Rs 399 Verified plan) ----------------------------------------------
 // Configured under `Payments:` only. With no provider set there is no checkout at all: the
 // subscription endpoints answer 503 and write nothing, rather than opening a payment that could not
-// then be verified. Razorpay is the only adapter written, and nothing in this project has taken a
-// real payment yet.
+// then be verified. PayU is the only adapter written, and nothing in this project has taken a real
+// payment yet.
 var paymentSettings = PaymentSettings.Load(builder.Configuration);
 builder.Services.AddSingleton(paymentSettings);
-if (string.Equals(paymentSettings.Provider, "razorpay", StringComparison.OrdinalIgnoreCase))
+if (paymentSettings.ProviderSelected)
 {
-    builder.Services.AddHttpClient<IPaymentGateway, RazorpayGateway>();
+    builder.Services.AddHttpClient<IPaymentGateway, PayUGateway>();
 
-    /* Half a configuration is the one case worth warning about loudly: a key id with no secret
+    /* Half a configuration is the one case worth warning about loudly: a merchant key with no salt
        opens a checkout whose result nothing can verify, which ends with a customer charged and no
-       subscription. PaymentSettings.IsConfigured already refuses that at request time -- this line
-       is so it is visible at deploy time instead of to the first paying customer. */
+       subscription. PaymentSettings.IsConfigured already refuses that at request time -- these lines
+       are so it is visible at deploy time instead of to the first paying customer. */
     if (paymentSettings.LiveModeBlocked)
     {
-        /* A live key with no approval. Refused rather than used: the owner asked for test mode until
-           they approve live payments, and a live key is the one setting that can charge a real card
-           by accident. Payments stay off until Payments:LiveModeApproved is set. */
+        /* Live, with no approval. Refused rather than used: PayU does not mark its keys as test or
+           live, so the environment is a setting, and it is the one setting that can charge a real
+           card by accident. Payments stay off until Payments:LiveModeApproved is set. */
         Console.Error.WriteLine(
-            "WARNING: Payments:KeyId is a LIVE Razorpay key but Payments:LiveModeApproved is not true. "
-            + "Payments are refused. Set a test key (rzp_test_...), or set Payments:LiveModeApproved=true "
-            + "to take real money.");
+            "WARNING: Payments:Environment is 'live' but Payments:LiveModeApproved is not true. "
+            + "Payments are refused. Use Payments:Environment=test with PayU test credentials, or set "
+            + "Payments:LiveModeApproved=true to take real money.");
     }
     else if (!paymentSettings.IsConfigured)
     {
         Console.Error.WriteLine(
-            "WARNING: Payments:Provider is 'razorpay' but Payments:KeyId and/or Payments:KeySecret are "
-            + "not configured. The Verified plan cannot be bought until both are set.");
+            "WARNING: Payments:Provider is 'payu' but Payments:MerchantKey, Payments:MerchantSalt "
+            + "and/or Payments:CallbackBaseUrl are not configured. The Verified plan cannot be bought "
+            + "until all three are set.");
     }
-    else if (!paymentSettings.WebhooksConfigured)
+    else if (string.IsNullOrWhiteSpace(paymentSettings.ReturnBaseUrl))
     {
         Console.Error.WriteLine(
-            "WARNING: Payments:WebhookSecret is not configured. Payments will still complete when the "
-            + "customer's browser returns, but a customer who closes the tab will be charged without "
-            + "their listing being verified.");
+            "WARNING: Payments:ReturnBaseUrl is not configured. Payments will still be verified and "
+            + "applied, but an owner returning from PayU cannot be redirected back to their listing.");
     }
 }
 else
@@ -574,7 +574,7 @@ publicApi.MapPublicPageMetaEndpoints();   // staff-written titles and descriptio
 publicApi.MapPublicPlanEndpoints();       // what a listing costs, for the pricing page
 publicApi.MapPublicHomepageEndpoints();   // staff-curated popular categories and the scrolling strip
 
-app.MapPaymentWebhookEndpoints();   // /api/v1/webhooks/razorpay: the path that does not need a browser
+app.MapPayUPaymentEndpoints();      // the browser return and /api/v1/webhooks/payu, which needs no browser
 
 app.MapOwnerAuthEndpoints();   // /api/v1/auth/owner: request code, verify code, refresh, logout
 app.MapMeEndpoints();          // /api/v1/me: signed-in owner

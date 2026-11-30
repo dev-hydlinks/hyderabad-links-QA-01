@@ -74,12 +74,13 @@ public static class AdminAuthEndpoints
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginSqlTransactionAsync(ct);
 
-        long adminId;
-        string? storedHash;
-        string status;
-        int failedCount;
-        bool locked;
-        bool totpEnabled;
+        long adminId = 0;
+        string? storedHash = null;
+        string status = "";
+        int failedCount = 0;
+        bool locked = false;
+        bool totpEnabled = false;
+        bool known;
         await using (var find = new SqlCommand(
             /* The row is locked as it is read, so two requests for the same one queue rather than
                both acting on what they saw. PostgreSQL wrote that as FOR UPDATE after the query;
@@ -94,21 +95,38 @@ public static class AdminAuthEndpoints
               WHERE email = @email", conn, tx))
         {
             find.Parameters.AddWithValue("email", email);
+
+            /* The reader is read out and closed before anything else touches this connection, and
+               the unknown-email answer is written below rather than here.
+
+               Writing the audit row from inside this block is how it was done first, and it threw
+               "There is already an open DataReader associated with this Connection": one connection
+               serves one reader at a time, and WriteAudit runs a command on this same connection.
+               The effect was that signing in with an address that does not exist answered **500
+               instead of 401** -- so a staff member with a typo in their email, or signing in to a
+               database where no account has been created yet, was told "something went wrong"
+               rather than that the credentials were wrong. Subscriptions.RecordVerifiedPaymentAsync
+               carries the same note for the same mistake. */
             await using var reader = await find.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct))
+            known = await reader.ReadAsync(ct);
+            if (known)
             {
-                // Unknown address: spend the same time as a real check, then answer the same way.
-                AdminPasswords.VerifyAgainstDecoy(request.Password);
-                await WriteAudit(conn, tx, actorAdminId: null, "admin.sign_in_failed", http, new { email, reason = "unknown_email" }, ct);
-                await tx.CommitAsync(ct);
-                return Results.Problem(SignInFailedMessage, statusCode: StatusCodes.Status401Unauthorized);
+                adminId = reader.GetInt64(0);
+                storedHash = reader.IsDBNull(1) ? null : reader.GetString(1);
+                status = reader.GetString(2);
+                failedCount = reader.GetInt32(3);
+                locked = reader.GetBoolean(4);
+                totpEnabled = reader.GetBoolean(5);
             }
-            adminId = reader.GetInt64(0);
-            storedHash = reader.IsDBNull(1) ? null : reader.GetString(1);
-            status = reader.GetString(2);
-            failedCount = reader.GetInt32(3);
-            locked = reader.GetBoolean(4);
-            totpEnabled = reader.GetBoolean(5);
+        }
+
+        if (!known)
+        {
+            // Unknown address: spend the same time as a real check, then answer the same way.
+            AdminPasswords.VerifyAgainstDecoy(request.Password);
+            await WriteAudit(conn, tx, actorAdminId: null, "admin.sign_in_failed", http, new { email, reason = "unknown_email" }, ct);
+            await tx.CommitAsync(ct);
+            return Results.Problem(SignInFailedMessage, statusCode: StatusCodes.Status401Unauthorized);
         }
 
         // An invited account has no password yet, and a disabled one must not sign in. Both answer like a wrong password.

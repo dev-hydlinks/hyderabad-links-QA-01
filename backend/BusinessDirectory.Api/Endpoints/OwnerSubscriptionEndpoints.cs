@@ -9,10 +9,12 @@ namespace BusinessDirectory.Api.Endpoints;
 /// <summary>
 /// Buying and renewing the Verified plan, under /api/v1/me/listings/{id}/subscription.
 ///
-/// Three routes, and the order matters: <c>GET</c> says what this listing has and what the paid plan
-/// costs, <c>POST /order</c> opens an order at the provider, and <c>POST /verify</c> takes the
-/// signed result back from the checkout. Nothing here can make a listing Verified without a
-/// signature that matches Razorpay's own — <see cref="Subscriptions"/> has no method that grants a
+/// Two routes: <c>GET</c> says what this listing has and what the paid plan costs, and
+/// <c>POST /order</c> prepares the signed checkout the browser posts to PayU.
+///
+/// <b>There is deliberately no route here a browser can call to claim a payment succeeded.</b> The
+/// result comes back to <see cref="PayUPaymentEndpoints"/>, which asks PayU server to server what
+/// happened before anything is granted; <see cref="Subscriptions"/> has no method that grants a
 /// period any other way.
 ///
 /// With no provider configured every paying route answers **503** and writes nothing. That is the
@@ -59,13 +61,21 @@ public static class OwnerSubscriptionEndpoints
         bool CanNameLinks,
         int PeriodMonths);
 
-    /// <param name="KeyId">Razorpay's publishable key, which the checkout script needs in the browser.</param>
+    /// <param name="CheckoutUrl">Where the browser posts <paramref name="Fields"/>.</param>
+    /// <param name="Fields">
+    /// Exactly the form fields PayU expects, hash included. The browser posts them unchanged: the
+    /// hash covers these values, so an edited amount or transaction id is a payment PayU refuses.
+    /// The merchant key is among them, which is what it is for — it authorises nothing without the
+    /// salt, and the salt never leaves the API.
+    /// </param>
     public sealed record OrderDto(
-        string OrderId, long AmountPaise, string Currency, string KeyId, string PlanName, string BusinessName);
-
-    public sealed record VerifyRequest(string? RazorpayOrderId, string? RazorpayPaymentId, string? RazorpaySignature);
-
-    public sealed record VerifyResultDto(string PlanSlug, DateTimeOffset? PaidUntil, bool AlreadyApplied);
+        string OrderId,
+        long AmountPaise,
+        string Currency,
+        string CheckoutUrl,
+        IReadOnlyDictionary<string, string> Fields,
+        string PlanName,
+        string BusinessName);
 
     /// <summary>One row per listing, for the dashboard's own plans screen.</summary>
     public sealed record SubscriptionSummaryDto(
@@ -89,7 +99,6 @@ public static class OwnerSubscriptionEndpoints
         var group = listings.MapGroup("/{id:long}/subscription").RefuseStagedListings();
         group.MapGet("", Get);
         group.MapPost("/order", CreateOrder);
-        group.MapPost("/verify", Verify);
         return listings;
     }
 
@@ -236,112 +245,63 @@ public static class OwnerSubscriptionEndpoints
                 statusCode: StatusCodes.Status409Conflict);
         }
 
+        if (string.IsNullOrWhiteSpace(state.OwnerEmail))
+        {
+            /* PayU requires an email on every request and sends its own receipt to it. Plenty of
+               owners signed in by phone and never gave one, so this is a normal case rather than an
+               error -- and inventing a placeholder address to satisfy the gateway would put a
+               fictional customer on a real payment record. Asking for one is the honest answer. */
+            return Results.Problem(
+                "Add an email address to your profile first, so we can send you the payment receipt. "
+                + "Nothing has been charged.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
         PaymentOrder order;
         try
         {
-            order = await gateway.CreateOrderAsync(
+            order = gateway.CreateOrder(
                 paidPlan.PricePaise,
                 "INR",
-                // The receipt is what ties a provider dashboard row back to a listing. No personal
-                // data in it: Razorpay's dashboard is a third party.
+                // The receipt ties a row in PayU's dashboard back to a listing. No personal data in
+                // it: that dashboard is a third party.
                 $"listing-{id}-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}",
-                new Dictionary<string, string> { ["listing_id"] = id.ToString(), ["plan"] = paidPlan.Slug },
-                ct);
+                // What the customer is buying, shown on PayU's own page. Part of the hash, so it
+                // must be the same string here and in the verification.
+                paidPlan.Name,
+                new PaymentCustomer(state.OwnerName, state.OwnerEmail!, state.OwnerPhone));
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException)
+        catch (InvalidOperationException ex)
         {
             // Never the provider's message to the customer: it can carry account detail. The log
-            // keeps it, and the log never carries the key (RazorpayGateway caps and quotes only the body).
-            logger.LogError(ex, "Could not open a payment order for listing {ListingId}.", id);
+            // keeps it, and the log never carries the salt.
+            logger.LogError(ex, "Could not prepare a payment for listing {ListingId}.", id);
             return Results.Problem(
                 "We could not start the payment. Nothing has been charged. Please try again.",
                 statusCode: StatusCodes.Status502BadGateway);
         }
 
-        await Subscriptions.CreateAttemptAsync(conn, id, "razorpay", order.Id, order.AmountPaise, order.Currency, ct);
+        /* The attempt is recorded before the browser leaves for PayU, and that ordering is the whole
+           reason the result can be trusted later: a transaction id PayU reports back is one this
+           database opened, for a known listing, for a known amount. A result for anything else is
+           refused as an unknown order. */
+        await Subscriptions.CreateAttemptAsync(
+            conn, id, PaymentSettings.ProviderName, order.Id, order.AmountPaise, order.Currency, ct);
 
         return Results.Ok(new OrderDto(
-            order.Id, order.AmountPaise, order.Currency, gateway.PublishableKeyId!, paidPlan.Name, state.BusinessName));
+            order.Id, order.AmountPaise, order.Currency, order.CheckoutUrl, order.Fields,
+            paidPlan.Name, state.BusinessName));
     }
 
-    private static async Task<IResult> Verify(
-        long id,
-        VerifyRequest body,
-        ClaimsPrincipal principal,
-        SqlDatabase db,
-        PaymentSettings payments,
-        Notifications.Notifier notifier,
-        ILogger<Program> logger,
-        CancellationToken ct)
-    {
-        if (!MeEndpoints.TryGetUserId(principal, out var userId))
-        {
-            return Results.Unauthorized();
-        }
-
-        if (!payments.IsConfigured)
-        {
-            return Results.Problem(
-                "Online payment is not available yet.",
-                statusCode: StatusCodes.Status503ServiceUnavailable);
-        }
-
-        if (!RazorpaySignature.IsValidCheckout(
-                body.RazorpayOrderId, body.RazorpayPaymentId, body.RazorpaySignature, payments.KeySecret))
-        {
-            /* The only outcome for an unverified result is refusal. Logged without the signature or
-               the key, because an attacker's guess is not worth storing and a secret must not be. */
-            logger.LogWarning(
-                "A payment result for listing {ListingId} did not verify and was refused.", id);
-            return Results.Problem(
-                "We could not confirm that payment. If you were charged, nothing is lost — contact us and we will sort it out.",
-                statusCode: StatusCodes.Status400BadRequest);
-        }
-
-        await using var conn = await db.OpenConnectionAsync(ct);
-
-        var result = await Subscriptions.RecordVerifiedPaymentAsync(
-            conn,
-            "razorpay",
-            body.RazorpayOrderId!,
-            body.RazorpayPaymentId!,
-            payments.PeriodMonths,
-            ct,
-            ownerUserId: userId);
-
-        switch (result.Outcome)
-        {
-            case Subscriptions.PaymentOutcome.UnknownOrder:
-                // Either not ours or not this owner's. 404 rather than 403, like every other owner
-                // route, so a prober learns nothing about which orders exist.
-                return Results.NotFound();
-
-            case Subscriptions.PaymentOutcome.AmountMismatch:
-                logger.LogError("A verified payment for listing {ListingId} carried the wrong amount.", id);
-                return Results.Problem(
-                    "That payment does not match the order. Nothing has been changed; please contact us.",
-                    statusCode: StatusCodes.Status409Conflict);
-
-            default:
-                // The receipt, after the period is committed. It never fails the payment, and only
-                // an Activated result sends one -- AlreadyApplied means the webhook got here first
-                // and has already sent it.
-                await SubscriptionNotifications.SendActivatedAsync(conn, notifier, result, logger, ct);
-
-                if (result.ListingId != id)
-                {
-                    // The order belongs to a different listing of this owner's. Applying it to the
-                    // one in the URL would verify the wrong business.
-                    return Results.NotFound();
-                }
-
-                return Results.Ok(new VerifyResultDto(
-                    result.PlanSlug ?? payments.PlanSlug,
-                    result.ExpiresAt,
-                    result.Outcome == Subscriptions.PaymentOutcome.AlreadyApplied));
-        }
-    }
-
+    /// <param name="OwnerName">
+    /// The signed-in owner's name, which PayU requires as <c>firstname</c> and which is part of the
+    /// request hash. Falls back to the business name when the profile has none, so the checkout still
+    /// shows the customer something they recognise.
+    /// </param>
+    /// <param name="OwnerEmail">
+    /// Null when the owner never gave one. PayU requires an email, so the paying route refuses rather
+    /// than inventing an address — see CreateOrder.
+    /// </param>
     private sealed record EntitlementState(
         string PlanSlug,
         string PlanName,
@@ -349,7 +309,10 @@ public static class OwnerSubscriptionEndpoints
         DateTimeOffset? PaidUntil,
         string SubscribedPlanSlug,
         string Status,
-        string BusinessName);
+        string BusinessName,
+        string OwnerName,
+        string? OwnerEmail,
+        string? OwnerPhone);
 
     /// <summary>
     /// What this listing is entitled to right now, or null when it is not this owner's listing.
@@ -361,10 +324,11 @@ public static class OwnerSubscriptionEndpoints
     {
         await using var command = new SqlCommand(
             @"SELECT e.effective_plan_slug, e.effective_plan_name, e.is_verified, e.paid_until,
-                     e.subscribed_plan_slug, li.status, b.name
+                     e.subscribed_plan_slug, li.status, b.name, u.name, u.email, u.phone
               FROM dbo.listings li
               JOIN dbo.businesses b ON b.id = li.business_id
               JOIN dbo.business_members bm ON bm.business_id = li.business_id AND bm.user_id = @user
+              JOIN dbo.users u ON u.id = bm.user_id
               JOIN dbo.listing_entitlements e ON e.listing_id = li.id
               WHERE li.id = @listing AND li.status <> 'archived'", conn, tx);
         command.Parameters.AddWithValue("user", userId);
@@ -376,6 +340,9 @@ public static class OwnerSubscriptionEndpoints
             return null;
         }
 
+        var businessName = reader.GetString(6);
+        var ownerName = await reader.IsDBNullAsync(7, ct) ? null : reader.GetString(7);
+
         return new EntitlementState(
             reader.GetString(0),
             reader.GetString(1),
@@ -383,7 +350,10 @@ public static class OwnerSubscriptionEndpoints
             await reader.IsDBNullAsync(3, ct) ? null : reader.GetDateTimeOffset(3),
             reader.GetString(4),
             reader.GetString(5),
-            reader.GetString(6));
+            businessName,
+            string.IsNullOrWhiteSpace(ownerName) ? businessName : ownerName,
+            await reader.IsDBNullAsync(8, ct) ? null : reader.GetString(8),
+            await reader.IsDBNullAsync(9, ct) ? null : reader.GetString(9));
     }
 
     /// <summary>

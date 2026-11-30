@@ -564,38 +564,33 @@ export type Subscriptions = {
 /** Every listing's plan in one request, rather than one request per listing. */
 export const getSubscriptions = () => authed<Subscriptions>("/api/v1/me/subscriptions");
 
-/** What the checkout needs. `keyId` is Razorpay's publishable key and authorises nothing on its own. */
+/**
+ * What PayU's own checkout page needs.
+ *
+ * `fields` is posted to `checkoutUrl` exactly as it arrives. The merchant key is one of those
+ * fields, which is what it is for: PayU accepts nothing without a hash, and the hash needs the salt,
+ * which never leaves the API.
+ */
 export type PaymentOrder = {
   orderId: string;
   amountPaise: number;
   currency: string;
-  keyId: string;
+  checkoutUrl: string;
+  fields: Record<string, string>;
   planName: string;
   businessName: string;
 };
 
+/**
+ * Prepares the payment and records the attempt, so that the result PayU reports later can be matched
+ * to a listing and an amount this API set itself.
+ *
+ * <b>There is deliberately no "confirm this payment" call next to it.</b> PayU returns the result to
+ * the API, which asks PayU server to server what happened before granting anything — so there is no
+ * request a browser could make to claim a payment succeeded, and nothing here to be tricked.
+ */
 export const startSubscriptionPayment = (id: number) =>
   authed<PaymentOrder>(`/api/v1/me/listings/${id}/subscription/order`, { method: "POST" });
-
-export type PaymentConfirmation = {
-  planSlug: string;
-  paidUntil: string | null;
-  /** True when this payment had already been applied — a refreshed page, or the webhook got here first. */
-  alreadyApplied: boolean;
-};
-
-/**
- * Hands the checkout's signed result to the API, which is the only side that can verify it: the key
- * secret never leaves the server, so nothing here can decide a payment was real.
- */
-export const confirmSubscriptionPayment = (
-  id: number,
-  result: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
-) =>
-  authed<PaymentConfirmation>(`/api/v1/me/listings/${id}/subscription/verify`, {
-    method: "POST",
-    body: json(result),
-  });
 
 /**
  * Sends the file to the API. Written out rather than going through `send`, because that sets a JSON

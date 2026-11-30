@@ -141,7 +141,8 @@ public class OpenApiDocumentTests(WebApplicationFactory<Program> factory)
     [InlineData("/api/v1/super-admin/admins", "Super admin")]
     [InlineData("/api/v1/me/listings", "Business owner")]
     [InlineData("/api/v1/customer/favourites", "Customer")]
-    [InlineData("/api/v1/webhooks/razorpay", "Webhooks")]
+    [InlineData("/api/v1/webhooks/payu", "Webhooks")]
+    [InlineData("/api/v1/payments/payu/callback", "Payments")]
     [InlineData("/health/ready", "Health")]
     public void A_path_is_tagged_by_the_audience_it_belongs_to(string path, string expected)
         => Assert.Equal(expected, ApiDescription.AudienceTags.TagFor(path));

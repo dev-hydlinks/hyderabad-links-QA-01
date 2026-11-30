@@ -53,11 +53,17 @@
   },
 
   "Payments": {
-    "//": "Unset means there is no checkout at all: the subscription endpoints answer 503 and write nothing, which is the honest state while no provider account exists.",
-    "// razorpay": "Set Provider to 'razorpay' to switch payments on. It then needs KeyId and KeySecret, and a WebhookSecret for the delivery that does not depend on the customer's browser. Put the two secrets in user-secrets or Key Vault, never in this file: dotnet user-secrets set \"Payments:KeySecret\" \"...\"",
-    "// test mode": "Razorpay's test keys (rzp_test_...) take no real money and are the right thing to develop against. The price and the plan come from the plans table, not from here.",
+    "//": "Unset means there is no checkout at all: the subscription endpoints answer 503 and write nothing, which is the honest state while no provider account is configured.",
+    "// payu": "Set Provider to \"payu\" to switch payments on. It then needs MerchantKey, MerchantSalt and CallbackBaseUrl. Put the salt in user-secrets, never in this file: dotnet user-secrets set \"Payments:MerchantSalt\" \"...\"",
+    "// environment": "PayU does not mark its credentials as test or live, so the environment is stated here. Anything that is not the word \"live\" means test, which posts to test.payu.in and takes no real money. Test credentials are a separate pair from live ones: live credentials do not work against the test host.",
+    "// live mode": "Environment=live also needs LiveModeApproved=true. Without it payments are refused outright, because a live environment charges a real card and that is not something to switch on by accident.",
+    "// callback": "CallbackBaseUrl is this API's own public base URL. PayU posts the result underneath it, the API verifies that result with PayU server to server, and only then is a subscription granted. ReturnBaseUrl is the website the owner is redirected to afterwards.",
     "// untested": "No payment has ever been taken by this project. Until one is, and the subscription it bought has been seen in the database, treat payments as unverified.",
     "Provider": "",
+    "Environment": "test",
+    "LiveModeApproved": false,
+    "CallbackBaseUrl": "http://localhost:5080",
+    "ReturnBaseUrl": "http://localhost:3000",
     "PlanSlug": "verified",
     "PeriodMonths": 12
   },

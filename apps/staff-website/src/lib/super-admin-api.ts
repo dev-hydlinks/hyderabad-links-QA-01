@@ -827,7 +827,7 @@ export const listSubscriptions = (input: { state?: string; page?: number }) => {
  * Every one of these needs a reason, which is stored on the subscription and read months later.
  * None of them writes a payment record: a complimentary period is a subscription with no payment
  * behind it, and `source` says so. Ending a *paid* period is refused by the API -- that would be a
- * refund, which is a Razorpay operation this project does not perform.
+ * refund, which is an operation for the payment provider and one this project does not perform.
  */
 export const grantSubscription = (
   listingId: number,

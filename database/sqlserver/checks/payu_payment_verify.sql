@@ -1,4 +1,4 @@
--- Verifies the most recent real Razorpay payment, end to end.
+-- Verifies the most recent real PayU payment, end to end.
 --
 -- Unlike the other checks in this folder, this one creates nothing. It reads the rows a live
 -- payment left behind and asserts they agree with each other — which is the one thing no unit test
@@ -8,13 +8,14 @@
 -- re-run after any future payment.
 --
 -- What it is really checking is that the two paths into Subscriptions.RecordVerifiedPaymentAsync —
--- the browser coming back from the checkout, and the webhook arriving independently — converged on
+-- the browser coming back from PayU, and PayU's server-to-server callback arriving independently —
+-- converged on
 -- one period and one payment rather than each creating their own. That is what the unique indexes
 -- on (provider, provider_payment_id) and (provider, webhook_event_id) are for, and a double period
 -- or a double payment row is exactly the failure a customer would notice first.
 --
 -- Run:
---   npm run db:check -- razorpay
+--   npm run db:check -- payu
 
 SET ANSI_NULLS ON;
 SET QUOTED_IDENTIFIER ON;
@@ -67,7 +68,7 @@ BEGIN
     ELSE PRINT 'ok: the payment is recorded as paid';
 
     /* 3. The provider's own identifiers are kept. Without the payment id there is nothing to
-       reconcile a dispute or a refund against in Razorpay's dashboard. */
+       reconcile a dispute or a refund against in PayU's dashboard. */
     IF @paymentId IS NULL OR @orderId IS NULL
     BEGIN
         SET @failed = @failed + 1; PRINT 'FAIL: the provider order id and/or payment id was not stored';
@@ -136,7 +137,7 @@ BEGIN
     IF @webhookId IS NULL
     BEGIN
         PRINT 'note: no webhook event is recorded against this payment. The browser return applied';
-        PRINT '      it. Check the webhook delivery log in Razorpay if this is always empty.';
+        PRINT '      it. Check the callback delivery log in PayU if this is always empty.';
     END
     ELSE PRINT 'ok: a webhook event was also recorded, and did not create a second period';
 END

@@ -13,28 +13,32 @@ const monorepoRoot = path.join(__dirname, "../../");
  * another origin (`form-action`), and no connections, images, fonts or frames from anywhere this
  * list does not name.
  *
- * Razorpay's checkout is named explicitly: it loads a script from checkout.razorpay.com and opens
- * its payment window in an iframe from api.razorpay.com. Without both of those the ₹399 payment
- * simply would not open. Card details are entered in their frame, which is the point — they never
- * touch this origin.
+ * PayU's checkout is named in **form-action**, and that is the one that matters: paying is a
+ * top-level form POST from this origin to PayU's hosted page, and `form-action 'self'` alone blocks
+ * it — silently, with the payment simply never starting. Both hosts are listed because the test and
+ * live environments are different origins and a deployment uses one or the other.
+ *
+ * Nothing else is granted to PayU, deliberately. Their page replaces this one rather than opening in
+ * a frame, so there is no `frame-src` entry and no third-party script: no PayU JavaScript runs on
+ * this origin, and card and UPI details are entered on their page, which is the point — they never
+ * touch this site.
  *
  * 'unsafe-inline' for styles is Tailwind and Next's injected style tags.
  */
 const contentSecurityPolicy = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com",
+  "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   // Listing photos come from Blob Storage or a CDN, and both are configured at deploy time rather
   // than known here, so https: is as tight as this can honestly be. data: is for inline SVG icons.
   "img-src 'self' data: https:",
   "font-src 'self' data:",
-  // The browser talks only to this site's own server (CLAUDE.md: it never calls the API directly),
-  // plus Razorpay's checkout while a payment is open.
-  "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com",
-  "frame-src https://api.razorpay.com https://checkout.razorpay.com",
+  // The browser talks only to this site's own server (CLAUDE.md: it never calls the API directly).
+  "connect-src 'self'",
+  // Paying posts a signed form to PayU. Nothing else may be posted off this origin.
+  "form-action 'self' https://secure.payu.in https://test.payu.in",
   "object-src 'none'",
   "base-uri 'self'",
-  "form-action 'self'",
   "frame-ancestors 'none'",
   "upgrade-insecure-requests",
 ].join("; ");

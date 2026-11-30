@@ -8,7 +8,7 @@ import { UpgradeButton } from "@/components/account/UpgradeButton";
  *
  * <b>It does not take a payment.</b> It explains one feature, names the price the API quoted, and
  * then hands over to <see cref="UpgradeButton"/> — the component the Plan and payment screen
- * already uses, which opens the order through our own API and runs Razorpay's own checkout. There
+ * already uses, which prepares the payment through our own API and hands over to PayU. There
  * is exactly one payment implementation in this project and this is not a second one: if the
  * button's sequence ever changes, every lock in the dashboard changes with it.
  *
@@ -105,7 +105,7 @@ export function UpgradeModal({
           </div>
 
           <p className="mt-4 text-xs text-muted">
-            Payment is taken by Razorpay. Card and UPI details are entered in their window and never
+            Payment is taken by PayU. Card and UPI details are entered on their page and never
             reach HYDERABAD LINKS.{" "}
             <a
               href={`/account/listings/${listingId}/subscription`}

@@ -149,3 +149,93 @@ docs/                     requirements, architecture, decisions, security, deplo
 
 Decisions already made (and which were assumed rather than approved) are in `docs/decisions.md`.
 Check it before changing behaviour it covers.
+
+---
+
+# QA ENVIRONMENT ISOLATION — STRICT RULES
+
+## Project boundary
+
+- This repository is the QA environment only.
+- Work exclusively within this QA repository and its explicitly approved QA resources.
+- The separate DEV repository is off-limits. Never open, inspect, read, search, modify, copy from, or execute code from the DEV repository.
+- Never access the DEV project directory, DEV configuration files, DEV secrets, DEV environment files, or DEV infrastructure.
+- Do not compare QA code against DEV code.
+- Do not assume QA and DEV share files, Git history, configurations, credentials, or deployment resources.
+
+## GitHub identity
+
+- QA Git operations must use the `dev-hydlinks` GitHub account.
+- QA remote must remain `dev-hydlinks/hyderabad-links-QA-01`.
+- Never use the DEV GitHub account or DEV credentials in this repository.
+- Before any Git push, verify the current directory, branch, remote and QA identity.
+
+## Database isolation
+
+- The SQL Server host may be shared by DEV and QA, but their databases are separate.
+- Connect only to the designated QA database when working in this project.
+- Never query, modify, migrate, seed, export, delete, or inspect the DEV database.
+- Never assume the database selected in a connection is QA. Verify the server and database name before executing SQL.
+- Do not perform destructive database operations without explicit user approval.
+
+## Azure and deployment isolation
+
+- Azure CLI commands for QA must use the QA configuration.
+- Use the QA subscription and QA resources only.
+- Never deploy, modify, restart, delete, or change settings in DEV Azure resources.
+- Verify the subscription, resource group, and target resource before any Azure operation.
+
+## Tool and permission safety
+
+- Do not access resources outside QA scope merely because they are technically accessible.
+- Do not attempt to bypass access restrictions.
+- Ask the user if the target environment or resource is ambiguous.
+- Stop immediately if an operation could affect DEV or if environment isolation cannot be confirmed.
+
+## QA SESSION STARTUP REQUIREMENT
+
+At the start of every session in this QA repository:
+
+1. Read `docs/QA_STATUS.md` completely.
+2. Read `docs/PROJECT_STATUS.md` completely for shared architecture and historical context.
+3. Treat `docs/QA_STATUS.md` as authoritative for QA objectives, QA blockers, QA resources, QA status, and QA next steps.
+4. Treat `CLAUDE.md` as authoritative for project rules, architecture constraints, and environment isolation.
+5. Do not follow `PROJECT_STATUS.md` next steps blindly if they refer to DEV, production, or an unconfirmed environment.
+6. Before taking any action, confirm that it is within the QA scope and that its target is explicitly identified.
+7. If the QA objective or target resource is unknown, stop and ask the user.
+8. Do not modify files, execute commands, access external resources, or perform any work until the user approves the specific task.
+
+These requirements apply to every Claude Code session opened in this QA repository.
+
+## QA OUTBOUND ACTIONS AND DEPLOYMENT — APPROVAL REQUIRED
+
+These are the actions that reach outside this machine. Each one needs the user's explicit approval
+for the specific action, every time. Approval for one does not carry to another, and approval given
+once does not carry to a later session.
+
+- **No deployment, ever, without approval.** Not to QA, not anywhere. **Note the trap:**
+  `.github/workflows/deploy-qa-api.yml` triggers on every push to
+  `checkpoint/db-target-guard-enforcement` that touches `backend/**`. On that branch a `git push`
+  *is* a deployment to `hyderabad-links-qa-api-01`, with no CI in front of it — the four `ci-*.yml`
+  workflows only run on `main`. Say so before pushing backend changes, and get approval for the
+  deployment that the push will cause.
+- **No real SMS.** `Sms:Provider` stays `console` locally, which prints the login code to the API
+  console. Setting it to `hyonweb` sends a real message through a paid gateway to a real phone:
+  approval first, for that one test.
+- **No real email.** `Email:Provider` stays `console`. `resend` sends to real inboxes.
+- **No payments.** PayU stays unconfigured. If payments are ever exercised, use
+  `Payments:Environment=test` with PayU **test** credentials only — never the live environment, and
+  never set `Payments:LiveModeApproved`.
+- **No media uploads to a real bucket** without approval. Unconfigured storage answers 503, which
+  is the correct state for QA.
+- **No live or production credential** for any integration, under any circumstance.
+
+**Secrets.** Never print, log, echo, commit or paste a connection string, API key, password, token
+or OTP — not into a report, a status file, a commit message or a terminal. Report a credential's
+*presence*, never its value. The database guard is written to report a verdict without echoing the
+connection string; keep anything new to that standard.
+
+**Never weaken a safety control.** The database target guard
+(`scripts/check-db-target.mjs`, `scripts/with-db-guard.mjs`, `Data/LocalOnlyCommands.cs`) is not to
+be bypassed, disabled or loosened to make a command work. If it genuinely blocks approved QA work,
+propose the change, explain what it would still refuse, and stop for approval.

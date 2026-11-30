@@ -176,7 +176,7 @@ export default async function PricingPage() {
           <div>
             <dt className="font-black text-ink">How do I pay?</dt>
             <dd className="mt-1 text-sm leading-relaxed text-muted">
-              Card, UPI or netbanking through Razorpay. Your card details are entered in their
+              Card, UPI or netbanking through PayU. Your card details are entered on their
               window and never reach {BRAND_NAME}.
             </dd>
           </div>

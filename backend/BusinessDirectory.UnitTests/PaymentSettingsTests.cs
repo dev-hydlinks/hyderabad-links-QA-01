@@ -1,6 +1,5 @@
 using BusinessDirectory.Api.Payments;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BusinessDirectory.UnitTests;
 
@@ -8,13 +7,26 @@ namespace BusinessDirectory.UnitTests;
 // more here than it does for email: an unsendable email is a failed notification row, while a
 // checkout that opens and cannot then be verified is a customer charged for nothing.
 //
-// No real key appears below.
+// No real key or salt appears below.
 public class PaymentSettingsTests
 {
+    private const string Key = "testmerchantkey";
+    private const string Salt = "testmerchantsalt";
+    private const string Callback = "https://api.example.test";
+
     private static PaymentSettings Load(params (string Key, string? Value)[] settings) =>
         PaymentSettings.Load(new ConfigurationBuilder()
             .AddInMemoryCollection(settings.Select(s => new KeyValuePair<string, string?>(s.Key, s.Value)))
             .Build());
+
+    private static PaymentSettings Configured(params (string Key, string? Value)[] extra) =>
+        Load([
+            ("Payments:Provider", "payu"),
+            ("Payments:MerchantKey", Key),
+            ("Payments:MerchantSalt", Salt),
+            ("Payments:CallbackBaseUrl", Callback),
+            .. extra,
+        ]);
 
     [Fact]
     public void Nothing_about_payments_is_hardcoded()
@@ -22,9 +34,10 @@ public class PaymentSettingsTests
         var settings = Load();
 
         Assert.Null(settings.Provider);
-        Assert.Null(settings.KeyId);
-        Assert.Null(settings.KeySecret);
-        Assert.Null(settings.WebhookSecret);
+        Assert.Null(settings.MerchantKey);
+        Assert.Null(settings.MerchantSalt);
+        Assert.Null(settings.CallbackBaseUrl);
+        Assert.False(settings.ProviderSelected);
         Assert.False(settings.IsConfigured);
         Assert.False(settings.WebhooksConfigured);
     }
@@ -43,186 +56,175 @@ public class PaymentSettingsTests
     [Fact]
     public void A_full_configuration_is_configured()
     {
-        var settings = Load(
-            ("Payments:Provider", "razorpay"),
-            ("Payments:KeyId", "rzp_test_key_id"),
-            ("Payments:KeySecret", "test_secret"),
-            ("Payments:WebhookSecret", "test_webhook_secret"));
+        var settings = Configured();
 
         Assert.True(settings.IsConfigured);
         Assert.True(settings.WebhooksConfigured);
     }
 
     [Theory]
-    [InlineData(null, "test_secret")]
-    [InlineData("rzp_test_key_id", null)]
-    [InlineData("", "test_secret")]
-    [InlineData("rzp_test_key_id", "   ")]
-    public void Half_a_key_pair_is_not_configured(string? keyId, string? keySecret)
+    [InlineData(null, Salt, Callback)]
+    [InlineData(Key, null, Callback)]
+    [InlineData(Key, Salt, null)]
+    [InlineData("", Salt, Callback)]
+    [InlineData(Key, "   ", Callback)]
+    [InlineData(Key, Salt, "  ")]
+    public void A_half_configuration_is_not_configured(string? key, string? salt, string? callback)
     {
+        /* Each of the three is load-bearing. The key alone opens a checkout nothing can verify; the
+           salt alone signs nothing anybody asked for; without a callback URL there is nowhere for
+           the result to arrive, so again nothing is verified. */
         var settings = Load(
-            ("Payments:Provider", "razorpay"),
-            ("Payments:KeyId", keyId),
-            ("Payments:KeySecret", keySecret));
+            ("Payments:Provider", "payu"),
+            ("Payments:MerchantKey", key),
+            ("Payments:MerchantSalt", salt),
+            ("Payments:CallbackBaseUrl", callback));
 
         Assert.False(settings.IsConfigured);
     }
 
     [Fact]
-    public void Keys_without_a_provider_are_not_configured()
+    public void Another_provider_name_switches_payments_off_rather_than_guessing()
     {
-        // Leaving the keys in place is how a provider gets switched off deliberately, so the
-        // provider line alone must decide it.
-        var settings = Load(
-            ("Payments:KeyId", "rzp_test_key_id"),
-            ("Payments:KeySecret", "test_secret"));
-
-        Assert.False(settings.IsConfigured);
-    }
-
-    [Fact]
-    public void An_unknown_provider_is_not_configured()
-    {
+        // The credentials are all present and the provider is not ours. Nothing is inferred from
+        // "there are keys lying about", because the keys belong to whichever gateway is named.
         var settings = Load(
             ("Payments:Provider", "some-other-gateway"),
-            ("Payments:KeyId", "key"),
-            ("Payments:KeySecret", "secret"));
+            ("Payments:MerchantKey", Key),
+            ("Payments:MerchantSalt", Salt),
+            ("Payments:CallbackBaseUrl", Callback));
 
+        Assert.False(settings.ProviderSelected);
         Assert.False(settings.IsConfigured);
     }
 
+    // ---------------------------------------------------------------- live mode
     [Fact]
-    public void Webhooks_are_configured_separately_from_the_key_pair()
+    public void Live_without_approval_is_refused()
     {
-        // They are different secrets, and a deployment really can have one without the other.
-        var keysOnly = Load(
-            ("Payments:Provider", "razorpay"),
-            ("Payments:KeyId", "rzp_test_key_id"),
-            ("Payments:KeySecret", "test_secret"));
+        /* The protection that matters most in this file. PayU does not mark its credentials as test
+           or live, so the environment is a setting -- and it is the one setting that can charge a
+           real card by accident. */
+        var settings = Configured(("Payments:Environment", "live"));
 
-        Assert.True(keysOnly.IsConfigured);
-        Assert.False(keysOnly.WebhooksConfigured);
-    }
-
-    // ------------------------------------------------------------------ test mode vs live mode
-    // The owner's instruction is that payments stay in test mode until they approve live ones. A
-    // live key is the one setting that can charge a real card by accident, so it is refused on its
-    // own until the approval flag is set, rather than being trusted because it looks complete.
-    [Fact]
-    public void A_live_key_is_refused_until_live_mode_is_approved()
-    {
-        var settings = Load(
-            ("Payments:Provider", "razorpay"),
-            ("Payments:KeyId", "rzp_live_not_a_real_key"),
-            ("Payments:KeySecret", "not_a_real_secret"));
-
-        Assert.True(settings.IsLiveKey);
+        Assert.True(settings.IsLive);
         Assert.True(settings.LiveModeBlocked);
-
-        // And therefore not usable at all: the endpoints answer 503 off the back of IsConfigured.
         Assert.False(settings.IsConfigured);
     }
 
     [Fact]
-    public void Live_mode_has_to_be_approved_explicitly()
+    public void Live_with_approval_is_allowed()
     {
-        var settings = Load(
-            ("Payments:Provider", "razorpay"),
-            ("Payments:KeyId", "rzp_live_not_a_real_key"),
-            ("Payments:KeySecret", "not_a_real_secret"),
+        var settings = Configured(
+            ("Payments:Environment", "live"),
             ("Payments:LiveModeApproved", "true"));
 
-        Assert.True(settings.IsLiveKey);
+        Assert.True(settings.IsLive);
+        Assert.False(settings.LiveModeBlocked);
+        Assert.True(settings.IsConfigured);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("test")]
+    [InlineData("TEST")]
+    [InlineData("sandbox")]
+    [InlineData("liv")]
+    [InlineData("production")]
+    public void Anything_that_is_not_the_word_live_is_test(string? environment)
+    {
+        /* Failing towards test is deliberate: a typo in this setting must not start taking real
+           money. "production" is included on purpose -- it is a plausible thing to write and it is
+           not the word PayU's documentation uses here, so it must not be read as live. */
+        var settings = Configured(("Payments:Environment", environment));
+
+        Assert.False(settings.IsLive);
         Assert.False(settings.LiveModeBlocked);
         Assert.True(settings.IsConfigured);
     }
 
     [Fact]
-    public void Approving_live_mode_does_not_switch_a_test_key_to_live()
+    public void Approving_live_does_not_by_itself_make_a_deployment_live()
     {
-        // The flag is permission, not a mode switch. Which mode a deployment is in is decided by the
-        // key Razorpay issued, so leaving the flag on while reverting to a test key is still test mode
-        // -- and still works, because that is the state we want to be able to return to.
-        var settings = Load(
-            ("Payments:Provider", "razorpay"),
-            ("Payments:KeyId", "rzp_test_not_a_real_key"),
-            ("Payments:KeySecret", "not_a_real_secret"),
-            ("Payments:LiveModeApproved", "true"));
+        // The approval is a permission, not a switch. A deployment with no environment set stays on
+        // test even when live has been approved.
+        var settings = Configured(("Payments:LiveModeApproved", "true"));
 
-        Assert.False(settings.IsLiveKey);
-        Assert.True(settings.IsConfigured);
+        Assert.False(settings.IsLive);
+        Assert.Contains("test.payu.in", settings.CheckoutUrl);
     }
 
     [Fact]
-    public void Test_mode_is_the_default_with_no_flag_at_all()
+    public void Test_and_live_use_different_hosts()
     {
-        var settings = Load(
-            ("Payments:Provider", "razorpay"),
-            ("Payments:KeyId", "rzp_test_not_a_real_key"),
-            ("Payments:KeySecret", "not_a_real_secret"));
+        var test = Configured(("Payments:Environment", "test"));
+        var live = Configured(("Payments:Environment", "live"), ("Payments:LiveModeApproved", "true"));
 
-        Assert.False(settings.LiveModeApproved);
-        Assert.False(settings.LiveModeBlocked);
-        Assert.True(settings.IsConfigured);
+        Assert.Equal("https://test.payu.in/_payment", test.CheckoutUrl);
+        Assert.Equal("https://secure.payu.in/_payment", live.CheckoutUrl);
+        Assert.Contains("test.payu.in", test.VerificationUrl);
+        Assert.Contains("info.payu.in", live.VerificationUrl);
+
+        // Verification must never be asked of the other environment: a live payment is unknown to
+        // the test host, and "unknown" would be read as "did not happen".
+        Assert.NotEqual(test.VerificationUrl, live.VerificationUrl);
+    }
+
+    // ---------------------------------------------------------------- money
+    [Theory]
+    [InlineData(39900, "399.00")]
+    [InlineData(100, "1.00")]
+    [InlineData(1, "0.01")]
+    [InlineData(0, "0.00")]
+    [InlineData(123456789, "1234567.89")]
+    public void An_amount_is_formatted_as_rupees_with_two_decimals(long paise, string expected)
+    {
+        /* The formatting is part of the request hash, so it is not cosmetic: "399" and "399.00"
+           produce different hashes and one of them is refused by PayU. */
+        Assert.Equal(expected, PaymentSettings.FormatAmount(paise));
     }
 
     [Fact]
-    public async Task A_gateway_holding_an_unapproved_live_key_refuses_before_it_calls_anything()
+    public void An_amount_is_formatted_the_same_way_whatever_the_server_locale_is()
     {
-        // The gateway reads IsConfigured, so the guard reaches the one method that could take money.
-        // The handler throws, so a request leaving the machine would fail the test rather than hit
-        // Razorpay's live API with it.
-        var gateway = new RazorpayGateway(
-            new HttpClient(new ThrowingHandler()),
-            Load(
-                ("Payments:Provider", "razorpay"),
-                ("Payments:KeyId", "rzp_live_not_a_real_key"),
-                ("Payments:KeySecret", "not_a_real_secret")),
-            NullLogger<RazorpayGateway>.Instance);
-
-        Assert.False(gateway.IsConfigured);
-        Assert.Null(gateway.PublishableKeyId);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            gateway.CreateOrderAsync(39900, "INR", "receipt", new Dictionary<string, string>(), CancellationToken.None));
+        /* A server set to a locale that uses a comma for the decimal separator would otherwise send
+           "399,00", and every payment would be refused with nothing to show why. */
+        var original = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+            Assert.Equal("399.00", PaymentSettings.FormatAmount(39900));
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = original;
+        }
     }
 
-    // ------------------------------------------------------------------ the gateway itself
-    [Fact]
-    public async Task The_unconfigured_gateway_refuses_loudly_rather_than_pretending()
+    [Theory]
+    [InlineData("399.00", 39900)]
+    [InlineData("399.0", 39900)]
+    [InlineData("399", 39900)]
+    [InlineData("0.01", 1)]
+    [InlineData("1234567.89", 123456789)]
+    public void A_reported_amount_comes_back_to_paise(string amount, long expected)
     {
-        var gateway = new UnconfiguredPaymentGateway();
-
-        Assert.False(gateway.IsConfigured);
-        Assert.Null(gateway.PublishableKeyId);
-
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            gateway.CreateOrderAsync(39900, "INR", "receipt", new Dictionary<string, string>(), CancellationToken.None));
-        Assert.Contains("Payments:Provider", failure.Message);
+        // PayU is not consistent about trailing zeros, and the comparison that refuses a part
+        // payment depends on this being exact.
+        Assert.Equal(expected, PaymentSettings.ParseAmountToPaise(amount));
     }
 
-    [Fact]
-    public async Task A_half_configured_razorpay_gateway_refuses_before_it_calls_anything()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("not-a-number")]
+    [InlineData("399.00 INR")]
+    public void An_amount_that_is_not_a_number_is_null_rather_than_zero(string? amount)
     {
-        // No HTTP handler is given, so if this ever did reach the network the test would fail
-        // rather than quietly succeed against a real endpoint.
-        var gateway = new RazorpayGateway(
-            new HttpClient(new ThrowingHandler()),
-            Load(("Payments:Provider", "razorpay"), ("Payments:KeyId", "rzp_test_key_id")),
-            NullLogger<RazorpayGateway>.Instance);
-
-        Assert.False(gateway.IsConfigured);
-        Assert.Null(gateway.PublishableKeyId);
-
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            gateway.CreateOrderAsync(39900, "INR", "receipt", new Dictionary<string, string>(), CancellationToken.None));
-        Assert.Contains("Payments:KeySecret", failure.Message);
-    }
-
-    /// <summary>Fails the test if anything tries to leave the machine.</summary>
-    private sealed class ThrowingHandler : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            throw new InvalidOperationException("No HTTP request should have been made.");
+        /* Null and not zero, because zero would compare equal to a free order and is a number the
+           caller could act on. Null makes the caller decide, and the caller refuses. */
+        Assert.Null(PaymentSettings.ParseAmountToPaise(amount));
     }
 }

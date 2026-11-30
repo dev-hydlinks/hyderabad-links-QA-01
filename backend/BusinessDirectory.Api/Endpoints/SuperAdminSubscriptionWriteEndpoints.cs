@@ -21,7 +21,8 @@ namespace BusinessDirectory.Api.Endpoints;
 /// <item><b>Nothing is marked as paid.</b> A grant is `complimentary` and carries the admin and the
 /// reason; the table's own CHECK refuses the alternative.</item>
 /// <item><b>A paid period cannot be revoked here.</b> Taking away something a business bought is a
-/// refund, and refunds are a Razorpay operation that this project deliberately does not perform.
+/// refund, and a refund is an operation for the payment provider that this project deliberately
+/// does not perform.
 /// The refusal says so rather than pretending the button is missing.</item>
 /// <item><b>Every action carries a reason</b> and lands in the audit log with the state before and
 /// the state after, because "why is this listing Verified?" is a question somebody will ask months
@@ -486,7 +487,8 @@ public static class SuperAdminSubscriptionWriteEndpoints
     /// </summary>
     /// <remarks>
     /// <b>Only a complimentary one.</b> Ending a period somebody paid for is a refund, and a refund
-    /// is a Razorpay operation this project does not perform -- so the refusal says that rather than
+    /// is an operation for the payment provider and one this project does not perform -- so the
+    /// refusal says that rather than
     /// leaving somebody to wonder why the button did nothing.
     ///
     /// The row is cancelled rather than deleted, and its dates are left alone: the entitlements view
@@ -531,7 +533,7 @@ public static class SuperAdminSubscriptionWriteEndpoints
         if (listing.Value.Source != ComplimentarySource)
         {
             return Results.Problem(
-                "This period was paid for, so it cannot be ended here. Refunds are handled in Razorpay, "
+                "This period was paid for, so it cannot be ended here. Refunds are handled in PayU, "
                 + "and this screen does not touch payments.",
                 statusCode: StatusCodes.Status409Conflict);
         }

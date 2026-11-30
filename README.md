@@ -49,7 +49,7 @@ failing quietly, so none of them has ever done its job outside Development:
 
 | Integration | Code | Without configuration |
 |---|---|---|
-| Payments (Razorpay) | adapter written, signature verification and webhook included | every paying route answers **503** and writes nothing; a live key is refused unless live mode is explicitly approved |
+| Payments (PayU) | adapter written, hash verification and server-to-server verification included | every paying route answers **503** and writes nothing; the live environment is refused unless live mode is explicitly approved |
 | Email notifications | `IEmailSender` with a Resend adapter, templates and a delivery record | sending throws and the notification is stored as **`failed`**, never reported as sent. No provider has ever been configured or tested |
 | OTP SMS (MSG91) | finished and diagnosable | Development prints the code to the API console. **No real code has ever been delivered** |
 | Media uploads (Cloudflare R2 or Azure Blob) | both providers written | every upload answers **503** rather than accepting a file it cannot store |

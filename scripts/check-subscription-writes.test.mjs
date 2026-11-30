@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
  * Staff can grant a subscription, and nothing about that can look like a payment.
  *
  * This is the feature where a quiet mistake costs real money or real trust: a granted period
- * recorded as a payment would show up as revenue in a report somebody reconciles against Razorpay,
+ * recorded as a payment would show up as revenue in a report somebody reconciles against PayU,
  * and a paid period that staff could end would be a refund nobody processed. Both of those are one
  * line of SQL away at any time, and neither fails a build — so they are asserted here.
  */
