@@ -32,8 +32,24 @@ public static class AdminSeoEndpoints
 
     public static readonly string[] EntityTypes = ["listing", "category", "locality", "static"];
 
+    /// <param name="Name">
+    /// What the person who wrote it calls this configuration. Several may exist for one page, and
+    /// this is the only thing distinguishing them in a list.
+    /// </param>
+    /// <param name="IsActive">
+    /// Whether this configuration is published. Several per page may be, and the page renders the
+    /// one that wins <c>priority DESC, updated_at DESC, id DESC</c> — see PublicPageMetaEndpoints,
+    /// which applies that order and returns a single row per page.
+    /// </param>
+    /// <param name="Priority">
+    /// The first key of that order. Higher wins; 0 means "no opinion", which is what every row has
+    /// until somebody sets it.
+    /// </param>
     public sealed record MetaDto(
         long Id,
+        string Name,
+        bool IsActive,
+        int Priority,
         string EntityType,
         long EntityId,
         string? PageKey,
@@ -44,8 +60,22 @@ public static class AdminSeoEndpoints
         bool Noindex,
         DateTimeOffset UpdatedAt);
 
+    /// <param name="Name">Required on create; on update, a blank one leaves the existing name alone.</param>
     public sealed record MetaRequest(
+        string? Name,
+        int? Priority,
         string? MetaTitle, string? MetaDescription, string? MetaKeywords, string? OgImageUrl, bool Noindex);
+
+    /// <summary>Creating a configuration names its page as well as its fields; updating does not, because
+    /// a configuration does not move between pages.</summary>
+    public sealed record CreateMetaRequest(
+        string? EntityType,
+        string? Key,
+        string? Name,
+        int? Priority,
+        string? MetaTitle, string? MetaDescription, string? MetaKeywords, string? OgImageUrl, bool Noindex,
+        /// <summary>Whether to publish it at once. It does not unpublish anything else.</summary>
+        bool Activate);
 
     public sealed record MetaListDto(IReadOnlyList<MetaDto> Items, IReadOnlyList<string> StaticPages);
 
@@ -81,9 +111,18 @@ public static class AdminSeoEndpoints
            it. Gated on seo.manage like everything else here, so finding a listing to write a title
            for does not require the permissions to review one. */
         group.MapGet("/listings", SearchListings);
-        group.MapGet("/{entityType}/{key}", Get);
-        group.MapPut("/{entityType}/{key}", Upsert);
-        group.MapDelete("/{entityType}/{key}", Delete);
+
+        /* Configurations are addressed by their own id, not by their page.
+           Before S0036 a page had at most one configuration, so the page *was* the address and
+           PUT /{entityType}/{key} was an upsert. With several per page that address is ambiguous:
+           it cannot say which of three titles to edit. The id is the only thing that can. */
+        group.MapPost("", Create);
+        group.MapPut("/{id:long}", Update);
+        group.MapDelete("/{id:long}", Delete);
+        group.MapPost("/{id:long}/activate", (long id, ClaimsPrincipal p, HttpContext h, SqlDatabase db, CancellationToken ct)
+            => SetActive(id, true, p, h, db, ct));
+        group.MapPost("/{id:long}/deactivate", (long id, ClaimsPrincipal p, HttpContext h, SqlDatabase db, CancellationToken ct)
+            => SetActive(id, false, p, h, db, ct));
         return group;
     }
 
@@ -109,10 +148,12 @@ public static class AdminSeoEndpoints
 
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var command = new SqlCommand(
-            @"SELECT id, entity_type, entity_id, page_key, meta_title, meta_description,
-                     meta_keywords, og_image_url, noindex, updated_at
+            /* The same order the public read resolves by, so the first live row the panel shows for
+               a page is the one the site actually renders. A panel that listed them in another
+               order would be quietly disagreeing with the website. */
+            $@"SELECT {MetaColumns}
               FROM dbo.page_meta
-              ORDER BY entity_type, page_key, entity_id", conn);
+              ORDER BY entity_type, page_key, entity_id, is_active DESC, priority DESC, updated_at DESC, id DESC", conn);
 
         var items = new List<MetaDto>();
         await using (var reader = await command.ExecuteReaderAsync(ct))
@@ -247,118 +288,17 @@ public static class AdminSeoEndpoints
     public static string Escape(string value) =>
         value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_").Replace("[", "\\[");
 
-    private static async Task<IResult> Get(
-        string entityType, string key, ClaimsPrincipal principal, SqlDatabase db, CancellationToken ct)
-    {
-        var (_, refused) = await Gate(principal, db, ct);
-        if (refused is not null)
-        {
-            return refused;
-        }
-
-        if (!TryAddress(entityType, key, out var entityId, out var pageKey, out var error))
-        {
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["entityType"] = [error!] });
-        }
-
-        await using var conn = await db.OpenConnectionAsync(ct);
-        var existing = await ReadOne(conn, entityType, entityId, pageKey, ct);
-        // 404 means "no override", which the caller shows as the derived value. Not an error.
-        return existing is null ? Results.NotFound() : Results.Ok(existing);
-    }
-
     /// <summary>
-    /// Creates or replaces the override. One endpoint for both, because from a staff member's
-    /// point of view there is one form and one Save button, and whether a row already existed is
-    /// not something they should have to know.
+    /// Creates a configuration for a page.
+    ///
+    /// <para>
+    /// A page may have any number of them. <paramref name="request"/>.Activate decides whether this
+    /// one becomes the live one; when it does, whichever was live is deactivated in the same
+    /// transaction, so there is no instant at which a reader could see two.
+    /// </para>
     /// </summary>
-    private static async Task<IResult> Upsert(
-        string entityType, string key, MetaRequest request,
-        ClaimsPrincipal principal, HttpContext http, SqlDatabase db, CancellationToken ct)
-    {
-        var (admin, refused) = await Gate(principal, db, ct);
-        if (refused is not null)
-        {
-            return refused;
-        }
-
-        if (!TryAddress(entityType, key, out var entityId, out var pageKey, out var addressError))
-        {
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["entityType"] = [addressError!] });
-        }
-
-        var title = Clean(request.MetaTitle);
-        var description = Clean(request.MetaDescription);
-        var keywords = Clean(request.MetaKeywords);
-        var image = Clean(request.OgImageUrl);
-
-        if (ValidateMeta(title, description, keywords, image) is { } tooLong)
-        {
-            return Results.ValidationProblem(tooLong);
-        }
-
-        /* An override that sets nothing would shadow the derived value with emptiness. The table's
-           own CHECK refuses it; this says so in words first. */
-        if (title is null && description is null && keywords is null && image is null && !request.Noindex)
-        {
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["metaTitle"] = ["Set at least one field, or delete the override to go back to the default."],
-            });
-        }
-
-        await using var conn = await db.OpenConnectionAsync(ct);
-        await using var tx = await conn.BeginSqlTransactionAsync(ct);
-
-        /* MERGE is avoided throughout this project; a delete-then-insert inside one transaction is
-           easier to read and has the same effect, and the unique index makes a duplicate
-           impossible either way. */
-        await using (var clear = new SqlCommand(
-            @"DELETE FROM dbo.page_meta
-              WHERE entity_type = @type AND entity_id = @id
-                AND ((page_key IS NULL AND @key IS NULL) OR page_key = @key)", conn, tx))
-        {
-            clear.Parameters.AddWithValue("type", entityType);
-            clear.Parameters.AddWithValue("id", entityId);
-            clear.Parameters.AddWithValue("key", (object?)pageKey ?? DBNull.Value);
-            await clear.ExecuteNonQueryAsync(ct);
-        }
-
-        long newId;
-        await using (var insert = new SqlCommand(
-            @"INSERT INTO dbo.page_meta
-                  (entity_type, entity_id, page_key, meta_title, meta_description,
-                   meta_keywords, og_image_url, noindex, updated_by_admin_id)
-              OUTPUT INSERTED.id
-              VALUES (@type, @id, @key, @title, @description, @keywords, @image, @noindex, @admin)", conn, tx))
-        {
-            insert.Parameters.AddWithValue("type", entityType);
-            insert.Parameters.AddWithValue("id", entityId);
-            insert.Parameters.AddWithValue("key", (object?)pageKey ?? DBNull.Value);
-            insert.Parameters.AddWithValue("title", (object?)title ?? DBNull.Value);
-            insert.Parameters.AddWithValue("description", (object?)description ?? DBNull.Value);
-            insert.Parameters.AddWithValue("keywords", (object?)keywords ?? DBNull.Value);
-            insert.Parameters.AddWithValue("image", (object?)image ?? DBNull.Value);
-            insert.Parameters.AddWithValue("noindex", request.Noindex);
-            insert.Parameters.AddWithValue("admin", admin!.Id);
-            newId = (long)(await insert.ExecuteScalarAsync(ct))!;
-        }
-
-        await AuditLog.WriteAsync(
-            conn, tx, admin!.Id, "seo.updated", entityType, pageKey ?? entityId.ToString(), http,
-            new { noindex = request.Noindex }, ct);
-
-        await tx.CommitAsync(ct);
-
-        await using var after = await db.OpenConnectionAsync(ct);
-        return Results.Ok(await ReadOne(after, entityType, entityId, pageKey, ct) ?? new MetaDto(
-            newId, entityType, entityId, pageKey, title, description, keywords, image,
-            request.Noindex, DateTimeOffset.UtcNow));
-    }
-
-    /// <summary>Removes the override, so the page goes back to the metadata it derives for itself.</summary>
-    private static async Task<IResult> Delete(
-        string entityType, string key, ClaimsPrincipal principal, HttpContext http,
+    private static async Task<IResult> Create(
+        CreateMetaRequest request, ClaimsPrincipal principal, HttpContext http,
         SqlDatabase db, CancellationToken ct)
     {
         var (admin, refused) = await Gate(principal, db, ct);
@@ -367,31 +307,266 @@ public static class AdminSeoEndpoints
             return refused;
         }
 
-        if (!TryAddress(entityType, key, out var entityId, out var pageKey, out var error))
+        if (!TryAddress(request.EntityType ?? "", request.Key ?? "", out var entityId, out var pageKey, out var addressError))
         {
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["entityType"] = [error!] });
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["entityType"] = [addressError!] });
+        }
+
+        var nameError = ValidateName(request.Name, out var name);
+        if (nameError is not null)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [nameError] });
+        }
+
+        var fields = Normalise(request.MetaTitle, request.MetaDescription, request.MetaKeywords, request.OgImageUrl);
+        /* ValidateMeta reports per field, so the form can mark the one that is too long rather
+           than putting every message on the title. */
+        var fieldErrors = ValidateMeta(fields.Title, fields.Description, fields.Keywords, fields.Image);
+        if (fieldErrors is not null)
+        {
+            return Results.ValidationProblem(fieldErrors);
+        }
+
+        if (IsEmpty(fields, request.Noindex))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["metaTitle"] = ["Set at least one field. A configuration that sets nothing would hide the page's own title behind emptiness."],
+            });
+        }
+
+        var entityType = request.EntityType!.Trim();
+
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginSqlTransactionAsync(ct);
+
+        /* Nothing else is touched. Publishing one configuration used to unpublish the rest, which
+           was the price of the one-live-per-page rule; that rule is gone, so several may be live and
+           the public read decides between them by priority. */
+        long newId;
+        await using (var insert = new SqlCommand(
+            @"INSERT INTO dbo.page_meta
+                  (entity_type, entity_id, page_key, name, is_active, priority, meta_title, meta_description,
+                   meta_keywords, og_image_url, noindex, updated_by_admin_id)
+              OUTPUT INSERTED.id
+              VALUES (@type, @id, @key, @name, @active, @priority, @title, @description, @keywords, @image, @noindex, @admin)", conn, tx))
+        {
+            insert.Parameters.AddWithValue("type", entityType);
+            insert.Parameters.AddWithValue("id", entityId);
+            insert.Parameters.AddWithValue("key", (object?)pageKey ?? DBNull.Value);
+            insert.Parameters.AddWithValue("name", name!);
+            insert.Parameters.AddWithValue("active", request.Activate);
+            insert.Parameters.AddWithValue("priority", request.Priority ?? 0);
+            insert.Parameters.AddWithValue("title", (object?)fields.Title ?? DBNull.Value);
+            insert.Parameters.AddWithValue("description", (object?)fields.Description ?? DBNull.Value);
+            insert.Parameters.AddWithValue("keywords", (object?)fields.Keywords ?? DBNull.Value);
+            insert.Parameters.AddWithValue("image", (object?)fields.Image ?? DBNull.Value);
+            insert.Parameters.AddWithValue("noindex", request.Noindex);
+            insert.Parameters.AddWithValue("admin", admin!.Id);
+            newId = (long)(await insert.ExecuteScalarAsync(ct))!;
+        }
+
+        await AuditLog.WriteAsync(
+            conn, tx, admin!.Id, "seo.created", entityType, pageKey ?? entityId.ToString(), http,
+            new { name, active = request.Activate }, ct);
+
+        await tx.CommitAsync(ct);
+
+        await using var after = await db.OpenConnectionAsync(ct);
+        var created = await ReadById(after, newId, ct);
+        return created is null ? Results.NoContent() : Results.Ok(created);
+    }
+
+    /// <summary>
+    /// Edits one configuration, addressed by its own id.
+    ///
+    /// <para>
+    /// <b>It updates in place and never inserts.</b> The old page-addressed endpoint replaced the
+    /// row -- delete, then insert -- which was harmless when a page had one configuration and is not
+    /// now: it would change the id the panel is holding and, if the caller edited the live one,
+    /// briefly leave the page with none.
+    /// </para>
+    /// </summary>
+    private static async Task<IResult> Update(
+        long id, MetaRequest request, ClaimsPrincipal principal, HttpContext http,
+        SqlDatabase db, CancellationToken ct)
+    {
+        var (admin, refused) = await Gate(principal, db, ct);
+        if (refused is not null)
+        {
+            return refused;
+        }
+
+        var fields = Normalise(request.MetaTitle, request.MetaDescription, request.MetaKeywords, request.OgImageUrl);
+        /* ValidateMeta reports per field, so the form can mark the one that is too long rather
+           than putting every message on the title. */
+        var fieldErrors = ValidateMeta(fields.Title, fields.Description, fields.Keywords, fields.Image);
+        if (fieldErrors is not null)
+        {
+            return Results.ValidationProblem(fieldErrors);
+        }
+
+        if (IsEmpty(fields, request.Noindex))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["metaTitle"] = ["Set at least one field, or delete this configuration to go back to the page's own title."],
+            });
+        }
+
+        /* A blank name keeps the existing one. The edit form sends the name it was given, so this
+           only matters to a caller that leaves it out. */
+        string? name = null;
+        if (!string.IsNullOrWhiteSpace(request.Name))
+        {
+            var nameError = ValidateName(request.Name, out name);
+            if (nameError is not null)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [nameError] });
+            }
         }
 
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginSqlTransactionAsync(ct);
 
-        await using (var command = new SqlCommand(
-            @"DELETE FROM dbo.page_meta
-              WHERE entity_type = @type AND entity_id = @id
-                AND ((page_key IS NULL AND @key IS NULL) OR page_key = @key)", conn, tx))
+        int changed;
+        await using (var update = new SqlCommand(
+            @"UPDATE dbo.page_meta
+              SET name = COALESCE(@name, name),
+                  priority = COALESCE(@priority, priority),
+                  meta_title = @title,
+                  meta_description = @description,
+                  meta_keywords = @keywords,
+                  og_image_url = @image,
+                  noindex = @noindex,
+                  updated_by_admin_id = @admin,
+                  updated_at = SYSDATETIMEOFFSET()
+              WHERE id = @id", conn, tx))
         {
-            command.Parameters.AddWithValue("type", entityType);
-            command.Parameters.AddWithValue("id", entityId);
-            command.Parameters.AddWithValue("key", (object?)pageKey ?? DBNull.Value);
-            await command.ExecuteNonQueryAsync(ct);
+            update.Parameters.AddWithValue("name", (object?)name ?? DBNull.Value);
+            update.Parameters.AddWithValue("priority", (object?)request.Priority ?? DBNull.Value);
+            update.Parameters.AddWithValue("title", (object?)fields.Title ?? DBNull.Value);
+            update.Parameters.AddWithValue("description", (object?)fields.Description ?? DBNull.Value);
+            update.Parameters.AddWithValue("keywords", (object?)fields.Keywords ?? DBNull.Value);
+            update.Parameters.AddWithValue("image", (object?)fields.Image ?? DBNull.Value);
+            update.Parameters.AddWithValue("noindex", request.Noindex);
+            update.Parameters.AddWithValue("admin", admin!.Id);
+            update.Parameters.AddWithValue("id", id);
+            changed = await update.ExecuteNonQueryAsync(ct);
+        }
+
+        if (changed == 0)
+        {
+            await tx.RollbackAsync(ct);
+            return Results.NotFound();
         }
 
         await AuditLog.WriteAsync(
-            conn, tx, admin!.Id, "seo.cleared", entityType, pageKey ?? entityId.ToString(), http, new { }, ct);
+            conn, tx, admin!.Id, "seo.updated", "page_meta", id.ToString(), http,
+            new { noindex = request.Noindex }, ct);
+
+        await tx.CommitAsync(ct);
+
+        await using var after = await db.OpenConnectionAsync(ct);
+        var saved = await ReadById(after, id, ct);
+        return saved is null ? Results.NotFound() : Results.Ok(saved);
+    }
+
+    /// <summary>
+    /// Publishes or unpublishes one configuration.
+    ///
+    /// <para>
+    /// <b>It touches one row.</b> Publishing used to unpublish the page's others, which the
+    /// one-live-per-page rule required; that rule is gone. Several configurations for a page may be
+    /// live at once, and the public read picks between them by
+    /// <c>priority DESC, updated_at DESC, id DESC</c> — so making a second one live is a real choice
+    /// a staff member can make, and what the page renders is still decided by one rule in one place.
+    /// </para>
+    /// </summary>
+    private static async Task<IResult> SetActive(
+        long id, bool active, ClaimsPrincipal principal, HttpContext http,
+        SqlDatabase db, CancellationToken ct)
+    {
+        var (admin, refused) = await Gate(principal, db, ct);
+        if (refused is not null)
+        {
+            return refused;
+        }
+
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginSqlTransactionAsync(ct);
+
+        int changed;
+        await using (var update = new SqlCommand(
+            @"UPDATE dbo.page_meta
+              SET is_active = @active, updated_at = SYSDATETIMEOFFSET()
+              WHERE id = @id", conn, tx))
+        {
+            update.Parameters.AddWithValue("active", active);
+            update.Parameters.AddWithValue("id", id);
+            changed = await update.ExecuteNonQueryAsync(ct);
+        }
+
+        if (changed == 0)
+        {
+            await tx.RollbackAsync(ct);
+            return Results.NotFound();
+        }
+
+        await AuditLog.WriteAsync(
+            conn, tx, admin!.Id, active ? "seo.activated" : "seo.deactivated", "page_meta",
+            id.ToString(), http, new { }, ct);
+
+        await tx.CommitAsync(ct);
+
+        await using var after = await db.OpenConnectionAsync(ct);
+        var now = await ReadById(after, id, ct);
+        return now is null ? Results.NotFound() : Results.Ok(now);
+    }
+
+    /// <summary>Removes one configuration. The page keeps whatever else it has, or goes back to its own title.</summary>
+    private static async Task<IResult> Delete(
+        long id, ClaimsPrincipal principal, HttpContext http, SqlDatabase db, CancellationToken ct)
+    {
+        var (admin, refused) = await Gate(principal, db, ct);
+        if (refused is not null)
+        {
+            return refused;
+        }
+
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginSqlTransactionAsync(ct);
+
+        int removed;
+        await using (var command = new SqlCommand("DELETE FROM dbo.page_meta WHERE id = @id", conn, tx))
+        {
+            command.Parameters.AddWithValue("id", id);
+            removed = await command.ExecuteNonQueryAsync(ct);
+        }
+
+        if (removed == 0)
+        {
+            await tx.RollbackAsync(ct);
+            return Results.NotFound();
+        }
+
+        await AuditLog.WriteAsync(
+            conn, tx, admin!.Id, "seo.cleared", "page_meta", id.ToString(), http, new { }, ct);
 
         await tx.CommitAsync(ct);
         return Results.NoContent();
     }
+
+    /// <summary>Trimmed fields, with blanks read as "not set" rather than as an empty override.</summary>
+    private static (string? Title, string? Description, string? Keywords, string? Image) Normalise(
+        string? title, string? description, string? keywords, string? image) =>
+        (Trimmed(title), Trimmed(description), Trimmed(keywords), Trimmed(image));
+
+    private static string? Trimmed(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static bool IsEmpty((string? Title, string? Description, string? Keywords, string? Image) f, bool noindex) =>
+        f.Title is null && f.Description is null && f.Keywords is null && f.Image is null && !noindex;
 
     /// <summary>
     /// Turns a URL pair into the two columns that address a row. A static page carries its key and
@@ -498,18 +673,12 @@ public static class AdminSeoEndpoints
         return errors.Count > 0 ? errors : null;
     }
 
-    private static async Task<MetaDto?> ReadOne(
-        SqlConnection conn, string entityType, long entityId, string? pageKey, CancellationToken ct)
+    /// <summary>One configuration by its own id, which is how everything addresses them since S0036.</summary>
+    private static async Task<MetaDto?> ReadById(SqlConnection conn, long id, CancellationToken ct)
     {
         await using var command = new SqlCommand(
-            @"SELECT id, entity_type, entity_id, page_key, meta_title, meta_description,
-                     meta_keywords, og_image_url, noindex, updated_at
-              FROM dbo.page_meta
-              WHERE entity_type = @type AND entity_id = @id
-                AND ((page_key IS NULL AND @key IS NULL) OR page_key = @key)", conn);
-        command.Parameters.AddWithValue("type", entityType);
-        command.Parameters.AddWithValue("id", entityId);
-        command.Parameters.AddWithValue("key", (object?)pageKey ?? DBNull.Value);
+            $"SELECT {MetaColumns} FROM dbo.page_meta WHERE id = @id", conn);
+        command.Parameters.AddWithValue("id", id);
 
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? Read(reader) : null;
@@ -518,12 +687,33 @@ public static class AdminSeoEndpoints
     private static MetaDto Read(SqlDataReader r) => new(
         r.GetInt64(0),
         r.GetString(1),
-        r.GetInt64(2),
-        r.IsDBNull(3) ? null : r.GetString(3),
-        r.IsDBNull(4) ? null : r.GetString(4),
-        r.IsDBNull(5) ? null : r.GetString(5),
+        r.GetBoolean(2),
+        r.GetInt32(3),
+        r.GetString(4),
+        r.GetInt64(5),
         r.IsDBNull(6) ? null : r.GetString(6),
         r.IsDBNull(7) ? null : r.GetString(7),
-        r.GetBoolean(8),
-        r.GetDateTimeOffset(9));
+        r.IsDBNull(8) ? null : r.GetString(8),
+        r.IsDBNull(9) ? null : r.GetString(9),
+        r.IsDBNull(10) ? null : r.GetString(10),
+        r.GetBoolean(11),
+        r.GetDateTimeOffset(12));
+
+    /// <summary>The columns Read expects, in its order. One list, so a query and its reader cannot drift.</summary>
+    private const string MetaColumns =
+        "id, name, is_active, priority, entity_type, entity_id, page_key, meta_title, meta_description, " +
+        "meta_keywords, og_image_url, noindex, updated_at";
+
+    /// <summary>A name that is usable in a list, or null with the reason.</summary>
+    public static string? ValidateName(string? name, out string? cleaned)
+    {
+        cleaned = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        if (cleaned is null)
+        {
+            return "Give this configuration a name, so you can tell it apart from the others.";
+        }
+        return cleaned.Length > MaxNameLength ? $"Keep the name to {MaxNameLength} characters or fewer." : null;
+    }
+
+    public const int MaxNameLength = 120;
 }

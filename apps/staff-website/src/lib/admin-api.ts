@@ -604,6 +604,15 @@ export const setBlogPostPublished = (id: number, published: boolean) =>
 // ---------------------------------------------------------------- SEO metadata
 export type PageMeta = {
   id: number;
+  /** What staff called this configuration. Several may exist for one page; this tells them apart. */
+  name: string;
+  /** Whether this configuration is published. Several per page may be (S0036). */
+  isActive: boolean;
+  /**
+   * The first key of the order that decides which live configuration a page renders:
+   * `priority DESC, updated_at DESC, id DESC`. Higher wins; 0 means no opinion.
+   */
+  priority: number;
   entityType: string;
   entityId: number;
   pageKey: string | null;
@@ -645,25 +654,45 @@ export type SeoListingSearch = { items: SeoListing[]; total: number; truncated: 
 export const searchSeoListings = (q: string) =>
   authed<SeoListingSearch>(`/api/v1/admin/seo/listings?q=${encodeURIComponent(q)}`);
 
-export const savePageMeta = (
-  entityType: string,
-  key: string,
-  input: {
-    metaTitle: string;
-    metaDescription: string;
-    metaKeywords: string;
-    ogImageUrl: string;
-    noindex: boolean;
-  },
-) =>
-  authed<PageMeta>(`/api/v1/admin/seo/${entityType}/${encodeURIComponent(key)}`, {
-    method: "PUT",
-    body: json(input),
-  });
+export type MetaFields = {
+  priority: number;
+  metaTitle: string;
+  metaDescription: string;
+  metaKeywords: string;
+  ogImageUrl: string;
+  noindex: boolean;
+};
 
-/** Removing the override restores the metadata the page derives for itself. */
-export const clearPageMeta = (entityType: string, key: string) =>
-  authed<void>(`/api/v1/admin/seo/${entityType}/${encodeURIComponent(key)}`, { method: "DELETE" });
+/**
+ * Adds a configuration to a page.
+ *
+ * `activate` publishes it. It does not unpublish anything else: a page may have several live
+ * configurations, and the one it renders is decided by priority.
+ */
+export const createPageMeta = (
+  input: MetaFields & { entityType: string; key: string; name: string; activate: boolean },
+) => authed<PageMeta>("/api/v1/admin/seo", { method: "POST", body: json(input) });
+
+/**
+ * Edits one configuration, by its own id.
+ *
+ * It updates that row in place: the id stays the same and no duplicate is created, which is the
+ * difference from the page-addressed endpoint this replaced.
+ */
+export const updatePageMeta = (id: number, input: MetaFields & { name: string }) =>
+  authed<PageMeta>(`/api/v1/admin/seo/${id}`, { method: "PUT", body: json(input) });
+
+/** Publishes this configuration. Nothing else changes. */
+export const activatePageMeta = (id: number) =>
+  authed<PageMeta>(`/api/v1/admin/seo/${id}/activate`, { method: "POST" });
+
+/** Unpublishes it, keeping it saved. */
+export const deactivatePageMeta = (id: number) =>
+  authed<PageMeta>(`/api/v1/admin/seo/${id}/deactivate`, { method: "POST" });
+
+/** Removes one configuration. The page keeps the others, or goes back to its own title. */
+export const deletePageMeta = (id: number) =>
+  authed<void>(`/api/v1/admin/seo/${id}`, { method: "DELETE" });
 
 // ---------------------------------------------------------------- search tuning
 export type SearchSynonym = { id: number; term: string; mapsTo: string; isActive: boolean };

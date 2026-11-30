@@ -53,15 +53,25 @@ const STATIC_PAGE_PATHS: Record<string, string> = {
   verified: "/verified",
 };
 
+/**
+ * The cache tag on the public site's shared page-meta fetch.
+ *
+ * Refreshing pages is not enough on its own for an SEO override. Every page reads its override from
+ * one shared fetch, so re-rendering a page makes it read the same cached list again and render the
+ * old title — for up to five minutes. The tag invalidates the data; the paths refresh the pages that
+ * display it. Both are needed, and the string has to match `PAGE_META_TAG` in the public site.
+ */
+export const PAGE_META_TAG = "page-meta";
+
 /** Never throws: a failed refresh is not a reason to tell the admin their change did not work. */
-export async function revalidatePublicPages(paths: string[]): Promise<void> {
-  if (!MAIN_SITE_URL || !REVALIDATE_TOKEN || paths.length === 0) return;
+export async function revalidatePublicPages(paths: string[], tags: string[] = []): Promise<void> {
+  if (!MAIN_SITE_URL || !REVALIDATE_TOKEN || (paths.length === 0 && tags.length === 0)) return;
 
   try {
     await fetch(`${MAIN_SITE_URL.replace(/\/$/, "")}/api/revalidate`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-revalidate-token": REVALIDATE_TOKEN },
-      body: JSON.stringify({ paths }),
+      body: JSON.stringify({ paths, tags }),
       cache: "no-store",
     });
   } catch {

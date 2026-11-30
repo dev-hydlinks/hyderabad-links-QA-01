@@ -249,7 +249,27 @@ Connectivity audited 2026-11-30, read-only.
 | Root directory | `apps/main-website` ✓ | `apps/staff-website` ✓ |
 | Latest production deploy | READY ✓ | READY ✓ |
 | Serves | **200**, with **33 category links from the live QA API** ✓ | `/` → 307 → `/login` → **200** ✓ |
-| Environment variables | `API_BASE_URL` only | **none at all** |
+| Environment variables | `API_BASE_URL`, `REVALIDATE_TOKEN` | `API_BASE_URL`, `REVALIDATE_TOKEN`, `MAIN_SITE_URL` |
+
+All set on the **production** target, 2026-11-30, and both projects redeployed to pick them up.
+`REVALIDATE_TOKEN` is one generated value shared by the two projects; it was written straight to
+Vercel and never printed anywhere.
+
+**What that fixed: staff changes now reach the public site at once.** `revalidatePublicPages` returns
+silently when `MAIN_SITE_URL` or `REVALIDATE_TOKEN` is missing, and `/api/revalidate` answers 503
+without a token — both by design, so a misconfigured deployment is *slower* rather than broken. With
+all three unset, every staff change (SEO overrides, approvals, blog edits, taxonomy changes) waited
+out the public site's 60-second cache, and an admin who saved an SEO title and reloaded the page
+reasonably concluded it had not worked. Confirmed by the endpoint moving from **503** to **401**.
+
+**The gap this used to leave is closed.** Refreshing pages was never enough on its own: every page
+reads its override from one shared fetch, so a re-rendered page read the same cached list and showed
+the old title again for up to five minutes. That fetch is tagged `page-meta` now, `/api/revalidate`
+accepts an allow-listed set of tags, and every SEO action sends it — so a save, an edit, a publish
+and a delete all invalidate the data as well as the pages that display it. It also fixes the case a
+path could never cover: a configuration addressed by numeric entity id, where no public path can be
+built at all.
+
 
 **`hyderabad-links-qa-01-staff-website` has no environment variables, and that breaks staff sign-in
 on the deployed site.** `API_BASE_URL` falls back to `http://localhost:5080` in

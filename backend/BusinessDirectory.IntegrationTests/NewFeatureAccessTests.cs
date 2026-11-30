@@ -106,9 +106,12 @@ public class NewFeatureAccessTests(WebApplicationFactory<Program> factory)
         // The listing picker's search. It reads listings, so it must be no more open than
         // the panel it serves.
         { "GET", "/api/v1/admin/seo/listings?q=cafe" },
-        { "GET", "/api/v1/admin/seo/listing/1" },
-        { "PUT", "/api/v1/admin/seo/listing/1" },
-        { "DELETE", "/api/v1/admin/seo/listing/1" },
+        /* Configurations are addressed by their own id since S0036: a page may hold several and
+           its address cannot say which. */
+        { "POST", "/api/v1/admin/seo" },
+        { "PUT", "/api/v1/admin/seo/1" },
+        { "DELETE", "/api/v1/admin/seo/1" },
+        { "POST", "/api/v1/admin/seo/1/activate" },
         { "GET", "/api/v1/admin/blog" },
         { "POST", "/api/v1/admin/blog" },
         { "GET", "/api/v1/admin/blog/1" },

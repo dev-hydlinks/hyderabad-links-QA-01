@@ -36,8 +36,22 @@ export class ApiResponseError extends Error {
   }
 }
 
-async function getJson<T>(path: string, revalidateSeconds: number): Promise<T | null> {
-  const response = await fetch(`${API_BASE_URL}${path}`, { next: { revalidate: revalidateSeconds } });
+/**
+ * @param tags Cache tags for this fetch, so a staff change can invalidate it by name through
+ *   `revalidateTag`. Without one, a shared fetch survives `revalidatePath` on any single page:
+ *   the route re-renders and reads the same still-valid cache entry. That is not hypothetical —
+ *   it is exactly what made a saved SEO title take up to five minutes to appear.
+ */
+/**
+ * The cache tag on the staff page-meta overrides. Exported because the revalidation endpoint has to
+ * name the same string, and a tag that only matches by accident is a tag that stops working.
+ */
+export const PAGE_META_TAG = "page-meta";
+
+async function getJson<T>(path: string, revalidateSeconds: number, tags?: string[]): Promise<T | null> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    next: { revalidate: revalidateSeconds, ...(tags ? { tags } : {}) },
+  });
   if (response.status === 404) return null;
   if (!response.ok) throw new ApiResponseError(response.status, path);
   return (await response.json()) as T;
@@ -348,7 +362,18 @@ export async function getPageMetaOverrides(): Promise<PageMetaOverride[]> {
    * do that.
    */
   try {
-    return (await getJson<PageMetaOverride[]>("/api/v1/public/page-meta", 300)) ?? [];
+    /* Tagged, and the tag is the whole point.
+
+       Every page's `generateMetadata` reads its override from this one list, so the fetch is shared
+       across the entire site. `revalidatePath` on a single listing re-renders that page but leaves
+       this entry valid, and the page then renders with the old title again — for up to the window
+       below. Staff saved an SEO title, reloaded, and saw no change, which reads as "the feature is
+       broken" rather than "the cache has not turned over yet".
+
+       The staff site now sends this tag alongside the paths, so a save invalidates the data as well
+       as the pages that display it. The 300s window stays as the backstop for anything that does not
+       go through the panel. */
+    return (await getJson<PageMetaOverride[]>("/api/v1/public/page-meta", 300, [PAGE_META_TAG])) ?? [];
   } catch (error) {
     console.error("Could not load staff page-meta overrides; using each page's own metadata", error);
     return [];

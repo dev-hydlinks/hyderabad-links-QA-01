@@ -62,7 +62,15 @@ public static class SchemaContract
     /// required script is present" distinguishes those from a database that is genuinely ready.
     /// </para>
     /// </summary>
-    public const int MinimumSchemaVersion = 34;
+    /* Raised from 34 to 36 by the multiple-SEO-configuration work. S0036 adds page_meta.name and
+       page_meta.is_active, and AdminSeoEndpoints selects both on every read -- so this build cannot
+       run against a database without it, and saying so here is how that is found at deploy time
+       rather than by the first staff member to open the SEO panel.
+
+       S0035 is swept in by the same move. It was tolerated above the minimum because nothing read
+       the default it changes; it is below the minimum now, so it is simply required. Nothing about
+       S0035 changed, only the floor. */
+    public const int MinimumSchemaVersion = 36;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately
@@ -80,13 +88,5 @@ public static class SchemaContract
     /// the API does not need it. "Forgot to think about it" is not one of the options.
     /// </para>
     /// </summary>
-    public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>
-    {
-        /* S0035 moves the default on subscription_payments.provider to 'payu'. The API never relies
-           on that default: Subscriptions.CreateAttemptAsync writes the provider explicitly on every
-           insert, and always has. So this build runs identically against a database with or without
-           S0035, and the minimum is deliberately not raised for it -- raising it would refuse to
-           start over a default nothing reads. */
-        [35] = "Changes a column default the API never reads: every insert names the provider explicitly.",
-    };
+    public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>();
 }

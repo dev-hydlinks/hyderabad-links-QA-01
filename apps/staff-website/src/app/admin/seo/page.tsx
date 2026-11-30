@@ -2,16 +2,17 @@ import type { Metadata } from "next";
 import { PageTitle } from "@/components/minia/PageTitle";
 import {
   PERMISSION_SEO,
-  formatWhen,
   getAdminCategories,
   getAdminLocalities,
   getAdminProfile,
   getPageMetaList,
   searchSeoListings,
   type AdminCategory,
+  type PageMeta,
 } from "@/lib/admin-api";
-import { MetaForm } from "./MetaForm";
-import { clearMetaAction } from "./actions";
+import { AddConfigCard, ConfigCard } from "./ConfigCard";
+import { SavedAndLive } from "./SavedAndLive";
+import { TargetBlock } from "./TargetBlock";
 
 export const metadata: Metadata = { title: "SEO" };
 
@@ -19,56 +20,51 @@ type Props = {
   searchParams: Promise<{
     done?: string;
     error?: string;
-    category?: string;
-    locality?: string;
     /** What was typed into the listing search box. */
     q?: string;
     /** The id of the listing chosen from those results. */
     listing?: string;
+    /** The id of the category or subcategory being worked on. */
+    category?: string;
+    /** The id of the area being worked on. */
+    locality?: string;
   }>;
 };
 
-/** Friendly names for the fixed set of static pages the API accepts. */
-const PAGE_LABELS: Record<string, string> = {
-  home: "Home page",
-  search: "Search results",
-  terms: "Terms of use",
-  privacy: "Privacy policy",
-  help: "Help & feedback",
-  blog: "Blog index",
-  about: "About us",
-  pricing: "Pricing",
-  categories: "All categories",
-  areas: "Areas index",
-  trending: "Trending businesses",
-  verified: "Verified businesses",
-};
-
 /**
- * Page titles and descriptions, on the original's Minia layout.
+ * The static pages that can carry an override, in the order they are worth seeing: the homepage
+ * first, because it is what SEO HOME is named for, then the rest.
  *
- * Static pages get a form each: there are twelve of them and they are the ones worth writing by
- * hand.
- *
- * Categories and areas are chosen first and then edited, rather than listed. There are a few
- * hundred of them, so a form each would bury the twelve above, and this screen used to say they
- * were "edited from their own screens" — which was not true of any screen in the app. The API
- * accepted a category, area or listing override and the public site read one; nothing could create
- * one. Picking from a list of the real ones also means the id sent to the API is always an id that
- * exists, which typing one into a box would not guarantee.
- *
- * Listings are searched rather than listed, for the same reason: there are thousands of them, so
- * the dropdown is the wrong control and was why this entity type had no panel at all -- although
- * the table, the API and the public page have supported it since S0021. Typing a name (or an id,
- * which is what the override list below shows for a listing it cannot name) narrows to at most
- * twenty, and the id that reaches the API is one that came back from it.
+ * Every key here is one AdminSeoEndpoints.StaticPageKeys accepts, and each maps to exactly one
+ * public route — so a title written here refreshes the page it was written for.
  */
+const STATIC_PAGES: { key: string; label: string; path: string }[] = [
+  { key: "home", label: "Home page", path: "/" },
+  { key: "search", label: "Search results", path: "/search" },
+  { key: "categories", label: "All categories", path: "/categories" },
+  { key: "areas", label: "All areas", path: "/areas" },
+  { key: "trending", label: "Trending", path: "/trending" },
+  { key: "verified", label: "Verified businesses", path: "/verified" },
+  { key: "blog", label: "Blog index", path: "/blog" },
+  { key: "pricing", label: "Pricing", path: "/pricing" },
+  { key: "about", label: "About us", path: "/about" },
+  { key: "help", label: "Help & feedback", path: "/help" },
+  { key: "terms", label: "Terms of use", path: "/terms" },
+  { key: "privacy", label: "Privacy policy", path: "/privacy" },
+];
+
+const HOME_KEY = "home";
+
+/** A page that can carry overrides, as this screen needs to show it: a name and its public path. */
 type Pick = { id: number; label: string; path: string };
 
 /**
  * The category tree as a flat list, parents before their children, each labelled the way the site
- * reads and carrying the path it lives at. A subcategory's page is `/parent/child`, which is why
- * the parent's slug travels with it.
+ * reads and carrying the path it lives at.
+ *
+ * A subcategory's page is `/parent/child`, which is why the parent's slug travels with it: an
+ * override is addressed by the category's id, and an id is not a path — so without this the save
+ * could not refresh the page whose title just changed.
  */
 function flatten(categories: AdminCategory[]): Pick[] {
   const out: Pick[] = [];
@@ -85,20 +81,49 @@ function flatten(categories: AdminCategory[]): Pick[] {
   return out;
 }
 
+/**
+ * Which configurations the public site actually renders.
+ *
+ * <b>The same order the API applies, worked out here so the panel and the site agree.</b> A page may
+ * have several live configurations; it renders the one that wins
+ * `priority DESC, updated_at DESC, id DESC` among them. Saved ones never win, because they are
+ * filtered out before the comparison rather than ranked below it.
+ *
+ * If this ever disagrees with PublicPageMetaEndpoints the panel will confidently label the wrong
+ * row — so the order is written the same way in both places and
+ * `scripts/check-seo-active-rule.test.mjs` asserts they match.
+ */
+function effectiveIdsFor(items: PageMeta[]): Set<number> {
+  const best = new Map<string, PageMeta>();
+
+  for (const meta of items) {
+    if (!meta.isActive) continue;
+    const page = `${meta.entityType}:${meta.pageKey ?? meta.entityId}`;
+    const current = best.get(page);
+    if (current === undefined || wins(meta, current)) best.set(page, meta);
+  }
+
+  return new Set([...best.values()].map((m) => m.id));
+}
+
+/** True when `a` beats `b` on the ordering. Total: ids are unique, so there is never a tie. */
+function wins(a: PageMeta, b: PageMeta): boolean {
+  if (a.priority !== b.priority) return a.priority > b.priority;
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt;
+  return a.id > b.id;
+}
+
 export default async function SeoPage({ searchParams }: Props) {
   const {
     done,
     error,
+    q,
+    listing: pickedListing,
     category: pickedCategory,
     locality: pickedLocality,
-    q: listingQuery,
-    listing: pickedListing,
   } = await searchParams;
 
-  /* The listing search runs on the server, with the typed text in the address, so a result is
-     linkable and the page stays a server component. `pickedListing` is searched for by id, which is
-     also how a chosen listing survives a reload. */
-  const search = (listingQuery ?? "").trim();
+  const search = (q ?? "").trim();
   const [result, me, categories, localities, listingResults, pickedResults] = await Promise.all([
     getPageMetaList(),
     getAdminProfile(),
@@ -107,64 +132,65 @@ export default async function SeoPage({ searchParams }: Props) {
     search.length >= 2 ? searchSeoListings(search) : Promise.resolve(null),
     pickedListing ? searchSeoListings(pickedListing) : Promise.resolve(null),
   ]);
-  const mayEdit = me.ok && me.data.permissions.includes(PERMISSION_SEO);
 
-  /* The category tree flattened into "Parent / Child", with the public path each one lives at, so
-     the dropdown reads the way the site does and the save can refresh the right page. */
+  const mayEdit = me.ok && me.data.permissions.includes(PERMISSION_SEO);
+  const all: PageMeta[] = result.ok ? result.data.items : [];
+
+  const staticConfigs = all.filter((m) => m.entityType === "static");
+  const listingConfigs = all.filter((m) => m.entityType === "listing");
+  const categoryConfigs = all.filter((m) => m.entityType === "category");
+  const localityConfigs = all.filter((m) => m.entityType === "locality");
+
+  /* Both are small enough to list in a dropdown — seventeen categories with their children, and a
+     hundred areas — which is why these are pickers and listings are a search box. */
   const flatCategories = categories.ok ? flatten(categories.data) : [];
   const flatLocalities = localities.ok
     ? localities.data.map((l) => ({ id: l.id, label: l.name, path: `/areas/${l.slug}` }))
     : [];
 
-  /* Which parameter matched decides the kind, not which one is merely present: an address
-     carrying a category id that no longer exists alongside a real area id would otherwise render
-     the area's id under the category's entity type and write the override onto the wrong row. */
-  const asCategory = flatCategories.find((c) => String(c.id) === pickedCategory);
-  const asLocality = flatLocalities.find((l) => String(l.id) === pickedLocality);
-  /* A listing is only "chosen" when the API returned it under exactly that id: the id in the
-     address is as untrusted as any other parameter, and this is what stops a title being written
-     onto a row that does not exist. */
-  const asListingRow =
+  /* Matched against what came back from the API, not merely parsed from the address: the id in a
+     URL is as untrusted as any other parameter, and this is what stops a configuration being
+     written against a row that does not exist. */
+  const chosenCategory = flatCategories.find((c) => String(c.id) === pickedCategory);
+  const chosenLocality = flatLocalities.find((l) => String(l.id) === pickedLocality);
+
+  /* Shown beside each name in the dropdowns, so a target that already has configurations is
+     findable without opening every one in turn. */
+  const countFor = (entityType: string, id: number) =>
+    all.filter((m) => m.entityType === entityType && m.entityId === id).length;
+
+  /* Worked out over every row at once: a page's winner depends only on its own rows, but doing it
+     in one pass keeps the two sections consistent with each other and with the site. */
+  const effectiveIds = effectiveIdsFor(all);
+
+  const configsFor = (key: string) => staticConfigs.filter((m) => m.pageKey === key);
+
+  /* A listing is only "chosen" when the API returned it under exactly that id. The id in the
+     address is as untrusted as any other parameter, and this is what stops a configuration being
+     written against a row that does not exist. */
+  const chosenRow =
     pickedResults?.ok && pickedListing
       ? pickedResults.data.items.find((item) => String(item.id) === pickedListing)
       : undefined;
   /* Only once it has a public page. A listing with no primary category has no page for a title to
-     be about, so the form is not offered -- the panel says what to fix instead. */
-  const asListing =
-    asListingRow && asListingRow.url
-      ? { id: asListingRow.id, label: asListingRow.name, path: asListingRow.url }
-      : undefined;
-  const chosen = asCategory ?? asLocality ?? asListing;
-  const chosenType = asCategory ? "category" : asLocality ? "locality" : asListing ? "listing" : null;
+     be about, so the form is not offered and the panel says what to fix instead. */
+  const chosen = chosenRow && chosenRow.url ? chosenRow : undefined;
 
-  /** An existing override on a category or area, which is addressed by id rather than by key. */
-  const existingForEntity = (entityType: string, id: number) =>
-    result.ok
-      ? result.data.items.find((m) => m.entityType === entityType && m.entityId === id)
-      : undefined;
+  const chosenConfigs = chosen ? listingConfigs.filter((m) => m.entityId === chosen.id) : [];
 
-  /** The name behind "category #12" in the list below, when we have it. */
-  const nameFor = (entityType: string, id: number) =>
-    entityType === "category"
-      ? flatCategories.find((c) => c.id === id)?.label
-      : entityType === "locality"
-        ? flatLocalities.find((l) => l.id === id)?.label
-        : entityType === "listing"
-          ? // Named when this page happens to have it, from the search or the chosen listing.
-            (listingResults?.ok ? listingResults.data.items : []).find((item) => item.id === id)?.name ??
-            (pickedResults?.ok ? pickedResults.data.items : []).find((item) => item.id === id)?.name
-          : undefined;
+  /** The listing behind "listing #412" in the overview, when this page happens to know it. */
+  const listingName = (id: number) =>
+    (listingResults?.ok ? listingResults.data.items : []).find((i) => i.id === id)?.name ??
+    (pickedResults?.ok ? pickedResults.data.items : []).find((i) => i.id === id)?.name;
 
-  const existingFor = (entityType: string, key: string) =>
-    result.ok
-      ? result.data.items.find((m) => m.entityType === entityType && m.pageKey === key)
-      : undefined;
-
-  const overrides = result.ok ? result.data.items.filter((m) => m.entityType !== "static") : [];
+  const listingPath = (id: number) =>
+    (pickedResults?.ok ? pickedResults.data.items : []).find((i) => i.id === id)?.url ??
+    (listingResults?.ok ? listingResults.data.items : []).find((i) => i.id === id)?.url ??
+    "";
 
   return (
     <>
-      <PageTitle title="SEO Home" breadcrumb={[{ label: "SEO" }, { label: "Titles and descriptions" }]} />
+      <PageTitle title="SEO" breadcrumb={[{ label: "SEO" }, { label: "Titles and descriptions" }]} />
 
       {done ? (
         <div role="status" className="alert alert-success">
@@ -176,262 +202,285 @@ export default async function SeoPage({ searchParams }: Props) {
           {error}
         </div>
       ) : null}
+      {!result.ok ? (
+        <div role="alert" className="alert alert-danger">
+          {result.message}
+        </div>
+      ) : null}
+      {!mayEdit ? (
+        <div role="alert" className="alert alert-warning">
+          You can see what is set here, but changing it needs the SEO permission.
+        </div>
+      ) : null}
 
-      <div className="row mb-3">
-        <div className="col-xl-9">
-          <div className="card">
-            <div className="card-body">
-              <h4 className="card-title mb-1">Page titles and descriptions</h4>
-              <p className="card-title-desc mb-3">
-                What search engines show, and what appears when a page is shared. Anything left
-                empty keeps the text the page works out for itself.
-              </p>
+      {/* ---------------------------------------------------------------- SEO HOME */}
+      <div className="card">
+        <div className="card-body">
+          <h4 className="card-title mb-1">SEO HOME</h4>
+          <p className="text-muted font-size-13 mb-4">
+            The homepage and every other fixed page. Keep as many configurations as you like for
+            each — a main one, a campaign one — and publish as many as you like. When several are
+            live for one page, the site shows the one with the highest priority.
+          </p>
 
-              {!result.ok ? (
-                <div role="alert" className="alert alert-danger mb-0">
-                  {result.message}
-                </div>
-              ) : !mayEdit ? (
-                <div className="alert alert-light border mb-0 font-size-13">
-                  Your account can see this page but not change it. It needs the &quot;Edit page
-                  titles, descriptions and indexing&quot; permission.
-                </div>
-              ) : (
-                result.data.staticPages.map((key) => (
-                  <MetaForm
-                    key={key}
+          {/* The homepage first and in the open: it is what this section is named for, and the
+              other pages are a long tail nobody edits weekly. Each of those is its own collapsible
+              group — the main sections stay plain containers, which is the whole point of putting
+              the grouping one level down. */}
+          {STATIC_PAGES.map((page) => {
+            const configs = configsFor(page.key);
+            const body = (
+              <>
+                {configs.map((meta) => (
+                  <ConfigCard
+                    key={meta.id}
+                    meta={meta}
                     entityType="static"
-                    entityKey={key}
-                    label={PAGE_LABELS[key] ?? key}
-                    existing={existingFor("static", key)}
+                    entityKey={page.key}
+                    publicPath={page.path}
+                    effective={effectiveIds.has(meta.id)}
                   />
-                ))
-              )}
-            </div>
-          </div>
+                ))}
+
+                {mayEdit ? (
+                  <AddConfigCard
+                    entityType="static"
+                    entityKey={page.key}
+                    publicPath={page.path}
+                    pageHasLive={configs.some((m) => m.isActive)}
+                    label={page.label}
+                  />
+                ) : null}
+              </>
+            );
+
+            if (page.key === HOME_KEY) {
+              return (
+                <div key={page.key} className="mb-4">
+                  <h5 className="font-size-15 mb-1">{page.label}</h5>
+                  <p className="text-muted font-size-12 mb-3">{page.path}</p>
+                  {body}
+                </div>
+              );
+            }
+
+            return (
+              <details key={page.key} className="border rounded mb-2">
+                <summary className="d-flex align-items-center gap-2 p-3" style={{ cursor: "pointer" }}>
+                  <span className="fw-semibold">{page.label}</span>
+                  <span className="text-muted font-size-12">{page.path}</span>
+                  <span className="ms-auto text-muted font-size-12">
+                    {configs.length === 0
+                      ? "none"
+                      : `${configs.length} configuration${configs.length === 1 ? "" : "s"}`}
+                  </span>
+                </summary>
+                <div className="border-top p-3">{body}</div>
+              </details>
+            );
+          })}
+
+          <SavedAndLive
+            title="Saved & Live SEO"
+            items={staticConfigs}
+            targetFor={(meta) =>
+              STATIC_PAGES.find((pg) => pg.key === meta.pageKey)?.label ?? meta.pageKey ?? "—"
+            }
+            pathFor={(meta) => STATIC_PAGES.find((pg) => pg.key === meta.pageKey)?.path ?? "/"}
+            effectiveIds={effectiveIds}
+          />
         </div>
       </div>
 
-      {result.ok && mayEdit ? (
-        <div className="row mb-3">
-          <div className="col-xl-9">
-            <div className="card">
-              <div className="card-body">
-                <h4 className="card-title mb-1">A listing, category or area page</h4>
-                <p className="card-title-desc mb-3">
-                  Pick the one you want and its own title and description appear below. Anything
-                  left empty keeps what that page works out for itself.
-                </p>
+      {/* ---------------------------------------------------------------- SEO LISTINGS */}
+      <div className="card mt-4">
+        <div className="card-body">
+          <h4 className="card-title mb-1">SEO LISTINGS</h4>
+          <p className="text-muted font-size-13 mb-4">
+            Category, subcategory, area and listing pages. Choose a target, then keep as many
+            configurations for it as you like. A target can hold several live at once; the site
+            shows the one with the highest priority.
+          </p>
 
-                {/* Plain GET forms: choosing reloads this screen with the choice in the address,
-                    which keeps the whole page a server component and makes the choice linkable. */}
-                <div className="row g-3 mb-3">
-                  <div className="col-md-6">
-                    <form method="get" action="/admin/seo" className="d-flex gap-2 align-items-end">
-                      <div className="flex-grow-1">
-                        <label htmlFor="pick-category" className="form-label">
-                          Category
-                        </label>
-                        <select
-                          id="pick-category"
-                          name="category"
-                          className="form-select"
-                          defaultValue={pickedCategory ?? ""}
-                        >
-                          <option value="">Choose a category…</option>
-                          {flatCategories.map((c) => (
-                            <option key={c.id} value={String(c.id)}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <button type="submit" className="btn btn-outline-secondary">
-                        Open
-                      </button>
-                    </form>
-                  </div>
-
-                  <div className="col-md-6">
-                    <form method="get" action="/admin/seo" className="d-flex gap-2 align-items-end">
-                      <div className="flex-grow-1">
-                        <label htmlFor="pick-locality" className="form-label">
-                          Area
-                        </label>
-                        <select
-                          id="pick-locality"
-                          name="locality"
-                          className="form-select"
-                          defaultValue={pickedLocality ?? ""}
-                        >
-                          <option value="">Choose an area…</option>
-                          {flatLocalities.map((l) => (
-                            <option key={l.id} value={String(l.id)}>
-                              {l.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <button type="submit" className="btn btn-outline-secondary">
-                        Open
-                      </button>
-                    </form>
-                  </div>
-                </div>
-
-                {/* A listing is found by typing, not chosen from a list: there are thousands.
-                    Two characters is the shortest search worth running, and at most twenty come
-                    back -- past that the answer is to type more, which the panel says. */}
-                <form method="get" action="/admin/seo" className="d-flex gap-2 align-items-end mb-3">
-                  <div className="flex-grow-1">
-                    <label htmlFor="pick-listing" className="form-label">
-                      Listing
-                    </label>
-                    <input
-                      id="pick-listing"
-                      name="q"
-                      type="search"
-                      className="form-control"
-                      placeholder="Business name, or its id"
-                      defaultValue={search}
-                    />
-                  </div>
-                  <button type="submit" className="btn btn-outline-secondary">
-                    Search
+          {/* ------------------------------------------------ category and area pages
+              Both are chosen from a dropdown rather than searched: there are seventeen categories
+              with their children and about a hundred areas, which a select handles and a search box
+              would only get in the way of. Listings are searched below for the opposite reason. */}
+          <div className="row g-3 mb-4">
+            <div className="col-md-6">
+              <form method="get">
+                <label htmlFor="seo-category" className="form-label">
+                  Category or subcategory page
+                </label>
+                <div className="d-flex gap-2">
+                  <select
+                    id="seo-category"
+                    name="category"
+                    defaultValue={chosenCategory ? String(chosenCategory.id) : ""}
+                    className="form-select"
+                  >
+                    <option value="">Choose a category…</option>
+                    {flatCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                        {countFor("category", c.id) > 0 ? ` (${countFor("category", c.id)})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="submit" className="btn btn-outline-primary">
+                    Open
                   </button>
-                </form>
+                </div>
+              </form>
+            </div>
 
-                {listingResults && !listingResults.ok ? (
-                  <p role="alert" className="text-danger font-size-13">
-                    {listingResults.message}
-                  </p>
-                ) : null}
-
-                {listingResults?.ok ? (
-                  listingResults.data.items.length === 0 ? (
-                    <p className="text-muted font-size-13">
-                      Nothing matches &ldquo;{search}&rdquo;.
-                    </p>
-                  ) : (
-                    <>
-                      <div className="table-responsive mb-3">
-                        <table className="table table-sm align-middle mb-0">
-                          <tbody>
-                            {listingResults.data.items.map((item) => (
-                              <tr key={item.id}>
-                                <td>
-                                  <span className="fw-medium">{item.name}</span>
-                                  <span className="text-muted font-size-12">
-                                    {" "}
-                                    &middot; {item.categoryName ?? "no category"} &middot;{" "}
-                                    {item.localityName} &middot; {item.status}
-                                  </span>
-                                  {item.hasOverride ? (
-                                    <span className="badge bg-info ms-2">has a title</span>
-                                  ) : null}
-                                </td>
-                                <td className="text-end">
-                                  {item.url ? (
-                                    <a
-                                      href={`/admin/seo?q=${encodeURIComponent(search)}&listing=${item.id}`}
-                                      className="btn btn-sm btn-outline-secondary"
-                                    >
-                                      Open
-                                    </a>
-                                  ) : (
-                                    // No primary category, so no public page to write a title for.
-                                    <span className="text-muted font-size-12">no public page yet</span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      {listingResults.data.truncated ? (
-                        <p className="text-muted font-size-12">
-                          Showing the first {listingResults.data.items.length} of{" "}
-                          {listingResults.data.total}. Type more of the name to narrow it.
-                        </p>
-                      ) : null}
-                    </>
-                  )
-                ) : null}
-
-                {chosen && chosenType ? (
-                  <MetaForm
-                    key={`${chosenType}-${chosen.id}`}
-                    entityType={chosenType}
-                    entityKey={String(chosen.id)}
-                    label={`${chosen.label} — ${chosen.path}`}
-                    existing={existingForEntity(chosenType, chosen.id)}
-                    publicPath={chosen.path}
-                  />
-                ) : (
-                  <p className="text-muted font-size-13 mb-0">
-                    Nothing chosen yet.
-                  </p>
-                )}
-              </div>
+            <div className="col-md-6">
+              <form method="get">
+                <label htmlFor="seo-locality" className="form-label">
+                  Area page
+                </label>
+                <div className="d-flex gap-2">
+                  <select
+                    id="seo-locality"
+                    name="locality"
+                    defaultValue={chosenLocality ? String(chosenLocality.id) : ""}
+                    className="form-select"
+                  >
+                    <option value="">Choose an area…</option>
+                    {flatLocalities.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.label}
+                        {countFor("locality", l.id) > 0 ? ` (${countFor("locality", l.id)})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="submit" className="btn btn-outline-primary">
+                    Open
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
-        </div>
-      ) : null}
 
-      {result.ok && mayEdit && overrides.length > 0 ? (
-        <div className="row mb-3">
-          <div className="col-xl-9">
-            <div className="card">
-              <div className="card-body">
-                <h4 className="card-title mb-1">Overrides on listings, categories and areas</h4>
-                <p className="card-title-desc mb-3">
-                  Every override that is not one of the pages above. Removing one restores the
-                  default that page works out for itself.
+          {chosenCategory ? (
+            <TargetBlock
+              label={chosenCategory.label}
+              path={chosenCategory.path}
+              entityType="category"
+              entityId={chosenCategory.id}
+              configs={categoryConfigs.filter((m) => m.entityId === chosenCategory.id)}
+              effectiveIds={effectiveIds}
+              mayEdit={mayEdit}
+            />
+          ) : null}
+
+          {chosenLocality ? (
+            <TargetBlock
+              label={chosenLocality.label}
+              path={chosenLocality.path}
+              entityType="locality"
+              entityId={chosenLocality.id}
+              configs={localityConfigs.filter((m) => m.entityId === chosenLocality.id)}
+              effectiveIds={effectiveIds}
+              mayEdit={mayEdit}
+            />
+          ) : null}
+
+          {/* A plain GET form: the chosen listing lives in the address, so a reload or a shared
+              link reopens the same one. */}
+          <form method="get" className="row g-2 align-items-end mb-4" style={{ maxWidth: "40rem" }}>
+            <div className="col">
+              <label htmlFor="seo-listing-q" className="form-label">
+                Find a listing
+              </label>
+              <input
+                id="seo-listing-q"
+                name="q"
+                defaultValue={search}
+                placeholder="Business name, or an id"
+                className="form-control"
+              />
+            </div>
+            <div className="col-auto">
+              <button type="submit" className="btn btn-primary">
+                Search
+              </button>
+            </div>
+          </form>
+
+          {search.length >= 2 && listingResults?.ok ? (
+            listingResults.data.items.length === 0 ? (
+              <p className="text-muted font-size-13">Nothing matched “{search}”.</p>
+            ) : (
+              <div className="mb-4">
+                <p className="text-muted font-size-12 mb-2">
+                  {listingResults.data.total} match{listingResults.data.total === 1 ? "" : "es"}
+                  {listingResults.data.truncated ? " — type more to narrow it down" : ""}
                 </p>
-
-                <div className="table-responsive">
-                  <table className="table table-hover align-middle mb-0">
-                    <thead className="table-light">
-                      <tr>
-                        <th scope="col">Title</th>
-                        <th scope="col">Applies to</th>
-                        <th scope="col">Updated</th>
-                        <th scope="col" className="text-end">
-                          Action
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {overrides.map((meta) => (
-                        <tr key={meta.id}>
-                          <td className="fw-semibold">{meta.metaTitle ?? "(no title set)"}</td>
-                          <td className="text-muted">
-                            {nameFor(meta.entityType, meta.entityId) ??
-                              `${meta.entityType} #${meta.entityId}`}
-                            {meta.noindex ? (
-                              <span className="badge bg-secondary-subtle text-secondary ms-2">
-                                hidden from search
-                              </span>
-                            ) : null}
-                          </td>
-                          <td className="text-muted font-size-13">{formatWhen(meta.updatedAt)}</td>
-                          <td className="text-end">
-                            <form action={clearMetaAction.bind(null, meta.entityType, String(meta.entityId))}>
-                              <button type="submit" className="btn btn-sm btn-outline-secondary">
-                                Use the default
-                              </button>
-                            </form>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="d-flex flex-wrap gap-2">
+                  {listingResults.data.items.map((item) => (
+                    <a
+                      key={item.id}
+                      href={`/admin/seo?q=${encodeURIComponent(search)}&listing=${item.id}`}
+                      className={`btn btn-sm ${
+                        chosen?.id === item.id ? "btn-primary" : "btn-outline-secondary"
+                      }`}
+                    >
+                      {item.name}
+                      <span className="opacity-75 ms-1">#{item.id}</span>
+                    </a>
+                  ))}
                 </div>
               </div>
+            )
+          ) : null}
+
+          {chosenRow && !chosenRow.url ? (
+            <div role="alert" className="alert alert-warning font-size-13">
+              <strong>{chosenRow.name}</strong> has no primary category, so it has no public page yet
+              and there is nothing for a title to be about. Give it a category first.
             </div>
-          </div>
+          ) : null}
+
+          {chosen ? (
+            <TargetBlock
+              label={chosen.name}
+              path={chosen.url ?? ""}
+              entityType="listing"
+              entityId={chosen.id}
+              configs={chosenConfigs}
+              effectiveIds={effectiveIds}
+              mayEdit={mayEdit}
+            />
+          ) : (
+            <p className="text-muted font-size-13">
+              Search for a listing above to see and edit its configurations.
+            </p>
+          )}
+
+          {/* Every target this section manages, not only listings: a category override is as
+              invisible as a listing one if the overview leaves it out. */}
+          <SavedAndLive
+            title="Saved & Live SEO"
+            items={[...listingConfigs, ...categoryConfigs, ...localityConfigs]}
+            targetFor={(meta) =>
+              meta.entityType === "category"
+                ? flatCategories.find((c) => c.id === meta.entityId)?.label ?? `Category #${meta.entityId}`
+                : meta.entityType === "locality"
+                  ? flatLocalities.find((l) => l.id === meta.entityId)?.label ?? `Area #${meta.entityId}`
+                  : listingName(meta.entityId) ?? `Listing #${meta.entityId}`
+            }
+            pathFor={(meta) =>
+              meta.entityType === "category"
+                ? flatCategories.find((c) => c.id === meta.entityId)?.path ?? ""
+                : meta.entityType === "locality"
+                  ? flatLocalities.find((l) => l.id === meta.entityId)?.path ?? ""
+                  : listingPath(meta.entityId)
+            }
+            effectiveIds={effectiveIds}
+          />
         </div>
-      ) : null}
+      </div>
     </>
   );
 }
