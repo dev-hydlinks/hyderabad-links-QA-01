@@ -30,6 +30,21 @@ public class HyonwebSmsSenderTests
     /// <summary>An accepted send, as the gateway really answers it: a campaign id, single-quoted.</summary>
     private const string QueuedBody = "{'campid':'281c7616288d69999240'}";
 
+    /// <summary>
+    /// The template registered on the DLT portal for this account, character for character.
+    ///
+    /// <para>
+    /// It is awkward in three specific ways and all three have bitten this kind of integration
+    /// before: it spans two lines, it contains an apostrophe, and it contains a URL with its own
+    /// slashes and dots. If any of those is mangled on the way into the query string the text no
+    /// longer matches the approved template, and the operator drops the message while the gateway
+    /// still answers with a campaign id — a failure with no symptom except a missing SMS.
+    /// </para>
+    /// </summary>
+    private const string Approved =
+        "{code} is your OTP for https://www.hyderabadlinks.com/AddListing user verification. "
+        + "This OTP is valid for 5 minutes. Please don't share this OTP with anyone.\nHYONWEB LLP";
+
     private static IConfiguration Configuration(
         string? apiKey = ApiKey,
         string? templateId = TemplateId,
@@ -269,18 +284,31 @@ public class HyonwebSmsSenderTests
     }
 
     [Fact]
+    public async Task The_shipped_default_is_the_approved_DLT_template()
+    {
+        /* **The fix this file exists to lock down.** The adapter's fallback used to be "Your
+           HyderabadLinks verification code is {code}. Do not share it with anyone." -- wording no
+           DLT template matched. With credentials set and MessageTemplate unset, the gateway would
+           answer 200 with a campaign id for every send and the operator would deliver none: a
+           sign-in that is broken for every user, with a success in the log.
+
+           So the default has to BE the approved template, and this test is what says so. */
+        Assert.Equal(Approved, HyonwebSmsSender.DefaultMessageTemplate);
+
+        var (sender, handler) = Sender();
+
+        await sender.SendOtpAsync(Phone, Code, CancellationToken.None);
+
+        var sent = Uri.UnescapeDataString(handler.Request!.RequestUri!.Query);
+        Assert.Contains(Approved.Replace("{code}", Code, StringComparison.Ordinal), sent);
+        Assert.DoesNotContain("Your HyderabadLinks verification code is", sent);
+    }
+
+    [Fact]
     public async Task The_real_DLT_template_survives_substitution_and_encoding_intact()
     {
-        /* The approved template for this account, as registered on the DLT portal. It is awkward in
-           three specific ways and all three have bitten this kind of integration before: it spans
-           two lines, it contains an apostrophe, and it contains a URL with its own slashes and
-           dots. If any of those is mangled on the way into the query string the text no longer
-           matches the approved template, and the operator drops the message while the gateway still
-           answers with a campaign id -- a failure with no symptom except a missing SMS. */
-        const string Approved =
-            "{code} is your OTP for https://www.hyderabadlinks.com/AddListing user verification. "
-            + "This OTP is valid for 5 minutes. Please don't share this OTP with anyone.\nHYONWEB LLP";
-
+        // Set explicitly, rather than relying on the fallback: this test is about encoding, and the
+        // test above is about the fallback being this text in the first place.
         var (sender, handler) = Sender(configuration: Configuration(messageTemplate: Approved));
 
         await sender.SendOtpAsync(Phone, Code, CancellationToken.None);
@@ -298,14 +326,19 @@ public class HyonwebSmsSenderTests
     }
 
     [Fact]
-    public async Task An_unset_message_template_keeps_the_wording_the_adapter_shipped_with()
+    public async Task A_configured_template_overrides_the_default()
     {
-        var (sender, handler) = Sender();
+        /* The approved wording lives on a DLT portal and can be revised there. When it is, the new
+           text goes in configuration and takes effect without a deployment -- so the setting has to
+           win over the compiled-in default, which is the whole reason the setting exists. */
+        var (sender, handler) = Sender(
+            configuration: Configuration(messageTemplate: "{code} is your code. SOMEOTHER LLP"));
 
         await sender.SendOtpAsync(Phone, Code, CancellationToken.None);
 
-        var url = Uri.UnescapeDataString(handler.Request!.RequestUri!.ToString());
-        Assert.Contains("Your HyderabadLinks verification code is", url);
+        var sent = Uri.UnescapeDataString(handler.Request!.RequestUri!.Query);
+        Assert.Contains($"{Code} is your code. SOMEOTHER LLP", sent);
+        Assert.DoesNotContain("HYONWEB LLP", sent);
     }
 
     // ---------------------------------------------------------------- queued, or not

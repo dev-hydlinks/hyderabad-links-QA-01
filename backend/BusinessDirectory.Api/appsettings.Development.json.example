@@ -27,8 +27,17 @@
     }
   },
 
+  "Sms": {
+    "//": "Which provider sends the login code for the two phone sign-ins, customer and business owner. 'console' prints it to this API console and sends nothing, which is the right local setting. 'hyonweb' sends a real SMS through a paid gateway. 'none' sends nothing and says so. Unset means console in Development and 'none' everywhere else.",
+    "// the four keys below are HYONWEB's": "All four are required before anything sends, and the sender names the missing ones individually. Hyonweb:ApiKey is a secret: user-secrets locally, an App Service setting in Azure, never this file.",
+    "// senderid": "The DLT-registered header for this account. Get it wrong and the gateway still returns a campaign id while the operator silently drops the message - which is the hardest failure in this integration to see.",
+    "// messagetemplate": "The DLT-approved wording, with {code} where the approved template has its variable. It must match the portal EXACTLY, down to punctuation and line breaks. Unset uses the approved template compiled into HyonwebSmsSender, which is correct only for the account it was registered for.",
+    "// before you set hyonweb": "It costs money and goes to a real phone. `dotnet run --project backend/BusinessDirectory.Api -- sms-test --phone +91XXXXXXXXXX` sends exactly one, through this same sender, and reports what the gateway said.",
+    "Provider": "console"
+  },
+
   "Auth": {
-    "// dummy otp": "Development and testing only, and temporary. With DummyOtpEnabled true, every owner login code is 123456 and no SMS is sent, so sign-in can be tested before MSG91 delivery is proven. Everything after the code - the account, the session, the tokens - is unchanged.",
+    "// dummy otp": "Development and testing only, and temporary. With DummyOtpEnabled true, every login code for both phone sign-ins is 123456 and no SMS is sent, so sign-in can be tested before HYONWEB delivery is proven. Everything after the code - the account, the session, the tokens - is unchanged.",
     "// the catch": "It is an authentication bypass: anyone who can reach the API can sign in as any phone number. It is announced on every start and logged on every code issued. Set it to false, or remove it, before anyone else can reach the site.",
     "DummyOtpEnabled": false
   },

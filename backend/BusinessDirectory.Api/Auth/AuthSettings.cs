@@ -83,10 +83,13 @@ public sealed class AuthSettings
 
     /// <summary>
     /// Development and testing only (`Auth:DummyOtpEnabled`). When on, every login code is
-    /// <see cref="DummyOtpCode"/> and no SMS is sent, so owner sign-in can be exercised before
-    /// real delivery is proven. Only the code's *value* changes: it is still hashed, stored,
-    /// rate-limited, attempt-counted and consumed the same way, so the account, the session and the
-    /// tokens are the production path exactly.
+    /// <see cref="DummyOtpCode"/> and no SMS is sent, so the two phone sign-ins — customer and
+    /// business owner — can be exercised before real delivery is proven. It applies to both, not
+    /// just the owner: the switch is read in <see cref="OtpFlow"/>, which serves them both.
+    ///
+    /// Only the code's *value* changes: it is still hashed, stored, rate-limited, attempt-counted
+    /// and consumed the same way, so the account, the session and the tokens are the production
+    /// path exactly.
     ///
     /// It is an authentication bypass — anyone who can reach the API can sign in as any phone
     /// number — so it is off unless configuration turns it on, announced on every start

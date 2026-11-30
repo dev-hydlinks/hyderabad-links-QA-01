@@ -204,18 +204,51 @@ switch (SmsSettings.Resolve(smsSettings.Provider, builder.Environment.IsDevelopm
            the one thing CLAUDE.md's rule about OTPs in logs forbids outright. The sender does its
            own logging instead, with the code never in it and the number masked.
            HyonwebSmsSenderTests asserts it. */
-        builder.Services.AddHttpClient<ISmsSender, HyonwebSmsSender>().RemoveAllLoggers();
+        builder.Services.AddHttpClient<ISmsSender, HyonwebSmsSender>(client =>
+                /* 20 seconds, not HttpClient's default 100. This call happens inside a sign-in
+                   request, so the default meant a hung gateway held somebody's "send me a code"
+                   for a minute and forty seconds before OtpFlow could answer 503 and delete the
+                   challenge. A timeout surfaces as TaskCanceledException, which OtpFlow already
+                   treats as a failed send. sms-test uses the same 20 seconds, so a timeout there
+                   means a timeout here. */
+                client.Timeout = TimeSpan.FromSeconds(20))
+            .RemoveAllLoggers();
 
         /* The sender reads its credentials when it sends, not when it is constructed, so without
            them the API starts perfectly and then throws on the first person who tries to sign in.
            That is the worst moment to find out, and nothing in a deployment log says it is coming. */
-        if (string.IsNullOrWhiteSpace(builder.Configuration["Hyonweb:ApiKey"])
-            || string.IsNullOrWhiteSpace(builder.Configuration["Hyonweb:TemplateId"]))
+        /* All four, not two. The warning used to check ApiKey and TemplateId only, so a deployment
+           missing Username or SenderId started silently -- and those are the two whose absence is
+           hardest to diagnose later: a wrong or missing DLT header is accepted by the gateway,
+           answered with a campaign id, and dropped by the operator. The sender refuses to send
+           without any of the four (HyonwebSmsSender), so this is the announcement, not the
+           control. */
+        var hyonwebMissing = new[]
+        {
+            string.IsNullOrWhiteSpace(builder.Configuration["Hyonweb:Username"]) ? "Hyonweb:Username" : null,
+            string.IsNullOrWhiteSpace(builder.Configuration["Hyonweb:ApiKey"]) ? "Hyonweb:ApiKey" : null,
+            string.IsNullOrWhiteSpace(builder.Configuration["Hyonweb:SenderId"]) ? "Hyonweb:SenderId" : null,
+            string.IsNullOrWhiteSpace(builder.Configuration["Hyonweb:TemplateId"]) ? "Hyonweb:TemplateId" : null,
+        }.Where(name => name is not null).ToArray();
+
+        if (hyonwebMissing.Length > 0)
         {
             Console.Error.WriteLine(
-                "WARNING: Sms:Provider is 'hyonweb' but Hyonweb:ApiKey and/or Hyonweb:TemplateId "
-                + "are not configured. The public API will work, but OTP sign-in will fail on every "
-                + "attempt until both are set.");
+                $"WARNING: Sms:Provider is 'hyonweb' but {string.Join(", ", hyonwebMissing)} "
+                + (hyonwebMissing.Length == 1 ? "is" : "are") + " not configured. The public API will "
+                + "work, but owner and customer sign-in will fail on every attempt until all four are set.");
+        }
+
+        /* Not an error, and worth saying out loud anyway: the message text has to match the
+           DLT-approved template exactly or the operator drops it after the gateway has accepted it.
+           Unset means the approved wording compiled into the sender is used, which is correct for
+           the account it was registered for and wrong for any other. */
+        if (string.IsNullOrWhiteSpace(builder.Configuration["Hyonweb:MessageTemplate"]))
+        {
+            Console.Error.WriteLine(
+                "NOTE: Hyonweb:MessageTemplate is unset, so the DLT template compiled into "
+                + "HyonwebSmsSender is used. If this account's approved template differs by even a "
+                + "character, the gateway will accept every send and the operator will deliver none.");
         }
         break;
 
@@ -247,10 +280,16 @@ if (authSettings.DummyOtpEnabled)
     Console.Error.WriteLine(new string('!', 78));
     Console.Error.WriteLine(
         $"WARNING: Auth:DummyOtpEnabled is ON in the {builder.Environment.EnvironmentName} environment.");
+    /* "Both", not "owner". The switch lives in OtpFlow, which serves the customer sign-in as well,
+       so it has always applied to both phone logins -- the banner just described one of them. An
+       authentication bypass that announces half its reach is worse than one that announces none,
+       because the half it leaves out is the half nobody thinks to turn off. */
     Console.Error.WriteLine(
-        "Owner sign-in accepts one fixed code for every phone number, and sends no SMS at all.");
+        "BOTH phone sign-ins -- customer and business owner -- accept one fixed code for every");
     Console.Error.WriteLine(
-        "Anyone who can reach this API can sign in as any owner. Before this site goes live:");
+        "phone number, and send no SMS at all. Anyone who can reach this API can sign in as any");
+    Console.Error.WriteLine(
+        "customer or any owner. Before this site goes live:");
     Console.Error.WriteLine(
         "  set Auth:DummyOtpEnabled to false (or remove the setting), then restart the API.");
     Console.Error.WriteLine(new string('!', 78));

@@ -88,24 +88,41 @@ public static class SmsTest
     /// </summary>
     private static int SendThroughHyonweb(IConfiguration configuration, string normalised)
     {
+        var username = configuration["Hyonweb:Username"];
         var apiKey = configuration["Hyonweb:ApiKey"];
+        var senderId = configuration["Hyonweb:SenderId"];
         var templateId = configuration["Hyonweb:TemplateId"];
 
-        // Checked here as well as in the sender, so the answer is a sentence rather than a stack
-        // trace, and so it names which half is missing.
-        if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(templateId))
+        /* All four, matching what the sender requires. Checked here as well as in the sender so the
+           answer is a table rather than an exception message, and so a missing SenderId -- the one
+           that fails invisibly downstream -- is named before a single paisa is spent.
+           Only presence is reported, never a value: the key is a secret and the rest identify the
+           account (CLAUDE.md). */
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(apiKey)
+            || string.IsNullOrWhiteSpace(senderId) || string.IsNullOrWhiteSpace(templateId))
         {
-            Console.Error.WriteLine("HYONWEB is selected but not configured.");
+            Console.Error.WriteLine("HYONWEB is selected but not fully configured.");
+            Console.Error.WriteLine($"  Hyonweb:Username   {(string.IsNullOrWhiteSpace(username) ? "MISSING" : "set")}");
             Console.Error.WriteLine($"  Hyonweb:ApiKey     {(string.IsNullOrWhiteSpace(apiKey) ? "MISSING" : "set")}");
+            Console.Error.WriteLine($"  Hyonweb:SenderId   {(string.IsNullOrWhiteSpace(senderId) ? "MISSING" : "set")}");
             Console.Error.WriteLine($"  Hyonweb:TemplateId {(string.IsNullOrWhiteSpace(templateId) ? "MISSING" : "set")}");
             Console.Error.WriteLine();
-            Console.Error.WriteLine("Set both with user-secrets locally, or as App Service settings in Azure:");
+            Console.Error.WriteLine("Set each with user-secrets locally, or as App Service settings in Azure:");
             Console.Error.WriteLine("  dotnet user-secrets set \"Hyonweb:ApiKey\" \"...\" --project backend/BusinessDirectory.Api");
             return 1;
         }
 
         Console.WriteLine($"Sending a login code to {PhoneNumber.Mask(normalised)} through HYONWEB.");
-        Console.WriteLine($"  template: {templateId}");
+        Console.WriteLine($"  template:  {templateId}");
+        Console.WriteLine($"  sender id: {senderId}");
+        /* Which wording is going out, because "accepted but never delivered" is almost always this.
+           Only its source is named, not the text: the whole template on screen invites checking it
+           against the DLT portal by eye, which is exactly the comparison a human eye fails at. If
+           it does not arrive, diff the two in a text editor. */
+        Console.WriteLine(
+            string.IsNullOrWhiteSpace(configuration["Hyonweb:MessageTemplate"])
+                ? "  message:   the approved template compiled into the sender (Hyonweb:MessageTemplate is unset)"
+                : "  message:   Hyonweb:MessageTemplate, as configured");
         Console.WriteLine("  the code is not printed here on purpose: look at the phone.");
         Console.WriteLine();
 
@@ -115,7 +132,8 @@ public static class SmsTest
             .AddSimpleConsole(options => options.SingleLine = true)
             .SetMinimumLevel(LogLevel.Information));
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // The same 20 seconds the API's registered client uses, so a timeout here means a timeout there.
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         var sender = new HyonwebSmsSender(http, configuration, loggerFactory.CreateLogger<HyonwebSmsSender>());
 
         try

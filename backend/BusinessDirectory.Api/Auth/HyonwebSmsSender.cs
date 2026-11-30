@@ -4,6 +4,36 @@ namespace BusinessDirectory.Api.Auth;
 
 public sealed class HyonwebSmsSender : ISmsSender
 {
+    /// <summary>
+    /// The wording used when <c>Hyonweb:MessageTemplate</c> is unset: the template registered on
+    /// the DLT portal for this account, character for character, with <c>{code}</c> where the
+    /// approved template has its variable.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Why a default is dangerous here, and why this one is the only safe value.</b> The operator
+    /// compares the delivered text against the approved template and drops anything that differs,
+    /// down to a word or a full stop — while the gateway still answers HTTP 200 with a campaign id.
+    /// So a default that does not match the portal is the worst possible failure: every send is
+    /// reported as queued and no SMS ever arrives, with nothing in any log to say why.
+    /// </para>
+    /// <para>
+    /// This adapter shipped with <c>"Your HyderabadLinks verification code is {code}. Do not share
+    /// it with anyone."</c>, which is not a registered template for this account and would have been
+    /// dropped on every send. The approved text was already written down in
+    /// <c>HyonwebSmsSenderTests</c> and asserted to survive encoding; it was simply never what the
+    /// sender actually fell back to. One constant now, referenced by both.
+    /// </para>
+    /// <para>
+    /// Three things in it are deliberate and must not be "tidied": the newline before the sender
+    /// name, the apostrophe in "don't", and the URL. They are in the approved template, so they are
+    /// part of what the operator matches on.
+    /// </para>
+    /// </remarks>
+    public const string DefaultMessageTemplate =
+        "{code} is your OTP for https://www.hyderabadlinks.com/AddListing user verification. "
+        + "This OTP is valid for 5 minutes. Please don't share this OTP with anyone.\nHYONWEB LLP";
+
     private readonly HttpClient _httpClient;
     private readonly IConfiguration _configuration;
     private readonly ILogger<HyonwebSmsSender> _logger;
@@ -65,12 +95,13 @@ public sealed class HyonwebSmsSender : ISmsSender
            and a brand name hardcoded in a sender class is the kind of thing that is wrong for
            months without anybody being able to see why.
 
-           `{code}` is where the login code goes. The default below is the wording this adapter
-           shipped with, kept so that setting nothing changes nothing. */
+           `{code}` is where the login code goes. Unset falls back to the approved template itself
+           (DefaultMessageTemplate), because the previous fallback was wording no DLT template
+           matched -- a default that reported every send as queued and delivered none. */
         var template = _configuration["Hyonweb:MessageTemplate"];
         if (string.IsNullOrWhiteSpace(template))
         {
-            template = "Your HyderabadLinks verification code is {code}. Do not share it with anyone.";
+            template = DefaultMessageTemplate;
         }
 
         var message = template.Replace("{code}", code, StringComparison.Ordinal);
