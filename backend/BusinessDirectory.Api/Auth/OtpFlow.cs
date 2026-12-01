@@ -33,6 +33,36 @@ public static class OtpFlow
     public const string OwnerPurpose = "owner_login";
     public const string CustomerPurpose = "customer_login";
 
+    /// <summary>
+    /// The purposes that share a per-phone hourly allowance.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The allowance used to be counted across every purpose at once, on the reasoning that it
+    /// belongs to the phone number rather than to one of the two sign-ins. That holds while the
+    /// purposes are two sign-ins. It stopped holding when account deletion added two more: a user
+    /// who fumbled the delete flow could exhaust the hour and then be unable to receive the code
+    /// that <i>cancels</i> the deletion — locked out of the one action the grace period exists to
+    /// permit, by their own earlier attempts.
+    /// </para>
+    /// <para>
+    /// So signing in and leaving are counted separately. Each family keeps the full per-phone
+    /// allowance, which at most doubles the codes one number can receive in an hour; the per-IP cap
+    /// and the resend cooldown are untouched and still apply across all of them, so the ceiling on
+    /// abuse is unchanged in the dimension that matters. Purpose isolation at consumption time is a
+    /// different mechanism entirely and is not affected: a code is still only spendable on the
+    /// purpose it was issued for.
+    /// </para>
+    /// </remarks>
+    private static readonly string[] SignInFamily = [OwnerPurpose, CustomerPurpose];
+
+    private static readonly string[] AccountFamily =
+        [AccountDeletion.RequestPurpose, AccountDeletion.RevokePurpose];
+
+    /// <summary>The purposes counted alongside <paramref name="purpose"/>. Never empty.</summary>
+    public static IReadOnlyList<string> AllowanceFamily(string purpose) =>
+        AccountFamily.Contains(purpose, StringComparer.Ordinal) ? AccountFamily : SignInFamily;
+
     /// <summary>What happened to a presented code, and what the caller must do about it.</summary>
     public enum CodeOutcome
     {
@@ -66,10 +96,16 @@ public static class OtpFlow
         var ip = http.Connection.RemoteIpAddress;
 
         await using (var check = db.CreateCommand(
-            /* Deliberately not filtered by purpose: see the class comment. The allowance belongs to
-               the phone number and the IP, not to one of the two sign-ins. */
+            /* The per-phone allowance is counted within the purpose's family (see AllowanceFamily),
+               so exhausting sign-in codes cannot also block the code that cancels a deletion. The
+               cooldown below and the per-IP count beside it stay deliberately unfiltered: those are
+               the limits that stop a number or a host being used to send SMS, and they should hold
+               across everything. */
             @"SELECT
-                (SELECT COUNT_BIG(*) FROM dbo.otp_challenges WHERE phone_e164 = @phone AND created_at > DATEADD(hour, -1, SYSDATETIMEOFFSET())),
+                (SELECT COUNT_BIG(*) FROM dbo.otp_challenges
+                 WHERE phone_e164 = @phone
+                   AND purpose IN (@familyA, @familyB)
+                   AND created_at > DATEADD(hour, -1, SYSDATETIMEOFFSET())),
                 -- Was the last code sent within the cooldown? A yes/no answer, which in SQL Server
                 -- has to be a CASE producing a bit. No row at all means no, as the COALESCE said.
                 CAST(CASE WHEN (SELECT max(created_at) FROM dbo.otp_challenges WHERE phone_e164 = @phone)
@@ -77,7 +113,10 @@ public static class OtpFlow
                           THEN 1 ELSE 0 END AS bit),
                 (SELECT COUNT_BIG(*) FROM dbo.otp_challenges WHERE requester_ip = @ip AND created_at > DATEADD(hour, -1, SYSDATETIMEOFFSET()))"))
         {
+            var family = AllowanceFamily(purpose);
             check.Parameters.AddWithValue("phone", phone);
+            check.Parameters.AddWithValue("familyA", family[0]);
+            check.Parameters.AddWithValue("familyB", family[^1]);
             // int, not double: DATEADD takes a whole number of seconds.
             check.Parameters.AddWithValue("cooldown", settings.ResendCooldownSeconds);
             check.Parameters.Add(new SqlParameter("ip", SqlDbType.VarChar) { Value = (object?)ip?.ToString() ?? DBNull.Value });

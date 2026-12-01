@@ -42,6 +42,10 @@ public static class OwnerAuthEndpoints
         group.MapPost("/otp/verify", VerifyOtp);
         group.MapPost("/refresh", Refresh);
         group.MapPost("/logout", Logout);
+        /* Taking a deletion back. It lives here rather than under /me because the whole point of
+           the pending state is that no session is issued, so there is no token to authenticate
+           with -- the OTP is what proves ownership. */
+        group.MapOwnerDeletionRevokeEndpoints();
         return group;
     }
 
@@ -141,6 +145,25 @@ public static class OwnerAuthEndpoints
             userStatus = reader.GetString(1);
         }
 
+        /* An account waiting to be deleted verified its number correctly -- the code was right and
+           has been consumed -- and still gets no session. The one thing it may do is take the
+           request back, and the screen that offers that needs to know when the deadline is, so the
+           refusal carries it rather than being the same flat "cannot sign in" as a suspension.
+
+           No tokens are issued on this path, which is the point: every owner query ends in
+           `status = 'active'`, so even a leaked one would be refused -- but it is not issued. */
+        if (userStatus == AccountDeletion.PendingStatus)
+        {
+            var pending = await AccountDeletion.ReadPendingAsync(conn, tx, userId, ct);
+            await tx.CommitAsync(ct);
+
+            return pending is null
+                ? Results.Problem("This account cannot sign in.", statusCode: StatusCodes.Status403Forbidden)
+                : Results.Json(
+                    new DeletionPendingDto(pending.RequestedAt, pending.ScheduledFor),
+                    statusCode: StatusCodes.Status409Conflict);
+        }
+
         if (userStatus != "active")
         {
             await tx.CommitAsync(ct);
@@ -154,6 +177,17 @@ public static class OwnerAuthEndpoints
         var (accessToken, expiresIn) = tokens.CreateAccessToken(userId);
         return Results.Ok(new SessionDto(accessToken, refreshToken, expiresIn));
     }
+
+    /// <summary>
+    /// What a deletion-pending account is told instead of a session.
+    /// </summary>
+    /// <remarks>
+    /// Both moments are the server's, in UTC, and the screen formats them locally. A countdown the
+    /// browser computed from its own clock would be a countdown the browser could change.
+    /// </remarks>
+    public sealed record DeletionPendingDto(
+        DateTimeOffset DeletionRequestedAt,
+        DateTimeOffset DeletionScheduledFor);
 
     // ------------------------------------------------------------------ rotate the refresh token
     private static async Task<IResult> Refresh(

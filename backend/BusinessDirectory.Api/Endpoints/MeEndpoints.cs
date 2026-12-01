@@ -29,6 +29,9 @@ public static class MeEndpoints
         group.MapOwnerOverviewEndpoints();
         group.MapOwnerEnquiryEndpoints();
         group.MapOwnerProfileEndpoints();
+        /* Asking for the account to be removed. Signed-in, because the token is what says
+           whose account it is; the OTP inside confirms the person meant it. */
+        group.MapOwnerAccountDeletionEndpoints();
         /* Favourites and reviews used to hang here. They are customer things, not owner things, and
            they moved to /api/v1/customer with the identity split: an owner saving a business or
            writing a review does it as a customer, on the customer sign-in. */

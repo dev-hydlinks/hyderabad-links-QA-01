@@ -217,6 +217,89 @@ export const requestOtp = (phone: string) =>
     body: json({ phone }),
   });
 
+/**
+ * Account deletion: asking for it, and taking it back.
+ *
+ * Each step sends its own OTP under its own purpose, so a code is only ever usable for the thing it
+ * was sent for -- a sign-in code cannot delete an account, and a delete code cannot revoke one.
+ */
+
+/** What the API says once a deletion is recorded, and what a pending sign-in is told instead. */
+/**
+ * Signs in, or reports that the account is waiting to be deleted.
+ *
+ * One request, not two. `verifyOtp` cannot answer this — a pending account gets 409 with the
+ * deadline in the body, and `toFailure` reads only `detail` and `errors`, so the one fact the next
+ * screen needs would be thrown away. Retrying through a second call is not an option either: the
+ * first attempt consumes the code, so the second would always fail. So this reads the response
+ * itself.
+ *
+ * The code is consumed either way. A pending account has proved it owns the number; it simply gets
+ * no session for it.
+ */
+export async function verifyOtpOrDeletionPending(
+  phone: string,
+  code: string,
+): Promise<
+  | { kind: "session"; tokens: SessionTokens }
+  | { kind: "deletionPending"; pending: DeletionPending }
+  | { kind: "failed"; message: string }
+> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/auth/owner/otp/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: json({ phone, code }),
+      cache: "no-store",
+      signal: requestSignal(null),
+    });
+  } catch (error) {
+    return { kind: "failed", message: failureMessage(error) };
+  }
+
+  if (response.status === 409) {
+    const pending = await readJson<DeletionPending>(response);
+    if (pending.ok) return { kind: "deletionPending", pending: pending.data };
+    return { kind: "failed", message: pending.message };
+  }
+
+  if (!response.ok) {
+    const failure = await toFailure(response);
+    return { kind: "failed", message: failure.message };
+  }
+
+  const tokens = await readJson<SessionTokens>(response);
+  return tokens.ok
+    ? { kind: "session", tokens: tokens.data }
+    : { kind: "failed", message: tokens.message };
+}
+
+
+export type DeletionPending = { deletionRequestedAt: string; deletionScheduledFor: string };
+
+/** Sends the code that confirms a deletion request. Signed in: the number comes from the account. */
+export const requestDeletionCode = () =>
+  authed<void>("/api/v1/me/deletion/otp/request", { method: "POST" });
+
+/** Confirms the request. Only after this is the account marked, and every session revoked. */
+export const confirmDeletion = (code: string) =>
+  authed<DeletionPending>("/api/v1/me/deletion", { method: "POST", body: json({ code }) });
+
+/** Sends the code that cancels a deletion. No session exists by now, so the number identifies it. */
+export const requestRevokeCode = (phone: string) =>
+  send<void>("/api/v1/auth/owner/deletion/revoke/otp/request", {
+    method: "POST",
+    body: json({ phone }),
+  });
+
+/** Cancels the deletion and signs the owner back in, in one step. */
+export const revokeDeletion = (phone: string, code: string) =>
+  send<SessionTokens>("/api/v1/auth/owner/deletion/revoke", {
+    method: "POST",
+    body: json({ phone, code }),
+  });
+
 export const verifyOtp = (phone: string, code: string) =>
   send<SessionTokens>("/api/v1/auth/owner/otp/verify", { method: "POST", body: json({ phone, code }) });
 

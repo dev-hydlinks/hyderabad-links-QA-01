@@ -85,6 +85,27 @@ export default async function AccountSettingsPage() {
               </button>
             </form>
           </section>
+
+          {/* Last, and visually separate: the one action here that cannot be undone after a week.
+              It leads to a page rather than a dialog, because what it means does not fit in one. */}
+          <section
+            aria-labelledby="delete-account"
+            className="mt-6 rounded-xl border border-red-200 bg-white p-5 shadow-[0_8px_22px_#002a340b]"
+          >
+            <h2 id="delete-account" className="text-lg font-black text-red-900">
+              Delete account
+            </h2>
+            <p className="mt-1.5 text-sm text-muted">
+              Closes this account and removes your businesses and listings. You will have seven days
+              to change your mind before anything is deleted.
+            </p>
+            <Link
+              href="/account/delete"
+              className="mt-4 inline-block rounded-full border border-red-200 bg-white px-6 py-3 text-sm font-bold text-red-700 hover:border-red-400 hover:bg-red-50"
+            >
+              Delete account
+            </Link>
+          </section>
         </>
       )}
     </>

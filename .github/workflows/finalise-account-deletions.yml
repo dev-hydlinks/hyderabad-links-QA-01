@@ -1,0 +1,72 @@
+name: Finalise QA account deletions
+
+# Carries out the account deletions whose seven-day grace period has run out.
+#
+# **Why a scheduled job and not a timer in the API.** The API is a web application with no hosted
+# services; a timer inside it would run once per instance, so two instances would race on the same
+# accounts, and it would stop running whenever the app was idle. Deletion must not depend on anyone
+# opening the website, which a request-driven approach would.
+#
+# The command is idempotent and retry-safe: a finalised account no longer holds the status the
+# search looks for, so a second run finds nothing, and each account is finalised in its own
+# transaction, so one failure neither undoes the accounts already done nor leaves a half-finished
+# one. That is what makes an hourly schedule safe — a missed run is caught by the next, and a
+# duplicate run does nothing.
+#
+# Hourly rather than daily because the deadline is an exact moment, and an owner who asked at noon
+# should not wait until midnight. The grace period is seven days either way; this only decides how
+# promptly the end of it is noticed.
+#
+# **It is gated.** Without `vars.RUN_ACCOUNT_DELETIONS == 'true'` and the secret below, the job does
+# nothing and says so. A workflow that deletes accounts is not one to switch on by merging it.
+
+on:
+  schedule:
+    - cron: "17 * * * *"   # hourly, off the hour, so it does not pile onto every other job
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never two at once against the same database. The command is safe if it happens, because it locks
+  # each row before acting, but queueing is cheaper than contending.
+  group: finalise-account-deletions-qa
+  cancel-in-progress: false
+
+jobs:
+  finalise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: qa-database
+
+    steps:
+      - name: Explain and stop when the job is not switched on
+        if: vars.RUN_ACCOUNT_DELETIONS != 'true'
+        run: |
+          echo "RUN_ACCOUNT_DELETIONS is not 'true', so no account was finalised."
+          echo "Requests still accumulate; nothing is lost, and the next enabled run catches up."
+
+      - name: Checkout QA repository
+        if: vars.RUN_ACCOUNT_DELETIONS == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        if: vars.RUN_ACCOUNT_DELETIONS == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.x"
+
+      - name: Finalise the deletions that are due
+        if: vars.RUN_ACCOUNT_DELETIONS == 'true'
+        env:
+          # The same credential shape the migrate job uses. It needs to write to dbo.users,
+          # dbo.listings, dbo.businesses and dbo.business_members, and nothing else.
+          ConnectionStrings__Default: ${{ secrets.DATABASE_CONNECTION_STRING }}
+        run: |
+          # --expect names the database this job is allowed to touch. The command refuses to run
+          # without it, refuses if the connection string names no catalogue, and refuses if the two
+          # disagree — so a secret repointed at another database stops the job rather than deleting
+          # from it.
+          dotnet run --project backend/BusinessDirectory.Api --no-launch-profile -- \
+            finalise-deletions --expect hyderab3_qa2_hl_db

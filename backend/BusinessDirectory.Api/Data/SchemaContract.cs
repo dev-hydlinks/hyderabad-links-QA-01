@@ -70,7 +70,11 @@ public static class SchemaContract
        S0035 is swept in by the same move. It was tolerated above the minimum because nothing read
        the default it changes; it is below the minimum now, so it is simply required. Nothing about
        S0035 changed, only the floor. */
-    public const int MinimumSchemaVersion = 36;
+    /* Raised to 37 by account deletion. The code reads dbo.users.deletion_scheduled_for and
+       writes the 'deletion_pending' status, so a database without S0037 would fail at the moment an
+       owner pressed Delete rather than at startup -- which is exactly the kind of late failure this
+       declaration exists to turn into an early one. */
+    public const int MinimumSchemaVersion = 37;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately

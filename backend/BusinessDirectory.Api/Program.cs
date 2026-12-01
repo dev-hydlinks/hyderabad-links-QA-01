@@ -91,6 +91,42 @@ if (args.Contains("db-check"))
     Environment.Exit(DatabaseChecks.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
 }
 
+/* `-- finalise-deletions` carries out the account deletions whose seven days have run out.
+   Run on a schedule; see .github/workflows/finalise-account-deletions.yml.
+
+   A command rather than a timer inside the web app, for the same reason every other database verb
+   here is one: a timer would run once per instance, so two instances would race on the same
+   accounts, and it would stop running whenever the app was idle. It is idempotent -- a second run
+   finds nothing, because a finalised account no longer holds the status the search looks for --
+   and each account is finalised in its own transaction, so one failure neither undoes the accounts
+   already done nor leaves a half-finished one.
+
+   Exit code 1 when any account failed, so a scheduled run that silently stopped working is visible
+   as a red tick rather than as nothing at all. */
+if (args.Contains("finalise-deletions"))
+{
+    var deletionConnection = builder.Configuration.GetConnectionString("Default");
+    if (string.IsNullOrWhiteSpace(deletionConnection))
+    {
+        Console.Error.WriteLine("No ConnectionStrings:Default, so there is no database to finalise against.");
+        Environment.Exit(2);
+    }
+
+    /* Before anything destructive. The caller has to name the database it believes it is talking
+       to, and be right; no flag, unreadable string, or mismatch all refuse. */
+    var refusal = DeletionTargetGuard.Refuse(args, deletionConnection);
+    if (refusal is not null)
+    {
+        Environment.Exit(refusal.Value);
+    }
+
+    var deletionDb = new SqlDatabase(deletionConnection);
+    var outcome = await AccountDeletionFinaliser.RunAsync(deletionDb, CancellationToken.None);
+    Console.WriteLine(
+        $"Account deletions: {outcome.Finalised} finalised, {outcome.Skipped} no longer due, {outcome.Failed} failed.");
+    Environment.Exit(outcome.Failed > 0 ? 1 : 0);
+}
+
 // `-- sms-test --phone +91XXXXXXXXXX` sends one real login code through the configured SMS provider
 // and reports what that provider said. It answers "are the credentials and the DLT template right?"
 // without deploying and asking a real person to try signing in. It costs money, and it never prints

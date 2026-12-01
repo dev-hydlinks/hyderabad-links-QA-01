@@ -40,6 +40,10 @@ public class NewFeatureAccessTests(WebApplicationFactory<Program> factory)
         // Deleting a whole listing. Anonymous must never reach it: the handler establishes
         // ownership from the token, so with no token there is nothing to establish it from.
         { "DELETE", "/api/v1/me/listings/1" },
+        // Account deletion. Asking for it is a signed-in action, so an anonymous caller must
+        // never reach it -- the token is what says whose account is being deleted.
+        { "POST", "/api/v1/me/deletion/otp/request" },
+        { "POST", "/api/v1/me/deletion" },
     };
 
     [Theory]
@@ -53,6 +57,25 @@ public class NewFeatureAccessTests(WebApplicationFactory<Program> factory)
         }
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await _client.SendAsync(request)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/api/v1/auth/owner/deletion/revoke/otp/request")]
+    [InlineData("/api/v1/auth/owner/deletion/revoke")]
+    public async Task Cancelling_a_deletion_is_reachable_without_a_token(string path)
+    {
+        /* The counterpart of the test above, and the reason the two halves of this feature live on
+           different route groups. A pending account is issued no session and is refused on every
+           /api/v1/me route -- so if cancelling sat there too, the grace period would be a promise
+           nobody could act on. Here the OTP is the proof of identity, not a token.
+
+           Asserted as "not 401 and not 404": the route exists, and authentication is not what
+           answers. With no database these cannot succeed, so the body is left invalid on purpose --
+           the refusal that comes back is validation, which is already past the gate. */
+        var response = await _client.PostAsJsonAsync(path, new { });
+
+        Assert.NotEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.NotEqual(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     // ---------------------------------------------------------------- admin routes
