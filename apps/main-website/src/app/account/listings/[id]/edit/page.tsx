@@ -6,6 +6,7 @@ import { ListingNav } from "@/components/account/ListingNav";
 import { ListingSection } from "@/components/account/ListingSection";
 import { MediaUploader } from "@/components/account/MediaUploader";
 import { MoveMediaButton } from "@/components/account/MoveMediaButton";
+import { RemoveAboutItemButton } from "@/components/account/RemoveAboutItemButton";
 import { RemoveMediaButton } from "@/components/account/RemoveMediaButton";
 import { AddLinkForm } from "@/components/account/AddLinkForm";
 import { RemoveLinkButton } from "@/components/account/RemoveLinkButton";
@@ -150,11 +151,11 @@ export default async function EditListingPage({ params, searchParams }: Props) {
   if (!result.ok) {
     if (result.status === 404) notFound(); // also what another owner's listing looks like
     return (
-      <main className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
+      <div className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
         <EmptyState tone="error" mark="&#9888;" title="We could not load this listing">
           <p>{result.message}</p>
         </EmptyState>
-      </main>
+      </div>
     );
   }
 
@@ -288,7 +289,7 @@ export default async function EditListingPage({ params, searchParams }: Props) {
     ].filter(Boolean);
 
     return (
-      <main className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
+      <div className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
         <Link href="/account/listings" className="text-sm font-bold text-brand-700 hover:underline">
           <span aria-hidden="true">&larr;</span> Back to my listings
         </Link>
@@ -378,12 +379,12 @@ export default async function EditListingPage({ params, searchParams }: Props) {
             </form>
           )}
         </div>
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
+    <div className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
       <Link href="/account/listings" className="text-sm font-bold text-brand-700 hover:underline">
         <span aria-hidden="true">&larr;</span> Back to my listings
       </Link>
@@ -724,7 +725,9 @@ export default async function EditListingPage({ params, searchParams }: Props) {
                   heading={attributes.data.kinds[section.kind] ?? section.kind}
                   placeholder={section.placeholder}
                   suggestions={attributes.data.suggestions[section.kind] ?? []}
-                  existing={attributes.data.items.filter((a) => a.kind === section.kind).map((a) => a.label)}
+                  items={attributes.data.items
+                    .filter((a) => a.kind === section.kind)
+                    .map((a) => ({ id: a.id, label: a.label }))}
                   used={attributes.data.items.filter((a) => a.kind === section.kind).length}
                   max={attributes.data.maxPerKind}
                 />
@@ -738,7 +741,15 @@ export default async function EditListingPage({ params, searchParams }: Props) {
                 <ul className="mb-4 space-y-3">
                   {faqs.data.items.map((faq) => (
                     <li key={faq.id} className="rounded-lg border border-line px-4 py-3">
-                      <p className="font-black text-ink">{faq.question}</p>
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="min-w-0 font-black text-ink">{faq.question}</p>
+                        <RemoveAboutItemButton
+                          listingId={id}
+                          itemId={faq.id}
+                          kind="faq"
+                          label={faq.question}
+                        />
+                      </div>
                       <p className="mt-1 text-sm whitespace-pre-line text-muted">{faq.answer}</p>
                     </li>
                   ))}
@@ -759,7 +770,15 @@ export default async function EditListingPage({ params, searchParams }: Props) {
                 <ul className="mb-4 space-y-3">
                   {content.data.items.map((section, index) => (
                     <li key={section.id} className="rounded-lg border border-line px-4 py-3">
-                      <p className="font-black text-ink">{section.heading}</p>
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="min-w-0 font-black text-ink">{section.heading}</p>
+                        <RemoveAboutItemButton
+                          listingId={id}
+                          itemId={section.id}
+                          kind="content"
+                          label={section.heading}
+                        />
+                      </div>
                       <p className="mt-1 text-sm whitespace-pre-line text-muted">{section.body}</p>
                       {index >= content.data.limit ? (
                         <p className="mt-2 text-xs text-muted">
@@ -832,6 +851,6 @@ export default async function EditListingPage({ params, searchParams }: Props) {
         </ListingSection>
         </div>
       </ListingEditor>
-    </main>
+    </div>
   );
 }

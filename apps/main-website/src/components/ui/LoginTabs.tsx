@@ -30,10 +30,33 @@ export function readLoginTab(tab: string | undefined, next: string | undefined):
   return next?.startsWith("/account/listings") ? "business" : "user";
 }
 
-export function LoginTabs({ active, next }: { active: LoginTab; next?: string }) {
+/**
+ * The two tabs, or only the ones still worth offering.
+ *
+ * `options` exists because a tab is an invitation to sign in, and there is nothing to invite
+ * somebody to in a realm whose session they already hold. A signed-in customer who clicks
+ * "Register Your Business" needs the business tab and only that one; offering "User login" next to
+ * it asks them to sign in to the account they are already signed in to.
+ *
+ * Below two options there is no choice left to present, so nothing is rendered: a `tablist` holding
+ * one tab that links to the page it is already on is noise, and it tells a screen reader there is a
+ * decision here when there is not. The page's own heading says which sign-in this is.
+ */
+export function LoginTabs({
+  active,
+  next,
+  options = LOGIN_TABS.map((tab) => tab.id),
+}: {
+  active: LoginTab;
+  next?: string;
+  options?: LoginTab[];
+}) {
+  const shown = LOGIN_TABS.filter((tab) => options.includes(tab.id));
+  if (shown.length < 2) return null;
+
   return (
     <div role="tablist" aria-label="Choose how to sign in" className="grid grid-cols-2 gap-3">
-      {LOGIN_TABS.map((tab) => {
+      {shown.map((tab) => {
         const selected = tab.id === active;
         const query = new URLSearchParams({ tab: tab.id });
         if (next) query.set("next", next);

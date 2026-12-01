@@ -20,11 +20,9 @@ function maskPhone(phone: string): string {
 export function LoginForm({
   next,
   tab,
-  devHint,
 }: {
   next: string;
   tab: LoginTab;
-  devHint: boolean;
 }) {
   const [state, formAction, pending] = useActionState(loginAction, initialLoginState);
   const onCodeStep = state.step === "code";
@@ -59,12 +57,6 @@ export function LoginForm({
               />
             </Field>
           </div>
-
-          {devHint ? (
-            <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              Local development: no SMS is sent. Look for &quot;login code&quot; in the window running the API.
-            </p>
-          ) : null}
 
           <button type="submit" name="intent" value="verify" disabled={pending} className={`${primaryButton} mt-5`}>
             {pending ? "Checking..." : "Verify and sign in"}

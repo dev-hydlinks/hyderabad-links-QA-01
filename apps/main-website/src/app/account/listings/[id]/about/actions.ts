@@ -9,8 +9,19 @@ import {
   deleteListingContent,
   deleteListingFaq,
 } from "@/lib/owner-api";
+import type { RemoveState } from "./remove-state";
 
 export type AboutState = { error?: string; added?: string };
+
+/**
+ * The page these three lists are edited on.
+ *
+ * It is `/edit`, not `/about`. About, questions and amenities became a section of the listing
+ * editor, and `/about` is now a stub that redirects there — so every one of these actions was
+ * revalidating a route that renders nothing, and the editor that does render the lists was left
+ * holding the version from before the change.
+ */
+const editPath = (listingId: number) => `/account/listings/${listingId}/edit`;
 
 /**
  * Adds a FAQ.
@@ -34,13 +45,24 @@ export async function addFaqAction(
     return { error: Object.values(result.fieldErrors)[0] ?? result.message };
   }
 
-  revalidatePath(`/account/listings/${listingId}/about`);
+  revalidatePath(editPath(listingId));
   return { added: "question" };
 }
 
-export async function removeFaqAction(listingId: number, faqId: number): Promise<void> {
-  await deleteListingFaq(listingId, faqId);
-  revalidatePath(`/account/listings/${listingId}/about`);
+/**
+ * Removes one question and answer.
+ *
+ * The result is returned rather than discarded. These three actions existed and were exported but
+ * nothing called them, so the editor listed FAQs, content sections and amenities with no way to
+ * take any of them back off — an amenity list that told the owner "Remove one to add another" and
+ * gave them nothing to press.
+ */
+export async function removeFaqAction(listingId: number, faqId: number): Promise<RemoveState> {
+  const result = await deleteListingFaq(listingId, faqId);
+  if (!result.ok) return { message: result.message };
+
+  revalidatePath(editPath(listingId));
+  return {};
 }
 
 export async function addContentAction(
@@ -58,13 +80,19 @@ export async function addContentAction(
     return { error: Object.values(result.fieldErrors)[0] ?? result.message };
   }
 
-  revalidatePath(`/account/listings/${listingId}/about`);
+  revalidatePath(editPath(listingId));
   return { added: "section" };
 }
 
-export async function removeContentAction(listingId: number, sectionId: number): Promise<void> {
-  await deleteListingContent(listingId, sectionId);
-  revalidatePath(`/account/listings/${listingId}/about`);
+export async function removeContentAction(
+  listingId: number,
+  sectionId: number,
+): Promise<RemoveState> {
+  const result = await deleteListingContent(listingId, sectionId);
+  if (!result.ok) return { message: result.message };
+
+  revalidatePath(editPath(listingId));
+  return {};
 }
 
 /**
@@ -86,11 +114,17 @@ export async function addAttributeAction(
     return { error: Object.values(result.fieldErrors)[0] ?? result.message };
   }
 
-  revalidatePath(`/account/listings/${listingId}/about`);
+  revalidatePath(editPath(listingId));
   return { added: kind };
 }
 
-export async function removeAttributeAction(listingId: number, attributeId: number): Promise<void> {
-  await deleteListingAttribute(listingId, attributeId);
-  revalidatePath(`/account/listings/${listingId}/about`);
+export async function removeAttributeAction(
+  listingId: number,
+  attributeId: number,
+): Promise<RemoveState> {
+  const result = await deleteListingAttribute(listingId, attributeId);
+  if (!result.ok) return { message: result.message };
+
+  revalidatePath(editPath(listingId));
+  return {};
 }

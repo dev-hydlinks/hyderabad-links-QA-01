@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { RemoveAboutItemButton } from "@/components/account/RemoveAboutItemButton";
 import { addAttributeAction, type AboutState } from "./actions";
 
 const INPUT =
@@ -13,8 +14,16 @@ type Props = {
   placeholder: string;
   /** Common answers, offered as one-click buttons. Empty for offerings, which are trade-specific. */
   suggestions: string[];
-  /** Labels already on this list, so a suggestion already used is not offered again. */
-  existing: string[];
+  /**
+   * What is on this list now, with ids so each one can be taken off again.
+   *
+   * This used to be `existing: string[]` and was read only to filter the suggestions, which meant
+   * the labels an owner had added were never shown back to them. Adding "Parking" made it vanish:
+   * it dropped out of the suggestion row and appeared nowhere else, so the list could be written to
+   * and never read — and once it was full, the form said "Remove one to add another" above nothing
+   * at all.
+   */
+  items: { id: number; label: string }[];
   used: number;
   max: number;
 };
@@ -37,7 +46,7 @@ export function AttributeForm({
   heading,
   placeholder,
   suggestions,
-  existing,
+  items,
   used,
   max,
 }: Props) {
@@ -47,6 +56,7 @@ export function AttributeForm({
   );
 
   const full = used >= max;
+  const existing = items.map((item) => item.label);
   const unused = suggestions.filter((s) => !existing.includes(s));
 
   return (
@@ -57,6 +67,28 @@ export function AttributeForm({
           {used} of {max}
         </span>
       </div>
+
+      {/* What is on the list, before the ways to add to it. Shown whether or not the list is full,
+          because "Remove one to add another" is only actionable next to the ones to remove. */}
+      {items.length > 0 ? (
+        <ul className="mt-3 flex flex-wrap gap-1.5">
+          {items.map((item) => (
+            <li
+              key={item.id}
+              className="flex items-center gap-1 rounded-full border border-line bg-brand-50 py-1 pr-1 pl-3 text-[13px] font-bold text-brand-800"
+            >
+              {item.label}
+              <RemoveAboutItemButton
+                listingId={listingId}
+                itemId={item.id}
+                kind="attribute"
+                label={item.label}
+                compact
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {full ? (
         <p className="mt-2 text-sm text-muted">
