@@ -296,7 +296,8 @@ export default async function EditListingPage({ params, searchParams }: Props) {
 
         <div className="mt-4 border-b border-line pb-5">
           <p className="text-[11px] font-black tracking-[0.22em] text-muted">
-            {listing.categoryName.toUpperCase()} &middot; {listing.localityName.toUpperCase()}
+            {listing.categoryName ? `${listing.categoryName.toUpperCase()} \u00b7 ` : null}
+              {listing.localityName.toUpperCase()}
           </p>
           <h1 className="mt-1 text-3xl leading-tight font-black tracking-tight text-brand-800">
             {listing.name}
@@ -304,9 +305,12 @@ export default async function EditListingPage({ params, searchParams }: Props) {
           <p className="mt-2 text-muted">{describeStatus(listing.status).help}</p>
           <ListingNav listingId={listing.id} current="edit" verified={verified} />
           <p className="mt-2">
-            <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
-              View public page <span aria-hidden="true">&rarr;</span>
-            </Link>
+            {/* No category yet means no public path, so there is nothing to link to. */}
+            {listing.url ? (
+              <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
+                View public page <span aria-hidden="true">&rarr;</span>
+              </Link>
+            ) : null}
           </p>
         </div>
 
@@ -393,7 +397,8 @@ export default async function EditListingPage({ params, searchParams }: Props) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[11px] font-black tracking-[0.22em] text-muted">
-              {listing.categoryName.toUpperCase()} &middot; {listing.localityName.toUpperCase()}
+              {listing.categoryName ? `${listing.categoryName.toUpperCase()} \u00b7 ` : null}
+              {listing.localityName.toUpperCase()}
             </p>
             <h1 className="mt-1 text-3xl leading-tight font-black tracking-tight text-brand-800">
               {listing.name}
@@ -423,9 +428,12 @@ export default async function EditListingPage({ params, searchParams }: Props) {
 
         {listing.status === "active" ? (
           <p className="mt-2">
-            <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
-              View public page <span aria-hidden="true">&rarr;</span>
-            </Link>
+            {/* No category yet means no public path, so there is nothing to link to. */}
+            {listing.url ? (
+              <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
+                View public page <span aria-hidden="true">&rarr;</span>
+              </Link>
+            ) : null}
           </p>
         ) : null}
       </div>
@@ -537,7 +545,7 @@ export default async function EditListingPage({ params, searchParams }: Props) {
         action={saveListingAction.bind(null, listing.id)}
         initialValues={{
           name: shown.name,
-          categorySlug: shown.categorySlug,
+          categorySlug: shown.categorySlug ?? "",
           localitySlug: shown.localitySlug,
           addressLine: shown.addressLine ?? "",
           pincode: shown.pincode ?? "",

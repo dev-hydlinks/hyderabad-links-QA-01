@@ -39,13 +39,15 @@ public static class OwnerListingEndpoints
         string CitySlug,
         string LocalitySlug,
         string LocalityName,
-        string CategorySlug,
-        string CategoryName,
+        /// <summary>Null until the owner picks one: a placeholder has no category yet.</summary>
+        string? CategorySlug,
+        string? CategoryName,
         string Status,
         /// <summary>Why a reviewer rejected the listing. The owner reads this and fixes it.</summary>
         string? ReviewNote,
         DateTimeOffset? ReviewedAt,
-        string Url,
+        /// <summary>Null when there is no category, because then there is no public path.</summary>
+        string? Url,
 
         /* The plan this one listing is on, so "My listings" can show it per card. Each listing is
            bought for separately -- a user with three businesses can pay for two and leave the third
@@ -114,10 +116,29 @@ public static class OwnerListingEndpoints
           JOIN dbo.listing_entitlements e ON e.listing_id = li.id
           JOIN dbo.localities lo ON lo.id = li.locality_id
           JOIN dbo.cities ci ON ci.id = lo.city_id
-          JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
-          JOIN dbo.categories pc ON pc.id = lc.category_id
+          /* LEFT, all three, because a listing can genuinely have no category yet.
+
+             A placeholder -- the row that Add your business creates before the owner has typed
+             anything -- writes only into dbo.listings. It has no row in listing_categories at all,
+             so an inner join here matched nothing and the listing the API had just created was
+             invisible to the query that reads it back. LoadOwned returned null, StartNewListing
+             returned Results.Ok(null), and that is a 200 with an empty body: the website could not
+             parse it and the owner was told the reply was incomplete. The listing was created every
+             time; only the reply was missing.
+
+             It also kept placeholders out of My Listings, a few lines below a comment promising
+             that a placeholder is listed -- so an owner who started a business had no way back to
+             it.
+
+             pcparent is LEFT for a second reason worth keeping: a primary category at the top tier
+             has a NULL parent_id, and an inner join dropped those listings too.
+
+             PublicUrl.ForListing already takes both slugs as nullable and answers null, which its
+             own summary describes as a listing with no public page. The DTO now says the same. */
+          LEFT JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
+          LEFT JOIN dbo.categories pc ON pc.id = lc.category_id
           -- A public path is /parent/category/slug, so the parent travels with every listing.
-          JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
+          LEFT JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
           /* Not the staged copies (S0034). A staged listing is a real row in this table -- the
              owner's proposed next version of a published listing -- and it belongs to the same
              business, so without this it would appear in My Listings as a second business. It is
@@ -522,7 +543,7 @@ public static class OwnerListingEndpoints
     {
         var city = r.GetString(11);
         var locality = r.GetString(12);
-        var category = r.GetString(14);
+        var category = r.IsDBNull(14) ? null : r.GetString(14);
         var slug = r.GetString(1);
         return new OwnerListingDto(
             r.GetInt64(0),
@@ -540,11 +561,11 @@ public static class OwnerListingEndpoints
             locality,
             r.GetString(13),
             category,
-            r.GetString(15),
+            r.IsDBNull(15) ? null : r.GetString(15),
             r.GetString(16),
             r.IsDBNull(17) ? null : r.GetString(17),
             r.IsDBNull(18) ? null : r.GetFieldValue<DateTimeOffset>(18),
-            PublicUrl.ForListing(r.GetString(19), category, slug)!,
+            PublicUrl.ForListing(r.IsDBNull(19) ? null : r.GetString(19), category, slug),
             r.GetString(20),
             r.GetString(21),
             r.GetBoolean(22),

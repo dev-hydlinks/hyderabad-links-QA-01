@@ -26,13 +26,15 @@ export type OwnerListing = {
   citySlug: string;
   localitySlug: string;
   localityName: string;
-  categorySlug: string;
-  categoryName: string;
+  /** Null until the owner picks one: a listing started but not yet filled in has no category. */
+  categorySlug: string | null;
+  categoryName: string | null;
   status: string;
   /** Why a reviewer rejected it. Shown to the owner so they know what to fix. */
   reviewNote: string | null;
   reviewedAt: string | null;
-  url: string;
+  /** Null when there is no category, because then the listing has no public path. */
+  url: string | null;
 
   /**
    * The plan this one listing is on. Each listing is paid for separately, so a user with three

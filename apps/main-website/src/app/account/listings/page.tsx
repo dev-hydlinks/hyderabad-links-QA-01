@@ -235,7 +235,9 @@ export default async function MyListingsPage({ searchParams }: Props) {
                   </Link>
                   {/* Opening hours and About & FAQs were separate links from here. They are
                       sections of the listing editor now, so the card has one way in. */}
-                  {listing.status === "active" ? (
+                  {/* `url` as well as the status: a listing with no category has no public path,
+                      which PublicUrl.ForListing reports as null rather than guessing one. */}
+                  {listing.status === "active" && listing.url ? (
                     <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
                       View public page <span aria-hidden="true">&rarr;</span>
                     </Link>
