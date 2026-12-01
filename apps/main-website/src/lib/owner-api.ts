@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { readTokens } from "./session";
 import { API_BASE_URL } from "./api-base";
-import { json, send, toFailure, type ApiResult } from "./api-call";
+import { json, readJson, send, toFailure, type ApiResult } from "./api-call";
 import { UPLOAD_TIMEOUT_MS, failureMessage, requestSignal } from "./request-timeout";
 import type { SessionTokens } from "./session-cookies";
 
@@ -626,7 +626,10 @@ export async function uploadListingMedia(
 
   if (response.status === 401) redirect("/login/reset");
   if (!response.ok) return toFailure(response);
-  return { ok: true, data: (await response.json()) as ListingMediaItem };
+
+  /* Same guard as the JSON path: an upload that is cut off mid-reply is a failed upload, not a
+     crashed page. See readJson. */
+  return readJson<ListingMediaItem>(response);
 }
 
 /** Plain-language status for the owner. */
