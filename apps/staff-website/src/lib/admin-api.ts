@@ -70,7 +70,6 @@ export type AdminListing = {
 };
 
 /** Permission codes used by these screens. They must match BusinessDirectory.Api.Auth.AdminPermissions. */
-export const PERMISSION_VIEW = "listings.view";
 export const PERMISSION_REVIEW = "listings.review";
 /** Categories, subcategories and localities. Adding or editing a listing is super-admin work now. */
 export const PERMISSION_TAXONOMY = "taxonomy.manage";

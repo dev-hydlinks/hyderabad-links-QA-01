@@ -350,9 +350,6 @@ export const updateListing = (id: number, input: ListingFormInput) =>
   });
 
 // ---------------------------------------------------------------- alerts and the Featured shelf
-/** Writing to an owner. Shared with the admin surface, which holds listings.alert for the same act. */
-export const PERMISSION_LISTINGS_ALERT = "listings.edit";
-
 /** Choosing the homepage Featured shelf. Super-admin only, and the admin role does not hold it. */
 export const PERMISSION_LISTINGS_FEATURE = "listings.feature";
 
