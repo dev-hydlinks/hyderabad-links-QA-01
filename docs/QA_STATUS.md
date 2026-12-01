@@ -1,6 +1,7 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-11-30, by a commissioning run in this repository. Branch
+**Updated:** 2026-12-01 — section 5 re-measured and corrected (migration state, connection state),
+section 12 item 1 closed. Commissioned 2026-11-30. Branch
 `checkpoint/db-target-guard-enforcement`.
 
 ## 1. Purpose
@@ -41,23 +42,40 @@ The scope and acceptance criteria for what QA is meant to prove must still be co
 | **Catalogue** | `hyderab3_qa2_hl_db` |
 | **Connection string** | **set, in user-secrets** (not in any file). Its value has never been read or printed by this work |
 | **Guard verdict** | `npm run qa:preflight` → **`db target: approved QA server`**, catalogue `hyderab3_qa2_hl_db`, resolved from user-secrets, exit 0 |
-| **Connected?** | **No.** Nothing in this repository has opened a connection to it. The guard reads configuration and connects to nothing |
-| **Migration state** | **Known, 2026-11-30.** `npm run db:migrate -- --what-if` (run by the owner; reports only, changes nothing) answered: **1 migration would be applied — `S0035__payu_provider_default.sql`**, and nothing else. The DbUp journal exists and the QA database is therefore at **S0034** |
+| **Connected?** | **Yes, read-only, 2026-12-01.** `npm run db:migrate -- --what-if` reads the DbUp journal — one `SELECT` per engine, and the only database access it makes. Nothing else in this repository has opened a connection, and the guard itself still connects to nothing |
+| **Migration state** | **Verified, 2026-12-01.** `npm run db:migrate -- --what-if` answered **`No migrations pending.`** Both `S0035__payu_provider_default.sql` and `S0036__page_meta_multiple_configs.sql` are **applied**, so the QA database is at **S0036** |
 
-**S0030–S0034 are applied on QA.** This is worth stating because `docs/PROJECT_STATUS.md` says they
-"have not been run anywhere" — that statement is about the *original* environment and is not true of
-this database. Two consequences: `SchemaContract.MinimumSchemaVersion` (34) is satisfied, so the API's
-own `db-verify` would pass here; and S0035 is a **single-script apply**, not the front of a queue.
+**Every migration in the repository is applied on QA, S0001 through S0036.** This is worth stating
+because `docs/PROJECT_STATUS.md` says S0030–S0034 "have not been run anywhere" — that statement is
+about the *original* environment and is not true of this database. The consequence that matters:
+`SchemaContract.MinimumSchemaVersion` is **36** (raised from 34 by the multiple-SEO-configuration
+work in `3dbc55c`) and it is satisfied, so the API's own `db-verify` would pass here and the deployed
+API cannot be running ahead of its schema.
 
-**What `npm run db:migrate` would actually do** — more than the one migration, which is worth knowing
-before running it:
+> **Correction, 2026-12-01.** This section previously recorded the database at **S0034** with
+> `S0035` pending, and that stale line was taken at face value during a later investigation into QA
+> latency — it produced a confident and wrong diagnosis (missing SEO columns causing 500s on
+> `/api/v1/public/page-meta`). The migration state above is now measured rather than remembered. The
+> lesson is worth keeping: a status file that is read as evidence has to carry the date it was
+> measured, which is why every row in this section now does.
 
-1. apply `S0035__payu_provider_default.sql`;
+**What `npm run db:migrate` would do now that nothing is pending** — still not nothing, which is the
+part worth keeping:
+
+1. apply **no migrations**, because there are none left to apply;
 2. **re-apply the four reference seeds** `R001_hyderabad_localities`, `R002_categories`,
    `R003_roles_permissions`, `R004_plans`, which DbUp re-runs on every migrate by design. They are
    idempotent — proved by repeated runs on 2026-10-21, and `R004_plans` updates only name, price and
    sort order, leaving `media_limits_confirmed` alone — but they are still **writes to the QA
-   database**, so a migrate is never a read-only operation.
+   database**, so a migrate is never a read-only operation, even with an empty queue.
+
+`--what-if` lists those seeds for exactly that reason: "no migrations pending" does not mean "nothing
+would run".
+
+**No migration and no seed was executed by the 2026-12-01 verification.** That is a property of the
+code, not a promise: `--what-if` returns from `MigrationRunner.Run` before both `PerformUpgrade`
+calls and before `ApplySeedFiles`, `ReportPending` only reads the journal and lists seed *filenames*,
+and there is no `EnsureDatabase` call anywhere in `backend/`, so it cannot create a database either.
 
 
 ## 6. VERIFIED
@@ -320,8 +338,9 @@ Two consequences worth keeping straight:
 
 **Awaiting the owner's approval (each is a write, or costs money):**
 
-1. **Apply `S0035`** — `npm run db:migrate`. One migration plus a re-run of the four idempotent
-   reference seeds (section 5). The guard verifies the target first and prints it.
+1. ~~**Apply `S0035`**~~ — **done.** Verified applied on 2026-12-01, along with `S0036`; nothing is
+   pending (section 5). A `npm run db:migrate` would now apply no migration and only re-run the four
+   idempotent reference seeds, so it is a write with nothing to gain and is **not** a next step.
 2. **Run `npm run db:check`** afterwards — 24 transactional checks that insert, assert and roll back.
    `subscription_smoke` now names the provider explicitly, so it passes either side of S0035;
    `payu_payment_verify` reads a real payment and will report none until one exists.
