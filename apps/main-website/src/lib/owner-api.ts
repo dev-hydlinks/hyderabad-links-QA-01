@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { readTokens } from "./session";
 import { API_BASE_URL } from "./api-base";
@@ -221,7 +222,19 @@ export const logoutSession = (refreshToken: string) =>
   send<void>("/api/v1/auth/owner/logout", { method: "POST", body: json({ refreshToken }) });
 
 // ---- signed-in owner
-export const getMe = () => authed<OwnerProfile>("/api/v1/me");
+/**
+ * The signed-in owner.
+ *
+ * `cache` is React's per-render memoisation, and it is load-bearing rather than tidy: /account is
+ * two nested layouts and both call this, so an authenticated page asked the API who you are twice
+ * on every render before the site had drawn anything.
+ *
+ * Next's own request memoisation used to collapse those, but a `fetch` carrying an `AbortSignal`
+ * opts out of it — and `send` now attaches one to bound the call. So the bound quietly turned one
+ * round trip into two. `cache` restores the dedupe at this level, where it does not depend on how
+ * the fetch underneath is configured.
+ */
+export const getMe = cache(() => authed<OwnerProfile>("/api/v1/me"));
 
 /**
  * The signed-in owner, or null when nobody is signed in.
@@ -232,12 +245,12 @@ export const getMe = () => authed<OwnerProfile>("/api/v1/me");
  * must render even when the API is down, so an unreachable API reads as "signed out" rather than
  * taking the whole page with it.
  */
-export async function getMeIfSignedIn(): Promise<OwnerProfile | null> {
+export const getMeIfSignedIn = cache(async function getMeIfSignedIn(): Promise<OwnerProfile | null> {
   const { access } = await readTokens();
   if (!access) return null;
   const result = await send<OwnerProfile>("/api/v1/me", {}, access);
   return result.ok ? result.data : null;
-}
+});
 
 /**
  * Reads the profile with a token passed in directly, for the moment just after sign-in when the

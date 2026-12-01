@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { json, send, type ApiResult } from "./api-call";
 import { readCustomerTokens } from "./customer-session";
@@ -88,12 +89,14 @@ export const updateCustomerProfile = (input: { name: string; email: string }) =>
  * bounce a logged-out visitor to the login screen. This answers the question instead of acting on
  * it, and never throws — a header must render even when the API is down.
  */
-export async function getCustomerIfSignedIn(): Promise<CustomerProfile | null> {
+/* Memoised per render for the same reason as getMeIfSignedIn: the header calls it on every
+   page, and a bounded fetch no longer gets Next's own request dedupe. */
+export const getCustomerIfSignedIn = cache(async function getCustomerIfSignedIn(): Promise<CustomerProfile | null> {
   const { access } = await readCustomerTokens();
   if (!access) return null;
   const result = await send<CustomerProfile>("/api/v1/customer", {}, access);
   return result.ok ? result.data : null;
-}
+});
 
 // ---- saved businesses
 const favouritePath = (target: { city: string; locality: string; slug: string }) =>

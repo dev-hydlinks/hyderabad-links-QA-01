@@ -144,6 +144,32 @@ migrations are applied **by hand** — see the runbook. Note also that both pend
 marked `approved-destructive`, and the production workflow's migrate job refuses those by design, so
 no automation would have applied them either.
 
+### Where the website functions run
+
+Both projects pin `"regions": ["bom1"]` in their own `vercel.json`. That is not a preference, it is
+the difference between a fast page and a slow one.
+
+Vercel was placing the functions in **`iad1` (Washington DC)** — visible in the `x-vercel-id`
+response header, whose middle field is the function region, and in the runtime logs, which also
+showed `sfo1`. It was never pinned, so it followed the account default. The API is in Azure
+**Central India**, so every server-to-server call this app makes — and the browser never calls the
+API directly, so that is all of them — crossed the planet and came back.
+
+The edge region (the first field of `x-vercel-id`) was already `bom1`; that only decides where the
+request lands, not where the server component runs.
+
+`bom1` is Mumbai, about 150km from Azure's Central India region. To check the current placement:
+
+```powershell
+curl -s -D- -o /dev/null https://hyderabad-links-qa-01-main-website.vercel.app/login | findstr /i x-vercel-id
+# x-vercel-id: bom1::bom1::...
+#              edge  function
+```
+
+Both fields should read `bom1`. If the second one drifts back to `iad1` or `sfo1`, the `vercel.json`
+is not being read — check that each project's Root Directory still points at its own app folder,
+because that is where Vercel looks for it.
+
 ### How the websites deploy
 
 Through Vercel's own GitHub integration, not through any workflow in this repository. Each project
