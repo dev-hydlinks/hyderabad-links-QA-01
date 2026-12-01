@@ -108,7 +108,31 @@ export async function getSegments(): Promise<Segment[]> {
 
 /** Returns null when the city does not exist. */
 export async function getLocalities(citySlug: string): Promise<Locality[] | null> {
-  return getJson<Locality[]>(`/api/v1/public/cities/${encodeURIComponent(citySlug)}/localities`, 300);
+  /* Swallows failures, for the same reason `getCategories` above does, and with more at stake.
+     This is a reference list: a form field's options, or a filter's choices. Nothing on a page
+     depends on it being present, and `null` is already what this returns for a city that does not
+     exist -- so every caller already handles it.
+
+     What it used to do instead was throw, and the throw was not contained. The listing editor
+     gathers nine requests in one `Promise.all`: eight return a result and this one rejected, so a
+     single rejection took the whole screen down with "This page could not be loaded" -- the
+     owner's own listing, hours, photos, links and questions had all loaded fine.
+
+     That is the path "Add your business" lands on. Press Start, the listing is created, the
+     redirect arrives at the editor, and the editor dies because a *public* taxonomy read was
+     briefly unavailable. On 2026-12-01 at 12:09 UTC this endpoint returned 500s from
+     `PublicDirectoryEndpoints.GetLocalities` with `SqlException: Execution Timeout Expired`, which
+     is exactly that.
+
+     `search/page.tsx` already wrapped this call in its own `.catch` for the same reason. One call
+     site patched is a hazard that is still live everywhere else; the fetcher is where it belongs.
+     That `.catch` is now redundant rather than wrong, and is left where it is. */
+  try {
+    return await getJson<Locality[]>(`/api/v1/public/cities/${encodeURIComponent(citySlug)}/localities`, 300);
+  } catch (error) {
+    console.error("Could not load the area list; continuing without it", error);
+    return null;
+  }
 }
 
 /**
