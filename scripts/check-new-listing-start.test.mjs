@@ -53,6 +53,10 @@ const form = readFileSync(
   join(root, "apps", "main-website", "src", "components", "ListingForm.tsx"),
   "utf8",
 );
+const actions = readFileSync(
+  join(root, "apps", "main-website", "src", "app", "account", "actions.ts"),
+  "utf8",
+);
 
 /** Comments explain the old behaviour at length; assertions must not read them. */
 const stripComments = (source) =>
@@ -203,5 +207,67 @@ test("the completion list does not call the area done before it is chosen", () =
     stripComments(editor),
     /\{ label: "area", done: filled\(shown\.localitySlug\) \}/,
     "the area is only done once the owner has chosen it",
+  );
+});
+
+// ---------------------------------------------------------------- the workflow is in the address
+
+test("Start opens the creation route, not the edit route", () => {
+  /* The sidebar marks the item whose href is the longest prefix of the path, and
+     /account/listings/123/edit has exactly one prefix in that list: /account/listings. So pressing
+     Start opened the editor and jumped the sidebar to My Listings, in the middle of creating
+     something. The nav was reading the URL correctly; the URL was describing the wrong workflow.
+
+     The behaviour of the rule itself is asserted properly in account-nav.test.mts against the real
+     function. What is pinned here is the redirect that puts the owner on the right path in the
+     first place -- the half that would regress silently, because the nav would still be right. */
+  assert.match(
+    stripComments(actions),
+    /\/account\/listings\/new\/\$\{result\.data\.id\}\?started=1/,
+    "Start must open /account/listings/new/{id}, or the sidebar jumps to My Listings",
+  );
+});
+
+test("the creation route renders the same editor rather than a copy of it", () => {
+  /* One editor, one set of forms, one place to fix any of them. A second implementation is how the
+     two drift until a bug is fixed in whichever one the reporter was not using. */
+  const page = readFileSync(
+    join(root, "apps", "main-website", "src", "app", "account", "listings", "new", "[id]", "page.tsx"),
+    "utf8",
+  );
+  assert.match(
+    page,
+    /export \{ default \} from "\.\.\/\.\.\/\[id\]\/edit\/page"/,
+    "the creation route must re-export the editor, not reimplement it",
+  );
+});
+
+test("submitting a draft for review ends on My Listings", () => {
+  /* The one navigation the creation workflow should make. A staged copy is excluded on purpose:
+     that is an edit to a listing already on the site, and its message says the public page has not
+     changed -- which the listings page does not say. */
+  const body = stripComments(actions);
+  assert.match(
+    body,
+    /if \(submitted && !isStagedCopy\) \{\s*redirect\("\/account\/listings\?submitted=1"\);/,
+    "a submitted draft must end on the listings page",
+  );
+});
+
+test("saving a draft navigates nowhere", () => {
+  /* saveListingAction returns state for an existing listing, so a save and a validation error both
+     leave the owner exactly where they were. If this ever grew a redirect, saving would throw the
+     owner out of the workflow mid-edit -- which is the complaint this whole change answers. */
+  const body = stripComments(actions);
+  const save = body.slice(body.indexOf("export async function saveListingAction"));
+  const end = save.indexOf("\nexport async function");
+  const inSave = save.slice(0, end === -1 ? save.length : end);
+
+  const redirects = [...inSave.matchAll(/redirect\(/g)].length;
+  assert.equal(
+    redirects,
+    2,
+    "saveListingAction should redirect in exactly two places: the create-from-blank path and a " +
+      "submitted draft. A third means an ordinary save navigates, which it must not",
   );
 });

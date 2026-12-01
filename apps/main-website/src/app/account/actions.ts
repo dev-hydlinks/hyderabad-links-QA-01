@@ -68,6 +68,18 @@ export async function saveListingAction(listingId: number | null, previous: List
         : `/account/listings/${result.data.id}/edit?created=1`,
     );
   }
+  /* Submitting a draft ends the creation workflow, so it ends on the listings page -- the same
+     place the create-from-blank path above goes, and where the "we will show it once approved"
+     banner already lives. Until now this returned a success message and left the owner sitting in
+     the editor of a listing they had just finished with.
+
+     A staged copy is deliberately excluded. That is an edit to a listing already on the site, and
+     its message says something the listings page does not: the public page has not changed and
+     stays as it is until the change is approved. Sending them away would lose that. */
+  if (submitted && !isStagedCopy) {
+    redirect("/account/listings?submitted=1");
+  }
+
   return { rev, values, success: true, message, fieldErrors: {} };
 }
 
@@ -116,7 +128,11 @@ export async function startNewListingAction(): Promise<void> {
   const result = await startNewListing();
   redirect(
     result.ok
-      ? `/account/listings/${result.data.id}/edit?started=1`
+      /* The creation workflow has an address of its own. The editor is the same screen either way,
+         but under /account/listings/new the sidebar marks Add New Listing rather than My Listings
+         -- which is what pressing Start was doing before, because the editor's old path had
+         /account/listings as its only prefix in that list. */
+      ? `/account/listings/new/${result.data.id}?started=1`
       : `/account/listings?error=${encodeURIComponent(result.message)}`,
   );
 }

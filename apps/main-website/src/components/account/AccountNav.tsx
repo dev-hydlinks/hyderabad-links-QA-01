@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { activeNavHref } from "@/lib/account-nav";
 
 /**
  * The business owner's dashboard navigation, in both of its forms: a fixed sidebar on a wide screen
@@ -110,19 +111,11 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-/**
- * Which item is highlighted: the one whose href is the longest prefix of the current path.
- * "Add New Listing" and "My Listings" would otherwise both match /account/listings/new.
- */
-function activeHref(pathname: string): string | null {
-  const matches = NAV_ITEMS.filter(
-    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
-  ).sort((a, b) => b.href.length - a.href.length);
-  return matches[0]?.href ?? null;
-}
+/** The hrefs alone, for the matching rule — which lives in lib so it can be tested. */
+const NAV_HREFS = NAV_ITEMS.map((item) => item.href);
 
 function NavList({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
-  const active = activeHref(pathname);
+  const active = activeNavHref(pathname, NAV_HREFS);
   return (
     <ul className="grid gap-1">
       {NAV_ITEMS.map((item) => {
