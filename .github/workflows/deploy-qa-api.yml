@@ -44,9 +44,38 @@ jobs:
           name: qa-api-package
           path: ./publish/
 
+  # The gate this workflow was missing.
+  #
+  # A push to this branch that touches `backend/**` deploys straight to QA, and the four `ci-*.yml`
+  # workflows only trigger on `main` -- which does not exist on the QA remote. So until this job
+  # existed, QA deployments ran with no test having been executed anywhere, ever.
+  #
+  # It needs no secret and no database, and that is not an accident: the .NET suite is hermetic by
+  # design (`TestEnvironment.cs` sets a deliberately unusable connection string in a module
+  # initializer, so nothing connects). Anything that needs real rows lives in
+  # `database/sqlserver/checks/` and is run by hand against a chosen target. That property is what
+  # makes this gate free to add -- see the note in CLAUDE.md on the .NET integration tests.
+  #
+  # It runs in parallel with `build`, so it costs the longer of the two rather than their sum.
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout QA repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.x"
+
+      - name: Test
+        run: dotnet test backend/BusinessDirectory.sln --configuration Release
+
   deploy:
     runs-on: ubuntu-latest
-    needs: build
+    # Both must pass: a build that compiles but fails its tests must not reach QA.
+    needs: [build, test]
 
     permissions:
       contents: read

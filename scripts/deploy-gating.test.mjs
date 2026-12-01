@@ -133,3 +133,46 @@ test("the schema contract and the verification command exist where the workflow 
     "SchemaContract no longer declares MinimumSchemaVersion as a plain constant",
   );
 });
+
+// ------------------------------------------------------------------ the QA deployment workflow
+const QA_DEPLOY_WORKFLOW = ".github/workflows/deploy-qa-api.yml";
+
+test("the QA deploy job is gated on the test job", () => {
+  /*
+   * This workflow deploys to QA on every push to the checkpoint branch that touches `backend/**`,
+   * and the `ci-*.yml` workflows trigger on `main`, which does not exist on the QA remote. The test
+   * job is therefore the only thing standing between a push and a QA deployment. Removing it, or
+   * dropping it from the deploy job's `needs`, puts the repository back to deploying untested code
+   * without anybody noticing -- so both halves are pinned here, not just the job's existence.
+   */
+  const workflow = read(QA_DEPLOY_WORKFLOW);
+
+  assert.match(workflow, /^\s{2}test:$/m, "the QA deploy workflow has no test job");
+  assert.match(
+    workflow,
+    /run: dotnet test backend\/BusinessDirectory\.sln/,
+    "the QA test job no longer runs the .NET solution's tests",
+  );
+  assert.ok(
+    workflow.includes("needs: [build, test]"),
+    "the QA deploy job is no longer gated on both build and test",
+  );
+});
+
+test("the QA deploy workflow still applies no migrations and takes no connection string", () => {
+  /*
+   * The QA database lives on a shared host alongside the production catalogue, so automating a
+   * migration from a runner is exactly the thing not to do here. This pins the absence: adding a
+   * migrate step, or a connection string for one to use, should fail loudly rather than arrive as a
+   * convenience. Schema drift on QA is caught by running `db-verify` or `--what-if` deliberately
+   * against a target someone chose.
+   */
+  const workflow = read(QA_DEPLOY_WORKFLOW);
+
+  assert.ok(!/--\s*migrate/.test(workflow), "the QA deploy workflow runs the migrate verb");
+  assert.ok(
+    !workflow.includes("ConnectionStrings__Default"),
+    "the QA deploy workflow takes a database connection string",
+  );
+  assert.ok(!workflow.includes("npm run db:"), "the QA deploy workflow routes a database command through npm");
+});
