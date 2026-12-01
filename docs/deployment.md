@@ -1,269 +1,345 @@
-# Deployment plan (nothing is provisioned yet)
+# QA deployment guide
 
-- Four independent Azure App Services: main, admin, super-admin, API. They may share one App Service *plan* (the paid compute)
-  at first to save cost; each still deploys independently.
-- Separate staging and production resource groups and databases.
-- **Azure SQL Database** (decision D41). Two things are decided when the database is created and
-  cannot be changed afterwards, so they have to be right first time:
-  - **Collation** must be case-insensitive — `SQL_Latin1_General_CP1_CI_AS`, which is what the local
-    container uses. Every query assumes it, with explicit `COLLATE` clauses where a check needs case
-    or binary comparison.
-  - **Full-text search** must be available on the chosen tier. It is supported on Azure SQL Database;
-    semantic search is not, and is not used.
-  The API's `ConnectionStrings__Default` is a Key Vault reference and keeps `Encrypt=True`. It must
-  **not** carry `TrustServerCertificate=True`, which exists locally only for the container's
-  self-signed certificate. Migrations run as a gated deployment step
-  (`dotnet run --project backend/BusinessDirectory.Api -- migrate`), never from the running API, and
-  the runner never creates the database. Nothing here has yet been pointed at a real Azure SQL
-  database: that is untested.
-- GitHub Actions: one CI workflow per deployable with path filters, and one deploy workflow for the
-  API (`.github/workflows/main_hyderabad-links-api.yml`): build and publish, then **migrate**, then
-  deploy to App Service over OIDC with no stored password. The three websites are built by Vercel
-  from the same repository and have no workflow here.
+What is deployed today, where it lives, and what happens when you push.
 
-  **The migrate job is written and switched off**, so today the API still ships without its
-  migrations being applied. Three things switch it on, and all three are deliberate:
-    1. A GitHub **environment** named `production-database`. Add required reviewers to it — that is
-       what makes this the gated step, and the approval prompt is where someone reads the list of
-       pending migrations the job prints before it applies anything.
-    2. The secret `DATABASE_CONNECTION_STRING` **on that environment**. It needs rights to create
-       and alter this project's objects, which the API's own login neither needs nor should have.
-    3. The repository variable `RUN_MIGRATIONS` set to `true`.
+- Operational procedures — applying migrations, schema verification, troubleshooting — are in
+  [`deployment-runbook.md`](deployment-runbook.md).
+- Completed rollouts and replaced integrations are in [`history/`](history/).
 
-  Schema first, code second: the migrations are forward-only and additive, so the running (old)
-  code is unaffected by a schema ahead of it, while new code against an old schema is not. A failed
-  migration stops the deployment. `migrate --what-if` lists what would be applied and changes
-  nothing, which is also the safe way to check this by hand.
+Everything below was verified by read-only inspection of the QA subscription, the QA Vercel
+projects, the live endpoints and `.github/workflows`. Anything not verified says so.
 
-  **That rule holds only while a migration is additive, and `S0029` is not.** It changes
-  `listing_entitlements.link_limit` from a number to NULL, and the API build before it reads that
-  column with `GetInt32`, which throws on a NULL — so applying `S0029` under the old API breaks the
-  owner's links screen. See "Deploying S0029" below for the one case where the order is reversed.
+---
 
-  **Untested.** The database is on shared hosting rather than Azure SQL and may only accept
-  allow-listed addresses, which a GitHub-hosted runner does not have. If that is how it is
-  configured, this needs a self-hosted runner or an allow-list entry, and "Applying a migration by
-  hand" below stays the fallback — not `npm run db:migrate`, which the database target guard
-  refuses for any production server.
-- App Service settings: HTTPS Only on; `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` on the API; Key Vault references for secrets;
-  health check path `/health/live` (API) and `/health` (websites); `APP_ENV` = STAGING or PRODUCTION on each website.
-- **Storage for listing media** (needed the moment photos go live). `Media__Provider` picks the service; with nothing
-  configured the API refuses uploads with 503 and never records a row for a file it did not store. Either way the files are
-  public listing photos, served straight to the browser rather than through the API (decision D33).
+## ⚠️ A push to the QA branch is a deployment
 
-  **Cloudflare R2** (`Media__Provider=r2`). Settings on the API: `Media__R2AccountId`, `Media__R2AccessKeyId` and
-  `Media__R2SecretAccessKey` (the last two are secrets, so Key Vault references), `Media__BucketName` (default
-  `listing-media`) and `Media__PublicBaseUrl`, which is **required** here. Four things are done once in the Cloudflare
-  dashboard, and the API deliberately does none of them:
-    1. Create the bucket. R2 gives a new bucket no public hostname, so one created automatically would accept uploads and
-       serve nothing — and a typo in the name would quietly make a second bucket.
-    2. Give it a public address: either a custom domain (`media.hyderabadlinks.com`, the right answer for production) or
-       its `r2.dev` development subdomain. That address is `Media__PublicBaseUrl`, and it cannot be derived from the
-       account id, which is why it is a setting rather than a default.
-    3. Create an R2 API token with **Object Read & Write** on that bucket — not account-wide, and not Admin. Its S3
-       credentials are the access key id and secret above.
-    4. Set the bucket's CORS policy only if a browser will ever upload directly. Today it will not: every upload goes
-       through the API, server to server.
+`deploy-qa-api.yml` triggers on **every push to `checkpoint/db-target-guard-enforcement` that
+touches `backend/**`**. There is no CI gate in front of it: the four `ci-*.yml` workflows run only
+on pull requests and on pushes to `main`.
 
-  The API checks all of this on boot by listing one object, and logs what is wrong if it cannot.
+Both Vercel projects have their **Production Branch set to that same branch**, so the same push also
+builds and promotes both websites to production.
 
-  **Azure Blob Storage** (`Media__Provider=azure`, or just a connection string and no provider line) remains supported. One
-  Storage Account per environment with a blob container (default name `listing-media`). The API creates the container on
-  startup, but can only make it public-read if the account has **"Allow Blob public access" enabled**. Settings:
-  `Media__BlobConnectionString` (a secret, so a Key Vault reference), `Media__ContainerName`, and optionally
-  `Media__PublicBaseUrl` when a CDN or custom domain fronts it.
-- **Owner sign-in by SMS (MSG91)** — `MSG91__AuthKey` and `MSG91__TemplateId` on the API, both
-  secrets, so Key Vault references. **Nothing else about the site needs them, and nobody can sign in
-  without them:** OTP is the only owner login, so an unset or wrong key means every attempt fails.
-  The API writes a startup warning rather than refusing to start, because search, categories and
-  every listing page work without SMS.
-  - **Verify them in one step, before trusting them:**
-    ```powershell
-    dotnet run --project backend/BusinessDirectory.Api -- sms-test --phone +91XXXXXXXXXX
-    ```
-    It sends one real code through the same sender the API uses and prints what MSG91 said,
-    including MSG91's own refusal when there is one. It costs money, it never prints the code, and it
-    stores no challenge — it tests delivery, not sign-in.
-  - **Accepted is not delivered.** The sender passes the code as the `otp` query parameter *and* as
-    `Param2`. If the DLT-approved template names its variable something else, MSG91 answers
-    `{"type":"success"}` and the SMS arrives with an empty code in it. That is the one failure the
-    API cannot detect, so the first real send has to be read on a real phone.
-  - A send that fails answers **503** and **deletes the challenge**, so a provider outage does not
-    burn the caller's five-codes-an-hour allowance on codes that never arrived.
-- **Payments for the Verified plan** (needed the moment the ₹399 plan goes on sale). Settings on the
-  API: `Payments__Provider=payu`, `Payments__MerchantKey`, `Payments__MerchantSalt`,
-  `Payments__CallbackBaseUrl` and `Payments__ReturnBaseUrl` — the last two are secrets, so Key Vault references. `Payments__PlanSlug`
-  and `Payments__PeriodMonths` default to `verified` and `12`; the price itself is read from the
-  `plans` table on every request and is never configuration.
-  - With no provider set the subscription endpoints answer **503** and write nothing. A key id
-    without its secret counts as unconfigured, deliberately: a checkout that opens and cannot then
-    be verified ends with a customer charged and no subscription.
-  - The **server-to-server callback** must be registered in PayU's dashboard against
-    `POST https://<api-host>/api/v1/webhooks/payu`. It needs no separate secret: PayU hashes it
-    with the same merchant salt. Without it, a customer who closes the tab mid-payment
-    is charged and their listing stays Free — the browser's return trip is not a reliable messenger.
-  - Use PayU's **test credentials** with `Payments__Environment=test` in staging. Staging and
-    production must not share one PayU account: a callback from either would reach whichever
-    endpoint is registered, and the
-    other environment's database has no record of that order.
-  - **The live environment is refused until it is approved.** PayU does not mark its credentials as
-    test or live, so the environment is an explicit setting and ignored unless `Payments__LiveModeApproved=true` is
-    also set; until then payments answer 503 exactly as if nothing were configured, and the API says
-    so on boot. The flag is permission, not a mode switch: with it on, a test key is still a test
-    key, so switching back to test mode needs no second change. Set it on the day live payments are
-    approved — the cost of forgetting is a lost sale, and the cost of not having it is real money
-    taken through a flow nobody signed off.
-  - Nothing in this repository has taken a real payment. The first one to go through should be
-    checked against `subscriptions` and `subscription_payments` before the plan is advertised.
-- No paid resource is created without an itemised cost estimate and explicit approval.
+**One `git push` can therefore deploy three things at once**, untested, with no approval step:
+
+| | |
+|---|---|
+| `hyderabad-links-qa-api-01` | Azure App Service, Production slot |
+| `hyderabad-links-qa-01-main-website` | Vercel, **production** |
+| `hyderabad-links-qa-01-staff-website` | Vercel, **production** |
+
+A commit is cheap. A push is not. Treat pushing as a deployment action, and run `npm run verify`
+first, because nothing else will.
+
+---
+
+## A. Current QA architecture
+
+```
+browser
+   |
+   |-- hyderabad-links-qa-01-main-website   (Vercel)  public site, /my, /account
+   |-- hyderabad-links-qa-01-staff-website  (Vercel)  /login, /admin, /super-admin
+                      |
+                      |  server-to-server, never from the browser
+                      v
+          hyderabad-links-qa-api-01   (Azure App Service, Central India)
+                      |
+          +-----------+------------------------+
+          |                                    |
+          v                                    v
+   SQL Server                      VNet -> NAT -> static public IP
+   198.38.93.235,1433                        |
+   hyderab3_qa2_hl_db                        v
+                                      HYONWEB SMS gateway
+```
+
+**Verified state**
+
+| Component | What it is |
+|---|---|
+| QA main website | Vercel project `hyderabad-links-qa-01-main-website`, root dir `apps/main-website` |
+| QA staff website | Vercel project `hyderabad-links-qa-01-staff-website`, root dir `apps/staff-website` |
+| QA API | Azure App Service `hyderabad-links-qa-api-01`, Central India, **Running**, HTTPS Only |
+| QA database | **SQL Server on shared hosting** at `198.38.93.235,1433`, catalogue `hyderab3_qa2_hl_db` |
+| SMS provider | **HYONWEB** (`Sms__Provider` is set on the API) |
+| Outbound SMS path | App Service → VNet subnet → NAT gateway → static public IP |
+
+**Planned, not built.** These appear in older plans and are *not* the QA setup:
+
+- **Azure SQL Database** (decision D41) is the intended production database. QA does not use it. The
+  collation and full-text requirements below apply when that move happens, not today.
+- **Key Vault references** for secrets. QA holds its secrets directly in App Service settings.
+- Four separate App Services (one per website). The websites are on Vercel, and admin and
+  super-admin are one app, not two.
+
+When Azure SQL is created, two things are fixed at creation and cannot be changed afterwards:
+collation must be `SQL_Latin1_General_CP1_CI_AS` (every query assumes case-insensitive), and the
+tier must support full-text search (`S0008` needs it; semantic search is not used).
+
+---
+
+## B. QA Azure resources
+
+Resource group **`hyderabad-links-qa-rg`**, subscription `1aac81fb-…`, all in `centralindia`:
+
+| Resource | Type | Role |
+|---|---|---|
+| `hyderabad-links-qa-api-01` | App Service | The API |
+| `ASP-hyderabadlinksqarg-9531` | App Service Plan | Compute for the above |
+| `hyderabad-links-qa-vnet` | Virtual network | Holds subnet `appservice-integration`, which the API is integrated into |
+| `hyderabad-links-qa-nat` | NAT gateway | Attached to that subnet; gives it one fixed outbound address |
+| `hyderabad-links-qa-sms-ip` | Public IP | That address — what the SMS gateway allow-lists |
+
+Those last three exist for one reason: **HYONWEB needs outbound SMS traffic to come from a known
+address.** An App Service without VNet integration has no stable egress IP, so the gateway could not
+allow-list it. The chain is what makes the IP stable.
+
+The address itself is deliberately not written down here, because this repository is **public**. Read
+it from Azure when the gateway needs it:
+
+```powershell
+azqa network public-ip show -g hyderabad-links-qa-rg -n hyderabad-links-qa-sms-ip --query ipAddress -o tsv
+```
+
+Use the `azqa` helper, never plain `az`, so the QA subscription is the one that answers.
+
+---
+
+## C. Deployment workflow
+
+Six workflows exist. Only one deploys QA.
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| **`deploy-qa-api.yml`** | push to `checkpoint/db-target-guard-enforcement` touching `backend/**` or itself; or manual | **Deploys the QA API.** The only QA deployment workflow |
+| `main_hyderabad-links-api.yml` | push to `main` touching `backend/**` or `database/sqlserver/**`; or manual | Production API: build → optional migrate → deploy. **Not used by QA** |
+| `ci-api.yml` | pull request; push to `main` | Build and test. Deploys nothing |
+| `ci-database.yml` | pull request; push to `main` | Migration guard and script tests |
+| `ci-main-website.yml` | pull request; push to `main` | Typecheck and build |
+| `ci-staff-website.yml` | pull request; push to `main` | Typecheck and build |
+
+### What `deploy-qa-api.yml` does
+
+Two jobs, `build` then `deploy`:
+
+1. `actions/checkout@v4`, `actions/setup-dotnet@v4` with `dotnet-version: "10.x"`
+2. `dotnet restore` → `dotnet build --configuration Release` → `dotnet publish` to `./publish`
+3. Upload that as artifact `qa-api-package`
+4. `deploy` downloads it and runs `azure/webapps-deploy@v3` against app `hyderabad-links-qa-api-01`,
+   slot `Production`, authenticating with the `AZURE_WEBAPP_PUBLISH_PROFILE_QA` secret
+
+Concurrency group `deploy-hyderabad-links-qa-api` with `cancel-in-progress: false`, so two pushes
+queue rather than race.
+
+**It runs no tests.** `dotnet build` failing is the only thing that stops it.
+
+**Success and failure.** The workflow is green when the publish and the App Service deployment both
+return success. That means *the code shipped* — not that it works. Check the API itself afterwards
+(section F), and expect `[Previous Container]` lines in the logs for a minute or so while the
+container swaps; a probe during that window can answer for the old build.
+
+**Migrations are not part of it.** There is no migrate step in `deploy-qa-api.yml` at all. QA
+migrations are applied **by hand** — see the runbook. Note also that both pending migrations were
+marked `approved-destructive`, and the production workflow's migrate job refuses those by design, so
+no automation would have applied them either.
+
+### How the websites deploy
+
+Through Vercel's own GitHub integration, not through any workflow in this repository. Each project
+is linked to `dev-hydlinks/hyderabad-links-QA-01` with **Production Branch =
+`checkpoint/db-target-guard-enforcement`**. A push to that branch builds both projects and promotes
+them to production.
+
+`vercel redeploy <url>` rebuilds an existing deployment without a push, which is the way to pick up
+an environment-variable change.
+
+---
+
+## D. QA configuration
+
+**Names only. No value, secret or connection string belongs in this file or any other file here.**
+
+### API — Azure App Service settings
+
+These 20 names are set on `hyderabad-links-qa-api-01` today. Double underscore is .NET's separator
+for a nested key: `Sms__Provider` is `Sms:Provider`.
+
+| Setting | Kind | Notes |
+|---|---|---|
+| `ConnectionStrings__Default` | **secret**, required | The QA database |
+| `Auth__JwtSigningKey` | **secret**, required | Token signing |
+| `Auth__OtpEncryptionKey` | **secret**, required | OTP at rest |
+| `Auth__OtpHmacKey` | **secret**, required | OTP lookup |
+| `Auth__TotpEncryptionKey` | **secret**, required | Staff MFA secrets |
+| `Sms__Provider` | required | `console` prints the code and sends nothing; `hyonweb` sends real messages |
+| `Hyonweb__Username` | required for sending | Account username |
+| `Hyonweb__ApiKey` | **secret**, required for sending | |
+| `Hyonweb__SenderId` | required for sending | The DLT-registered header |
+| `Hyonweb__TemplateId` | required for sending | The DLT template id |
+| `Hyonweb__MessageTemplate` | optional | Must match the approved template exactly; unset falls back to `HyonwebSmsSender.DefaultMessageTemplate` |
+| `Payments__Provider` | required for payments | `payu` |
+| `Payments__Environment` | required for payments | `test` in QA |
+| `Payments__MerchantKey` | **secret** | |
+| `Payments__MerchantSalt` | **secret** | |
+| `Payments__CallbackBaseUrl` | required for payments | Base for the server-to-server callback |
+| `Payments__ReturnBaseUrl` | required for payments | Where the browser comes back to |
+| `OpenApi__Enabled` | optional | Serves `/openapi/v1.json`; on in Development by default |
+| `WEBSITE_RUN_FROM_PACKAGE` | platform | Set by the deployment |
+| `WEBSITE_HTTPLOGGING_RETENTION_DAYS` | platform | |
+
+**Not set, deliberately:**
+
+- `Media__*` — media storage is unconfigured, so uploads answer **503** and no row is written for a
+  file that was never stored. That is the correct QA state.
+- `Payments__LiveModeApproved` — without it, live mode is refused even if `Payments__Environment`
+  says otherwise. Never set it in QA.
+- `Hosting:TrustForwardedHeaders` — **not needed.** It defaults to true outside Development
+  (`ClientIpForwarding.ShouldTrust`), so the API already reads the caller's real address and the
+  per-IP OTP, enquiry and report limits work. Older notes said to set
+  `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`; that is optional, and the code handles either route.
+
+### Websites — Vercel environment variables
+
+| Project | Variable | Scope today | Kind |
+|---|---|---|---|
+| main-website | `API_BASE_URL` | Production, Preview, Development | required |
+| main-website | `REVALIDATE_TOKEN` | Production | **secret**, required |
+| staff-website | `API_BASE_URL` | Production | required |
+| staff-website | `MAIN_SITE_URL` | Production | required |
+| staff-website | `REVALIDATE_TOKEN` | Production | **secret**, required |
+
+`REVALIDATE_TOKEN` must be the **same value** on both projects and match the API side, or the staff
+site's save-then-refresh call is rejected and public pages go stale until their timer expires.
+
+**`APP_ENV` is not set on either project, and only the staff site reads it.** It is consumed at
+`AdminChrome.tsx` and `SuperAdminChrome.tsx`, both `process.env.APP_ENV ?? "LOCAL"`, and shown as the
+environment badge next to "Admin" / "Super Admin". Unset, the deployed staff site therefore labels
+itself **LOCAL**. Setting `APP_ENV=QA` on the staff project's Production scope fixes the badge.
+
+The main website does **not** read `APP_ENV` any more. It previously used it to decide whether to
+show a local-development SMS notice on the login page; that notice has been removed, so the login
+screen no longer depends on this variable at all.
+
+### Media storage, when it is configured
+
+Unconfigured is correct for QA. When photos are needed, `Media:Provider` chooses the service and the
+files are public listing photos served straight to the browser, not through the API (decision D33).
+
+**Cloudflare R2** (`Media__Provider=r2`): `Media__R2AccountId`, `Media__R2AccessKeyId` and
+`Media__R2SecretAccessKey` (the last two **secret**), `Media__BucketName` (default `listing-media`)
+and `Media__PublicBaseUrl`, which is **required** here. Four things are done once in the Cloudflare
+dashboard, and the API deliberately does none of them:
+
+1. **Create the bucket.** R2 gives a new bucket no public hostname, so one created automatically
+   would accept uploads and serve nothing — and a typo in the name would quietly make a second one.
+2. **Give it a public address** — a custom domain, or its `r2.dev` development subdomain. That
+   address is `Media__PublicBaseUrl`, and it cannot be derived from the account id, which is why it
+   is a setting rather than a default.
+3. **Create an R2 API token** with **Object Read & Write** on that bucket — not account-wide, not
+   Admin. Its S3 credentials are the access key id and secret above.
+4. **Set the bucket's CORS policy** only if a browser will ever upload directly. Today it will not:
+   every upload goes through the API, server to server.
+
+The API checks all of this on boot by listing one object, and logs what is wrong if it cannot.
+
+**Azure Blob Storage** (`Media__Provider=azure`) remains supported: one storage account per
+environment with a container (default `listing-media`). The API creates the container on startup but
+can only make it public-read if the account has "Allow Blob public access" enabled. Settings:
+`Media__BlobConnectionString` (**secret**), `Media__ContainerName`, and optionally
+`Media__PublicBaseUrl` when a CDN or custom domain fronts it.
+
+---
+
+## E. SMS — HYONWEB
+
+HYONWEB replaced MSG91. Nothing in the code refers to MSG91 any more; the old integration notes are
+in [`history/msg91-integration.md`](history/msg91-integration.md).
+
+- **Adapter:** `backend/BusinessDirectory.Api/Auth/HyonwebSmsSender.cs`
+- **Provider switch:** `Sms:Provider` — `console` (prints to the API console, sends nothing) or
+  `hyonweb` (real messages, real money)
+- **Settings:** `Hyonweb:Username`, `Hyonweb:ApiKey`, `Hyonweb:SenderId`, `Hyonweb:TemplateId`,
+  `Hyonweb:MessageTemplate`
+- **Egress:** through the NAT gateway's static IP, so the gateway can allow-list QA
+
+### Three ways this fails silently, and what they look like
+
+1. **The message text must match the DLT-approved template exactly** — down to a word or a full
+   stop. The operator compares them and drops anything that differs **while the gateway still
+   answers HTTP 200 with a campaign id**. Unset, `Hyonweb:MessageTemplate` falls back to
+   `HyonwebSmsSender.DefaultMessageTemplate`, which is the approved wording. Three things in it are
+   deliberate and must not be tidied: the newline before the sender name, the apostrophe in
+   "don't", and the URL.
+2. **A wrong or missing `SenderId`** is accepted by the gateway and dropped by the operator. The
+   startup warning names whichever of the four credentials is missing.
+3. **Success is a campaign id**, not the absence of the word "Error". The adapter requires `campid`
+   in the response, because a false success leaves somebody waiting for a code that never comes.
+
+A send that fails answers **503** and deletes the challenge, so an outage does not burn the caller's
+allowance on codes that never arrived.
+
+### Testing delivery
+
+> **Do not run this without explicit authorization.** It sends a **real SMS** to a real phone
+> through a paid gateway. It never prints the code, and it stores no challenge — it tests delivery,
+> not sign-in.
+
+```powershell
+dotnet run --project backend/BusinessDirectory.Api -- sms-test --phone +91XXXXXXXXXX
+```
+
+Delivery has never been proven on this project. Proving it needs the four credentials, confirmation
+that the template text matches the portal character for character, and one approved run — which is
+also the only way to settle whether the gateway wants `91XXXXXXXXXX` or a bare 10-digit number,
+since `smslogin.co` publishes no documentation for `v3/api.php`.
+
+---
+
+## F. Health checks
+
+The API and the websites answer on different paths. Verified by request:
+
+| Target | Path | Verified |
+|---|---|---|
+| API | `/health/live` | **200** — process is up |
+| API | `/health/ready` | **200** — dependencies answer |
+| API | `/health` | **404** — not a path on the API |
+| main website | `/health` | **200** |
+| staff website | `/health` | **200** |
+
+Use `/health/live` as the App Service health-check path. `/health` on the API is the wrong one and
+would mark a healthy app unhealthy.
+
+A quick post-deployment check, which touches nothing:
+
+```powershell
+curl -s -o /dev/null -w "%{http_code}`n" https://<api-host>/health/ready
+curl -s -o /dev/null -w "%{http_code}`n" https://hyderabad-links-qa-01-main-website.vercel.app/health
+```
+
+---
 
 ## Applying a migration by hand
 
-The `migrate` job above is the normal route. Two cases still need a person: the job declined a
-non-additive migration (it says so and succeeds deliberately), or it cannot reach the database at
-all — see "Untested" above.
+Moved, not removed: the procedure is
+[`deployment-runbook.md` → Applying a migration by hand](deployment-runbook.md#applying-a-migration-by-hand),
+together with schema verification and the rollback notes.
 
-**Not through `npm run db:migrate`.** Every `db:` script runs `scripts/check-db-target.mjs` before
-anything is spawned, and that guard refuses any server on its production list outright; no flag
-turns it off. That is deliberate, and it is why a stale connection string can no longer apply a
-migration to production by accident. It also means the guarded scripts are not the route for a
-migration you *do* intend to apply there.
+This heading is kept here because `.github/workflows/main_hyderabad-links-api.yml` points at it by
+name — twice in comments and twice in output the migrate job prints when it declines a destructive
+migration. An operator sent here by that message finds the pointer rather than a dead end.
 
-The supported route is the same command the `migrate` job runs, with the connection string supplied
-for that one command and taken away again:
+---
 
-```powershell
-# This session only. Never in appsettings, user-secrets or a shell profile: a connection string
-# that outlives the command is the thing the target guard exists to catch.
-$env:ConnectionStrings__Default = '<the production connection string>'
+## G. Before the next push
 
-# Reads the journal and changes nothing. Read it before running the line below.
-dotnet run --project backend/BusinessDirectory.Api --no-launch-profile -- migrate --what-if
+1. `npm run verify` — nothing in CI will run it for this branch.
+2. Check `git status` and make sure `global.json` is **not** staged. Its working copy carries a
+   machine-specific SDK path, and this repository is public.
+3. If the change touches `backend/**`, know that the push deploys the API.
+4. If it needs a schema change, apply the migration **first** — see the runbook.
+5. Say out loud which of the three deployables this push will deploy. If that list is a surprise,
+   stop.
 
-dotnet run --project backend/BusinessDirectory.Api --no-launch-profile -- migrate
-
-Remove-Item Env:\ConnectionStrings__Default
-```
-
-`migrate` is the one database verb with no local-target check of its own, because this procedure and
-the deploy job both need it (`db-reset`, `db-repair` and `seed-dev` refuse without the flag the
-wrapper adds — see `Data/LocalOnlyCommands.cs`). So it is written out in full here rather than
-wrapped in a convenience script, because a convenience script is a thing that gets run by mistake.
-
-## The schema contract
-
-The API declares the database schema it needs, and a command can check a database against that
-declaration. **Phase 1: the declaration and the check exist, and nothing gates the deployment on
-them yet.** Wiring it into the pipeline is Phase 2, and that needs a read-only database credential
-which does not exist today.
-
-### What is declared, and where
-
-`SchemaContract.MinimumSchemaVersion`, in `backend/BusinessDirectory.Api/Data/SchemaContract.cs`.
-
-Read it as **the oldest schema this build can run against**, not the newest migration in the
-repository. The two are different numbers, and keeping them apart is the whole point:
-
-- A build written to tolerate the schema **both before and after** a migration declares the
-  **lower** number. That is what lets the API ship first and the migration follow, which is the
-  order "Deploying S0029" below sets out.
-- A build that reads a column which does not exist yet declares the **higher** number, and the
-  check refuses to call the database ready for it.
-
-A migration above the minimum that the build genuinely does not need goes in
-`SchemaContract.ToleratedAbove` with the reason it is not needed. That list is empty today.
-
-It lives in C# rather than in a data file or a repository variable because it ships with the
-artifact, it is reviewed in the same diff as the code that creates the requirement, and it is
-visible to the tests that keep it honest.
-
-### Checking a database against it
-
-```powershell
-dotnet run --project backend/BusinessDirectory.Api --no-launch-profile -- db-verify
-```
-
-Read-only: it reads `dbo.SchemaVersions` and the filenames in `database/sqlserver/migrations`, and
-writes nothing. It prints the catalogue, never the server or the login.
-
-| Exit code | Meaning |
-|---|---|
-| 0 | every migration at or below the declared minimum is recorded as applied |
-| 1 | the journal was read, and a required migration is missing — each one is named |
-| 2 | it could not tell: no connection string, no journal table, an unreadable migration filename, or a SQL error |
-
-**1 and 2 are both failures.** "I could not establish this" must never read as "it is fine", which
-is why there is no exit code meaning "probably".
-
-**It is a set check, not a comparison of highest numbers.** Every migration at or below the minimum
-has to be present. A journal holding S0030 to S0033 but not S0034 is a partial application and
-fails, and so does one with a gap in the middle — which DbUp can produce if a lower-numbered script
-is added after a higher one has already run.
-
-### Why verification is not the migration job
-
-`migrate` reports what it applied. `db-verify` reports what the database holds. Those are different
-claims, and only the second one can gate anything safely:
-
-- A `migrate` job that was **skipped** (`RUN_MIGRATIONS` unset) applied nothing and proves nothing.
-- A `migrate` job that **declined** a destructive migration succeeded deliberately, having applied
-  nothing. Also not proof.
-- A `migrate` job that **succeeded** proves it applied what it was willing to apply, which is not
-  the same as the schema this build needs being present.
-
-### Keeping the declaration from going stale
-
-`SchemaContractTests` fails when a migration exists that is neither at or below the minimum nor
-listed in `ToleratedAbove`. Adding `S0035` therefore turns the build red until somebody either
-raises the minimum or writes down why the API does not need it. Those tests cannot check that the
-declaration is *true* — only that the decision was made rather than forgotten.
-
-`.github/workflows/ci-api.yml` also triggers on `database/sqlserver/migrations/**` for this reason:
-otherwise a pull request that only added a migration would not run the test whose job is to notice
-it.
-
-### What Phase 2 would add
-
-A `verify-schema` job running `db-verify`, with `deploy` gated on that job succeeding instead of on
-the `migrate` job's result. It needs a read-only login holding `SELECT` on `dbo.SchemaVersions` —
-not the migration credential — and an environment without required reviewers, or every deployment
-would stop for an approval. It fails closed, so if a GitHub runner cannot reach the database, which
-is the open question under "Untested" above, every deployment is blocked until that is resolved.
-
-## Deploying S0029 (Verified limits and unlimited links)
-
-`S0029__verified_limits_and_unlimited_links.sql` is the first migration in this project that is not
-additive, and the API, the migration and the three Vercel websites all deploy independently. So the
-order matters — but **ordering alone is not the plan**, because there is no order in which all four
-are consistent at once. Each side is built to tolerate the other's previous version, and the order
-below only shortens the window:
-
-| Step | What it is | Why it is safe |
-|---|---|---|
-| 1 | **Deploy the API** | It reads `link_limit` as a nullable: a number is a cap it still enforces (old schema), NULL is no limit (new). It also still *sends* the old `linkLimit` and `limit` fields, so the three live websites keep rendering what they always did. |
-| 2 | **Run the migration** | By hand, by the route in "Applying a migration by hand" above, `--what-if` first — not `npm run db:migrate`, which the target guard refuses for a production server. The API from step 1 already handles the NULL this introduces. Its own post-conditions refuse to leave the database half-changed. |
-| 3 | **Deploy the websites** | They read `unlimited` and `canNameLinks`, and fall back when those are absent — `canNameLinks ?? verified` on the owner screens, `canNameLinks ?? grantsVerifiedBadge` on the pricing pages — so a website deployed *before* step 1 is also correct. |
-
-What each window actually looks like, which is the part worth knowing before starting:
-
-- **Between 1 and 2** (new API, old schema): links are still capped at five and a free listing still
-  cannot add one, because the database still says so and the API honours it. The refusal is the
-  old 402 wording. Nothing is broken; the feature is simply not on yet.
-- **Between 2 and 3** (new API and schema, old websites): links are unlimited and free in the API,
-  but the old owner screen still hides its form at five and the old pricing page still prints
-  "Website and social links (5)". Both are stale rather than wrong, because the API keeps sending
-  the legacy numbers for exactly this window.
-- **A website deployed early**, before step 1: `unlimited` and `canNameLinks` are absent, which the
-  fallbacks read as "there is a cap" and "naming follows the badge" — the old API's own rules. A
-  paying owner keeps the naming field.
-
-**Rolling back.** Deploy the previous API build *after* running
-`database/sqlserver/manual/S0029_down.sql` sections 1 and 2, never before: the older build cannot
-read a NULL `link_limit`. Section 3 of that script restores the five-link cap and is expected to
-fail once owners have added a sixth link — read the file's header, and the note in
-`database/sqlserver/manual/README.md`, before deciding.
-
-**Deleting the legacy fields.** `linkLimit` (owner subscription and public plans) and `limit`
-(owner links) exist only for this rollout. They can go once every deployed website reads `unlimited`
-and `canNameLinks`; nothing in this repository reads them. Each is marked `Legacy` in the DTO it
-lives on.
+No paid resource is created without an itemised cost estimate and explicit approval.
