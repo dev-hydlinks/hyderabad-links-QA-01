@@ -34,14 +34,14 @@ export default async function MyListingsPage({ searchParams }: Props) {
 
   if (!result.ok) {
     return (
-      <main className="mx-auto max-w-6xl px-5 py-10 sm:px-8">
+      <div className="mx-auto max-w-6xl px-5 py-10 sm:px-8">
         <h1 className="text-3xl font-black tracking-tight text-brand-800">My listings</h1>
         <div className="mt-6">
           <EmptyState tone="error" mark="&#9888;" title="We could not load your listings">
             <p>{result.message}</p>
           </EmptyState>
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -54,7 +54,7 @@ export default async function MyListingsPage({ searchParams }: Props) {
   const canAddMore = saved.length > 0 && saved.length < MAX_LISTINGS;
 
   return (
-    <main className="mx-auto max-w-6xl px-5 py-10 sm:px-8">
+    <div className="mx-auto max-w-6xl px-5 py-10 sm:px-8">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
         <div>
           <p className="text-[11px] font-black tracking-[0.22em] text-muted">BUSINESS OWNER</p>
@@ -250,6 +250,6 @@ export default async function MyListingsPage({ searchParams }: Props) {
       {saved.length >= MAX_LISTINGS ? (
         <p className="mt-5 text-sm text-muted">You have reached the limit of {MAX_LISTINGS} listings.</p>
       ) : null}
-    </main>
+    </div>
   );
 }

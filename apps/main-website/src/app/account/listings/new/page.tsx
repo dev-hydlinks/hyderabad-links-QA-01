@@ -23,7 +23,7 @@ export const metadata: Metadata = { title: "Add your business" };
  */
 export default function NewListingPage() {
   return (
-    <main className="mx-auto max-w-2xl px-5 py-10 sm:px-8">
+    <div className="mx-auto max-w-2xl px-5 py-10 sm:px-8">
       <Link href="/account/listings" className="text-sm font-bold text-brand-700 hover:underline">
         <span aria-hidden="true">&larr;</span> Back to my listings
       </Link>
@@ -50,6 +50,6 @@ export default function NewListingPage() {
         You can leave and come back &mdash; an unfinished listing waits in My listings and does not
         count towards your five.
       </p>
-    </main>
+    </div>
   );
 }

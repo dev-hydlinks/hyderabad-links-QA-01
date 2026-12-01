@@ -55,7 +55,13 @@ export default async function AccountLayout({ children }: { children: React.Reac
           </div>
         </aside>
 
-        <div className="min-w-0">
+        {/* `<main>`, not a div: the sidebar beside it is an `<aside>`, so this is the landmark a
+            screen reader jumps to. /my's shell was given one and this one was not, which left the
+            owner dashboard split — nine pages under /account/listings carried a `<main>` of their
+            own and the eight outside it had none at all. The landmark belongs to the shell, so it
+            is here once and those nine are plain wrappers again, keeping their own widths. A plain
+            element swap: a `main` lays out exactly as a `div` does. */}
+        <main className="min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-4">
             <p className="text-sm text-muted">
               Signed in as{" "}
@@ -66,7 +72,7 @@ export default async function AccountLayout({ children }: { children: React.Reac
             ) : null}
           </div>
           <div className="pt-8">{children}</div>
-        </div>
+        </main>
       </div>
     </div>
   );

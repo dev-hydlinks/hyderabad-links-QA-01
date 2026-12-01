@@ -76,11 +76,11 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
     const failed = !listingResult.ok ? listingResult : subscriptionResult;
     if (failed.ok === false && failed.status === 404) notFound();   // also what another owner's listing looks like
     return (
-      <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
+      <div className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
         <EmptyState tone="error" mark="&#9888;" title="We could not load this listing&rsquo;s plan">
           <p>{failed.ok === false ? failed.message : ""}</p>
         </EmptyState>
-      </main>
+      </div>
     );
   }
 
@@ -100,7 +100,7 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
   const publishable = listing.status === "active" || listing.status === "pending_review" || listing.status === "suspended";
 
   return (
-    <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
+    <div className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
       <p className="text-[11px] font-black tracking-[0.22em] text-muted uppercase">Listing</p>
       <h1 className="mt-1 text-2xl font-black tracking-tight text-brand-800 sm:text-3xl">Plan and payment</h1>
       <p className="mt-1 font-bold text-muted">{listing.name}</p>
@@ -262,6 +262,6 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
       ) : (
         <p className="mt-6 text-sm text-muted">There is no paid plan on sale at the moment.</p>
       )}
-    </main>
+    </div>
   );
 }

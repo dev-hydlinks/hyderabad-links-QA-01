@@ -36,11 +36,11 @@ export default async function ListingAdsPage({ params }: Props) {
   if (!listingResult.ok) {
     if (listingResult.status === 404) notFound();   // also what another owner's listing looks like
     return (
-      <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
+      <div className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
         <EmptyState tone="error" mark="&#9888;" title="We could not load this listing">
           <p>{listingResult.message}</p>
         </EmptyState>
-      </main>
+      </div>
     );
   }
 
@@ -49,7 +49,7 @@ export default async function ListingAdsPage({ params }: Props) {
   const paidPlan = plan?.paidPlan ?? null;
 
   return (
-    <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
+    <div className="mx-auto max-w-4xl px-5 py-10 sm:px-8">
       <p className="text-[11px] font-black tracking-[0.22em] text-muted uppercase">Listing</p>
       <h1 className="mt-1 flex items-center gap-2 text-2xl font-black tracking-tight text-brand-800 sm:text-3xl">
         {!listing.verified ? <LockIcon className="size-5 shrink-0 text-muted" /> : null}
@@ -116,6 +116,6 @@ export default async function ListingAdsPage({ params }: Props) {
           </p>
         )}
       </section>
-    </main>
+    </div>
   );
 }

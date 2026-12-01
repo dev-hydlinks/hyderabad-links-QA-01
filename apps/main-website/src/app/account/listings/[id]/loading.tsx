@@ -21,7 +21,7 @@
  */
 export default function ListingScreenLoading() {
   return (
-    <main className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
+    <div className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
       <div role="status">
         <span className="sr-only">Loading this listing…</span>
         <div aria-hidden="true" className="h-3 w-16 animate-pulse rounded-full bg-line" />
@@ -48,6 +48,6 @@ export default function ListingScreenLoading() {
         <div className="mt-2.5 h-3 w-2/3 animate-pulse rounded-full bg-line" />
         <div className="mt-6 h-10 w-40 animate-pulse rounded-full bg-brand-50" />
       </div>
-    </main>
+    </div>
   );
 }

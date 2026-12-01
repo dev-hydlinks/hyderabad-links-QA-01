@@ -37,7 +37,7 @@ export default async function ListingAlertsPage({ params }: Props) {
   const open = alerts.filter((alert) => alert.acknowledgedAt === null);
 
   return (
-    <main className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
+    <div className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
       <div className="border-b border-line pb-5">
         <Link href="/account/listings" className="text-sm font-bold text-brand-700 hover:underline">
           <span aria-hidden="true">&larr;</span> My listings
@@ -121,6 +121,6 @@ export default async function ListingAlertsPage({ params }: Props) {
           change has been made &mdash; edit the listing for that.
         </p>
       ) : null}
-    </main>
+    </div>
   );
 }

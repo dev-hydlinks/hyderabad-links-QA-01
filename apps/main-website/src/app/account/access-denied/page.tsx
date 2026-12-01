@@ -21,7 +21,7 @@ export const metadata: Metadata = {
  */
 export default function OwnerAccessDeniedPage() {
   return (
-    <main className="mx-auto max-w-xl px-5 py-16 sm:px-8">
+    <div className="mx-auto max-w-xl px-5 py-16 sm:px-8">
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-7 text-center">
         <p aria-hidden="true" className="text-4xl leading-none text-amber-700">
           &#9888;
@@ -48,6 +48,6 @@ export default function OwnerAccessDeniedPage() {
           </a>
         </p>
       </div>
-    </main>
+    </div>
   );
 }
