@@ -41,9 +41,18 @@ public static class TaxonomyWriter
         try
         {
             await using var insert = new SqlCommand(
-                @"INSERT INTO dbo.localities (city_id, slug, name, center, pincode)
-                  OUTPUT INSERTED.id
-                  VALUES (@city, @slug, @name, geography::Point(@lat, @long, 4326), @pincode)", conn, tx);
+                /* OUTPUT ... INTO a table variable. `dbo.localities` carries the
+                   `localities_trigrams` AFTER trigger from S0008, and SQL Server refuses a DML
+                   statement with a bare OUTPUT clause against a table that has any enabled
+                   trigger. A plain `OUTPUT INSERTED.id` therefore threw on every call, so adding a
+                   locality always failed. Same cause as the two inserts in StagedListings. */
+                @"DECLARE @new TABLE (id int);
+
+                  INSERT INTO dbo.localities (city_id, slug, name, center, pincode)
+                  OUTPUT INSERTED.id INTO @new (id)
+                  VALUES (@city, @slug, @name, geography::Point(@lat, @long, 4326), @pincode);
+
+                  SELECT id FROM @new;", conn, tx);
             insert.Parameters.AddWithValue("city", cityId);
             insert.Parameters.Add(new SqlParameter("slug", SqlDbType.NVarChar) { Value = slug });
             insert.Parameters.Add(new SqlParameter("name", SqlDbType.NVarChar) { Value = name });
@@ -83,9 +92,16 @@ public static class TaxonomyWriter
         try
         {
             await using var insert = new SqlCommand(
-                @"INSERT INTO dbo.categories (level, parent_id, parent_level, slug, name, sort_order)
-                  OUTPUT INSERTED.id
-                  VALUES (@level, @parent, @parentLevel, @slug, @name, @sort)", conn, tx);
+                /* OUTPUT ... INTO, for the same reason: `dbo.categories` carries the
+                   `categories_trigrams` trigger, so a bare OUTPUT is refused and adding a segment,
+                   category or subcategory always failed. */
+                @"DECLARE @new TABLE (id int);
+
+                  INSERT INTO dbo.categories (level, parent_id, parent_level, slug, name, sort_order)
+                  OUTPUT INSERTED.id INTO @new (id)
+                  VALUES (@level, @parent, @parentLevel, @slug, @name, @sort);
+
+                  SELECT id FROM @new;", conn, tx);
             insert.Parameters.AddWithValue("level", level);
             insert.Parameters.Add(new SqlParameter("parent", SqlDbType.Int)
             {

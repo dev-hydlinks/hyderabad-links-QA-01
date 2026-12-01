@@ -134,11 +134,17 @@ public static class StagedListings
     {
         long shadowId;
         await using (var insert = new SqlCommand(
-            @"INSERT INTO dbo.listings
+            /* OUTPUT ... INTO, for the same reason as the placeholder insert below: `dbo.listings`
+               has the `listings_trigrams` trigger, and a bare OUTPUT against a triggered table is
+               refused outright. This path is "edit a listing that is already live", so it failed
+               the same way and for the same reason. */
+            @"DECLARE @new TABLE (id bigint);
+
+              INSERT INTO dbo.listings
                   (business_id, locality_id, slug, name, description, address_line, pincode,
                    location, phone_primary, phone_whatsapp, email, website_url,
                    status, source, created_by_user_id, plan_slug, staged_for_listing_id)
-              OUTPUT INSERTED.id
+              OUTPUT INSERTED.id INTO @new (id)
               SELECT li.business_id, li.locality_id,
                      CONCAT('staged-', CAST(li.id AS varchar(20)), '-',
                             CAST(DATEDIFF(second, '2020-01-01', SYSUTCDATETIME()) AS varchar(20))),
@@ -146,7 +152,9 @@ public static class StagedListings
                      li.location, li.phone_primary, li.phone_whatsapp, li.email, li.website_url,
                      'draft', li.source, @user, li.plan_slug, li.id
               FROM dbo.listings li
-              WHERE li.id = @published", conn, tx))
+              WHERE li.id = @published;
+
+              SELECT id FROM @new;", conn, tx))
         {
             insert.Parameters.AddWithValue("published", publishedListingId);
             insert.Parameters.AddWithValue("user", userId);
@@ -346,17 +354,33 @@ public static class StagedListings
                told us an address yet, and the area they chose is the best answer available. It is
                replaced when they save an address, exactly as it is for a listing created the old
                way. */
-            @"INSERT INTO dbo.listings
+            /* OUTPUT ... INTO a table variable, not a bare OUTPUT. `dbo.listings` carries the
+               `listings_trigrams` AFTER trigger from S0008, and SQL Server refuses a DML statement
+               that has an OUTPUT clause without INTO when the target table has any enabled trigger:
+
+                   The target table 'dbo.listings' of the DML statement cannot have any enabled
+                   triggers if the statement contains an OUTPUT clause without INTO clause.
+
+               So this threw on every call, which is what made "Add your business" answer
+               "Something went wrong. Please try again." The failure needed a real database to
+               appear at all -- the .NET suite deliberately runs without one -- so nothing here
+               could have caught it. `scripts/check-output-into.test.mjs` now reads the source
+               instead, which is a check that works without a database and therefore runs in CI. */
+            @"DECLARE @new TABLE (id bigint);
+
+              INSERT INTO dbo.listings
                   (business_id, locality_id, slug, name, location, phone_primary,
                    status, source, created_by_user_id, is_placeholder)
-              OUTPUT INSERTED.id
+              OUTPUT INSERTED.id INTO @new (id)
               SELECT @business, lo.id,
                      CONCAT('new-', CAST(@user AS varchar(20)), '-',
                             CAST(DATEDIFF(second, '2020-01-01', SYSUTCDATETIME()) AS varchar(20))),
                      N'New business', lo.center, @phone,
                      'draft', 'owner', @user, 1
               FROM dbo.localities lo
-              WHERE lo.id = @locality", conn, tx);
+              WHERE lo.id = @locality;
+
+              SELECT id FROM @new;", conn, tx);
         insert.Parameters.AddWithValue("business", businessId);
         insert.Parameters.AddWithValue("locality", localityId);
         insert.Parameters.AddWithValue("user", userId);
