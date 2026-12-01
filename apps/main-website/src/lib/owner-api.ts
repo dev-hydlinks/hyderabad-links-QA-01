@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { readTokens } from "./session";
 import { API_BASE_URL } from "./api-base";
 import { json, send, toFailure, type ApiResult } from "./api-call";
+import { UPLOAD_TIMEOUT_MS, failureMessage, requestSignal } from "./request-timeout";
 import type { SessionTokens } from "./session-cookies";
 
 // Server-side only. The browser never calls the API: server components and server actions do,
@@ -615,9 +616,12 @@ export async function uploadListingMedia(
       headers: { Accept: "application/json", Authorization: `Bearer ${access}` },
       body,
       cache: "no-store",
+      /* The longer allowance: there is a file on the wire, so this is not comparable to a JSON
+         read. It is still bounded, which is the point. */
+      signal: requestSignal(null, UPLOAD_TIMEOUT_MS),
     });
-  } catch {
-    return { ok: false, status: 0, message: "We could not reach the server. Please try again in a moment.", fieldErrors: {} };
+  } catch (error) {
+    return { ok: false, status: 0, message: failureMessage(error), fieldErrors: {} };
   }
 
   if (response.status === 401) redirect("/login/reset");

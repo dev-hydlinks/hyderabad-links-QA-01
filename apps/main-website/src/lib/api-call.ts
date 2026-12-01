@@ -6,12 +6,14 @@
 // copy means an error message or a timeout rule cannot end up different on one side.
 
 import { API_BASE_URL } from "./api-base";
+import { messageForStatus } from "./api-failure-message";
+import { failureMessage, requestSignal } from "./request-timeout";
 
 export type ApiFailure = { ok: false; status: number; message: string; fieldErrors: Record<string, string> };
 export type ApiResult<T> = { ok: true; data: T } | ApiFailure;
 
 export async function toFailure(response: Response): Promise<ApiFailure> {
-  let message = "Something went wrong. Please try again.";
+  let message: string | null = null;
   const fieldErrors: Record<string, string> = {};
   try {
     const body = (await response.json()) as { detail?: unknown; errors?: Record<string, unknown> };
@@ -20,13 +22,13 @@ export async function toFailure(response: Response): Promise<ApiFailure> {
         if (Array.isArray(messages) && typeof messages[0] === "string") fieldErrors[field] = messages[0];
       }
       message = "Please fix the fields marked below.";
-    } else if (typeof body.detail === "string") {
+    } else if (typeof body.detail === "string" && body.detail.trim() !== "") {
       message = body.detail;
     }
   } catch {
-    // Not JSON: keep the generic message.
+    // Not JSON — an empty 401 body or a gateway's HTML page. The status is still worth reading.
   }
-  return { ok: false, status: response.status, message, fieldErrors };
+  return { ok: false, status: response.status, message: message ?? messageForStatus(response.status), fieldErrors };
 }
 
 export async function send<T>(path: string, init: RequestInit, accessToken?: string): Promise<ApiResult<T>> {
@@ -36,9 +38,19 @@ export async function send<T>(path: string, init: RequestInit, accessToken?: str
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, cache: "no-store" });
-  } catch {
-    return { ok: false, status: 0, message: "We could not reach the server. Please try again in a moment.", fieldErrors: {} };
+    /* `signal` goes after the spread so it is the one that takes effect, and it is built from
+       `init.signal` rather than instead of it: a caller that passed a signal keeps being able to
+       cancel. See `request-timeout.ts` for why the bound is here at all. */
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers,
+      cache: "no-store",
+      signal: requestSignal(init.signal),
+    });
+  } catch (error) {
+    /* A timeout and an unreachable host are different things and the visitor is told which: the
+       status stays 0 either way, because in both cases there was no response to read a code from. */
+    return { ok: false, status: 0, message: failureMessage(error), fieldErrors: {} };
   }
   if (!response.ok) return toFailure(response);
   if (response.status === 204) return { ok: true, data: undefined as T };

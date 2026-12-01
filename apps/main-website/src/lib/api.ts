@@ -20,6 +20,7 @@ import type {
 // Read at runtime, so one build works in staging and production. See api-base.ts for why the
 // precedence between the two variables matters.
 import { API_BASE_URL } from "./api-base";
+import { failureMessage, requestSignal } from "./request-timeout";
 /**
  * Thrown when the API answered, but with an error status. The status is carried so a caller can tell
  * "the directory is broken" from "we could not reach the directory" -- those read identically to a
@@ -49,6 +50,23 @@ export class ApiResponseError extends Error {
 export const PAGE_META_TAG = "page-meta";
 
 async function getJson<T>(path: string, revalidateSeconds: number, tags?: string[]): Promise<T | null> {
+  /* **This one deliberately carries no timeout signal, unlike every other fetch in this app.**
+     Worth stating, because it looks like an omission and reverting it would cost more than it buys.
+
+     Next.js treats an `AbortSignal` on a fetch as the documented way to opt *out of request
+     memoization* — the per-render dedupe that makes one shared read serve every caller in a single
+     render pass. This fetch is exactly that shared read: eleven pages reach it through `getPageMeta`
+     from `generateMetadata`. Adding a signal would therefore risk turning one call per render into
+     several, which is the opposite of the latency this was meant to bound.
+
+     There is a second, sharper reason. A signal attached to a cached fetch has historically been
+     carried into Next's *background* revalidation, which runs long after the original request and so
+     starts already aborted — vercel/next.js#54045. That fails the revalidation rather than the
+     request, which is a silent staleness bug rather than a visible error.
+
+     So the bound for this path belongs upstream (a server-side limit in the API, or an explicit
+     `maxDuration`), not here. The failure is already contained: every caller of this function
+     swallows the throw and falls back to the page's own metadata. */
   const response = await fetch(`${API_BASE_URL}${path}`, {
     next: { revalidate: revalidateSeconds, ...(tags ? { tags } : {}) },
   });
@@ -190,9 +208,10 @@ export async function sendEnquiry(
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ ...input, email: input.email || null }),
       cache: "no-store",
+      signal: requestSignal(),
     });
-  } catch {
-    return { ok: false, message: "We could not reach the server. Please try again in a moment.", fieldErrors: {} };
+  } catch (error) {
+    return { ok: false, message: failureMessage(error), fieldErrors: {} };
   }
 
   if (response.ok) return { ok: true };
@@ -261,9 +280,10 @@ export async function reportListing(
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ reason: input.reason, details: input.details.trim() === "" ? null : input.details.trim() }),
       cache: "no-store",
+      signal: requestSignal(),
     });
-  } catch {
-    return { ok: false, message: "We could not reach the server. Please try again in a moment.", fieldErrors: {} };
+  } catch (error) {
+    return { ok: false, message: failureMessage(error), fieldErrors: {} };
   }
 
   if (response.ok) return { ok: true };
