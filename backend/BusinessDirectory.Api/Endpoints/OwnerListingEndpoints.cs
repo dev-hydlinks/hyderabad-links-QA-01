@@ -369,9 +369,19 @@ public static class OwnerListingEndpoints
             return Results.Problem("This listing is archived and can no longer be edited.", statusCode: StatusCodes.Status409Conflict);
         }
 
-        /* The area is not required on a save: an edit that leaves it out keeps the one the
-           listing has. Whether a supplied one is acted on is decided below, by what the listing is. */
-        var validation = ListingValidator.Validate(input, requireLocality: false, fallbackPhone: ownerPhone);
+        /* The area is not required on an ordinary save: an edit that leaves it out keeps the one
+           the listing has, which is what lets an owner change a phone number without restating
+           everything. Whether a supplied one is acted on is decided below, by what the listing is.
+
+           It *is* required on the first save of a listing nobody has filled in yet. Such a row is
+           created with an area already in it, because locality_id is NOT NULL and a row has to
+           exist before the editor's sections have anything to attach to -- but that value is a
+           placeholder for the column, not an answer from the owner. Left optional here, a save
+           that omitted the area kept the seeded one, and a business could go to a moderator filed
+           under an area nobody had ever been asked about. The editor leaves the field blank for
+           exactly these rows, so this is the server saying the same thing. */
+        var validation = ListingValidator.Validate(
+            input, requireLocality: lockResult.Value.IsPlaceholder, fallbackPhone: ownerPhone);
         if (validation.Value is not { } value)
         {
             return Results.ValidationProblem(validation.Errors);
@@ -771,24 +781,53 @@ public static class OwnerListingEndpoints
         long businessId;
         int localityId;
         await using (var owned = new SqlCommand(
-            /* The owner's business, and an area to start the row in. Ordered so the answer does not
-               change between calls. A registered owner always has both: onboarding creates the
-               business and the first listing. */
-            @"SELECT TOP (1) bm.business_id, li.locality_id
+            /* The owner's business, and an area to start the row in.
+
+               The join onto dbo.listings used to be an inner one, with the comment that a
+               registered owner always has both because onboarding creates the business and the
+               first listing. That stopped being true the moment owners could delete listings: an
+               owner who removed their last one still had a business, but this query returned
+               nothing and the endpoint answered "Finish registering your business first." They
+               were fully registered, and needed a listing in order to be allowed to create a
+               listing.
+
+               The business now comes from membership alone, which is what actually establishes
+               registration. The area is only a seed -- a row needs one before anybody has said
+               which -- so it prefers the owner's most recent listing and falls back to any area
+               when there is none. The editor lets a draft choose its own area (mayChooseArea), and
+               the listing cannot be submitted without one, so an arbitrary starting value is
+               replaced before it can mean anything. */
+            @"SELECT TOP (1)
+                     bm.business_id,
+                     COALESCE(
+                         (SELECT TOP (1) li.locality_id
+                          FROM dbo.listings li
+                          WHERE li.business_id = bm.business_id
+                          ORDER BY li.created_at DESC, li.id DESC),
+                         (SELECT TOP (1) lo.id FROM dbo.localities lo ORDER BY lo.id)) AS locality_id
               FROM dbo.business_members bm
-              JOIN dbo.listings li ON li.business_id = bm.business_id
               WHERE bm.user_id = @user
-              ORDER BY li.created_at, li.id", conn, tx))
+              ORDER BY bm.business_id", conn, tx))
         {
             owned.Parameters.AddWithValue("user", userId);
             await using var reader = await owned.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct))
             {
+                /* No membership of any business: this caller really has not registered. An owner
+                   with a business but no listings no longer reaches this. */
                 return Results.Problem(
                     "Finish registering your business first.",
                     statusCode: StatusCodes.Status409Conflict);
             }
             businessId = reader.GetInt64(0);
+            if (reader.IsDBNull(1))
+            {
+                /* Only reachable when dbo.localities is empty, which means the reference seeds have
+                   never run. Said plainly rather than failing on the NOT NULL column further down. */
+                return Results.Problem(
+                    "The directory has no areas yet, so a listing cannot be started.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
             localityId = reader.GetInt32(1);
         }
 
@@ -958,7 +997,7 @@ public static class OwnerListingEndpoints
     }
 
     /// <summary>Locks the row so two edits cannot interleave. Returns null if the listing is not the caller's.</summary>
-    private static async Task<(string Status, double Latitude, double Longitude, string LocalitySlug, bool Staged)?> LockOwned(
+    private static async Task<(string Status, double Latitude, double Longitude, string LocalitySlug, bool Staged, bool IsPlaceholder)?> LockOwned(
         SqlConnection conn, SqlTransaction tx, long userId, long listingId, CancellationToken ct)
     {
         await using var command = new SqlCommand(
@@ -967,7 +1006,8 @@ public static class OwnerListingEndpoints
                SQL Server puts it on the table as a hint. HOLDLOCK keeps it to the end of the
                transaction, which is what FOR UPDATE did. */
             @"SELECT li.status, li.location.Lat, li.location.Long, lo.slug,
-                     CASE WHEN li.staged_for_listing_id IS NULL THEN 0 ELSE 1 END
+                     CASE WHEN li.staged_for_listing_id IS NULL THEN 0 ELSE 1 END,
+                     li.is_placeholder
               FROM dbo.listings li WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
               JOIN dbo.business_members bm ON bm.business_id = li.business_id AND bm.user_id = @user
               JOIN dbo.localities lo ON lo.id = li.locality_id
@@ -976,7 +1016,7 @@ public static class OwnerListingEndpoints
         command.Parameters.AddWithValue("id", listingId);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
-            ? (reader.GetString(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetString(3), reader.GetInt32(4) == 1)
+            ? (reader.GetString(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetString(3), reader.GetInt32(4) == 1, reader.GetBoolean(5))
             : null;
     }
 

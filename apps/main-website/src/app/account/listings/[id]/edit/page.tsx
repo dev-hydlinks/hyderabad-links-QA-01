@@ -174,14 +174,32 @@ export default async function EditListingPage({ params, searchParams }: Props) {
                   it always has been, because there is no public version to protect. */
   const staged = listing.pendingChanges ?? null;
   const published = listing.status === "active";
+  /* A listing that has been started and not yet filled in carries an internal name, because
+     `listings_name_not_blank` will not accept an empty one. The owner never typed it, so it must
+     not appear anywhere they can read it or, worse, save it back unchanged.
+
+     `isPlaceholder` comes from the API, not from a query string: the server knows whether this row
+     has been saved, and a `?started=1` on the URL would be a guess that survives a refresh and a
+     shared link. The heading says what the screen is, and `shown.name` below starts empty so the
+     field is genuinely blank. */
+  const displayName = listing.isPlaceholder ? "Your new listing" : listing.name;
   const isCopy = (listing.stagedForListingId ?? null) !== null;
   /* The area is still a choice while no moderator has seen the listing. The API applies the same
      rule, and refuses the change otherwise; this only decides which control is drawn. */
   const mayChooseArea = !isCopy && (listing.status === "draft" || listing.status === "rejected");
   const shown = {
-    name: listing.name,
+    name: listing.isPlaceholder ? "" : listing.name,
     categorySlug: listing.categorySlug,
-    localitySlug: listing.localitySlug,
+    /* Blank for a listing nobody has filled in yet, exactly as the name is, and for the same
+       reason. `locality_id` is NOT NULL, so the row has to carry an area from the moment it is
+       created -- but that seed is a placeholder for the column, not a choice the owner made. Shown
+       as theirs, it is a wrong area submitted by somebody who never saw a question.
+
+       Blank here, the select falls to its own "Choose the area" option and its `required`; the
+       server refuses the save too, because ListingValidator already fails a blank localitySlug
+       with "Choose the area where the business is located." So there is no path that saves the
+       seed: the owner must answer before anything is kept. */
+    localitySlug: listing.isPlaceholder ? "" : listing.localitySlug,
     addressLine: listing.addressLine,
     pincode: listing.pincode,
     phonePrimary: listing.phonePrimary,
@@ -198,7 +216,9 @@ export default async function EditListingPage({ params, searchParams }: Props) {
   const detailsCompletion = completionOf([
     { label: "business name", done: filled(shown.name) },
     { label: "category", done: filled(shown.categorySlug) },
-    { label: "area", done: filled(listing.localityName) },
+    /* `shown`, not `listing`: the seeded area has a name, so reading it from the listing
+       marked this done before the owner had chosen anything. */
+    { label: "area", done: filled(shown.localitySlug) },
     { label: "address", done: filled(shown.addressLine) },
     { label: "phone number", done: filled(shown.phonePrimary) },
     { label: "a description of at least 20 characters", done: filledTo(shown.description, 20) },
@@ -300,7 +320,7 @@ export default async function EditListingPage({ params, searchParams }: Props) {
               {listing.localityName.toUpperCase()}
           </p>
           <h1 className="mt-1 text-3xl leading-tight font-black tracking-tight text-brand-800">
-            {listing.name}
+            {displayName}
           </h1>
           <p className="mt-2 text-muted">{describeStatus(listing.status).help}</p>
           <ListingNav listingId={listing.id} current="edit" verified={verified} />
@@ -401,7 +421,7 @@ export default async function EditListingPage({ params, searchParams }: Props) {
               {listing.localityName.toUpperCase()}
             </p>
             <h1 className="mt-1 text-3xl leading-tight font-black tracking-tight text-brand-800">
-              {listing.name}
+              {displayName}
             </h1>
           </div>
           <StatusBadge status={listing.status} />

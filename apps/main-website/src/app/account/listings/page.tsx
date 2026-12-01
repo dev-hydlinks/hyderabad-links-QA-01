@@ -154,7 +154,15 @@ export default async function MyListingsPage({ searchParams }: Props) {
                         href={`/account/listings/${listing.id}/edit`}
                         className="text-ink hover:text-brand-700 hover:underline"
                       >
-                        {listing.name}
+                        {/* A listing that has been started but not named has a blank name,
+                            which is the truth rather than a stand-in. The card still needs
+                            something to show, so it labels the state instead of inventing
+                            a name the owner would then have to delete. */}
+                        {listing.isPlaceholder ? (
+                          <span className="text-muted italic">Unnamed listing</span>
+                        ) : (
+                          listing.name
+                        )}
                       </Link>
                     </h2>
                     <p className="mt-1 text-xs font-black tracking-[0.1em] text-muted uppercase">

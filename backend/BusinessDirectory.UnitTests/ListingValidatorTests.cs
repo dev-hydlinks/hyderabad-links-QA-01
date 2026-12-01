@@ -83,6 +83,30 @@ public class ListingValidatorTests
         Assert.NotNull(edit.Value);
     }
 
+    /// <summary>
+    /// The select sends an empty string, not null, when nothing is chosen.
+    /// </summary>
+    /// <remarks>
+    /// A new listing is created with an area already in it, because locality_id is NOT NULL and the
+    /// editor's sections need a row to attach to. That value is a placeholder for the column, not
+    /// an answer: the editor blanks the field for such a listing so the owner is actually asked.
+    /// What comes back from a blank select is "", and if that passed where null failed, the save
+    /// would keep the seeded area and a business could reach a moderator filed under an area
+    /// nobody chose.
+    /// </remarks>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void An_unanswered_area_is_refused_however_the_form_sends_it(string? area)
+    {
+        var result = ListingValidator.Validate(
+            Valid(i => i with { LocalitySlug = area }), requireLocality: true, OwnerPhone);
+
+        Assert.Contains("localitySlug", result.Errors.Keys);
+        Assert.Contains("Choose the area", result.Errors["localitySlug"][0]);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

@@ -375,6 +375,14 @@ public static class StagedListings
               SELECT @business, lo.id,
                      CONCAT('new-', CAST(@user AS varchar(20)), '-',
                             CAST(DATEDIFF(second, '2020-01-01', SYSUTCDATETIME()) AS varchar(20))),
+                     /* A stored name the owner never sees. `listings_name_not_blank` requires
+                        LEN(LTRIM(RTRIM(name))) > 0, so this row cannot be inserted with an empty
+                        one -- a blank placeholder name is not a legal row and the attempt throws.
+
+                        What must be blank is the *form field*, not the column. The screens know
+                        which rows these are from `is_placeholder`, which the API already returns,
+                        so the editor starts its name field empty and the listing card labels the
+                        state rather than printing this. Nothing here reaches the owner. */
                      N'New business', lo.center, @phone,
                      'draft', 'owner', @user, 1
               FROM dbo.localities lo
