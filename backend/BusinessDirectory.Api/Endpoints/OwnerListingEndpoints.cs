@@ -164,6 +164,9 @@ public static class OwnerListingEndpoints
         group.MapDelete("/{id:long}/pending-changes", DiscardPendingChanges);
         /* A new listing, before anything has been typed into it. See StagedListings for why a row
            exists this early: a photo, an opening time and a question all belong to a listing. */
+        /* The owner removing their own listing. Separate from the super-admin delete: that one is
+           gated on a permission, this one on membership of the business the listing belongs to. */
+        group.MapDelete("/{id:long}", DeleteOwned);
         group.MapPost("/placeholder", StartNewListing);
         group.MapOwnerMediaEndpoints();   // photos, logo and video, with the plan allowance enforced
         group.MapOwnerLinkEndpoints();    // website and social links, capped by the plan's allowance
@@ -814,6 +817,136 @@ public static class OwnerListingEndpoints
         var dto = await LoadOwned(conn, tx, userId, listingId, ct);
         await tx.CommitAsync(ct);
         return Results.Ok(dto);
+    }
+
+
+    /// <summary>What the owner is told after a delete that archived instead of removing.</summary>
+    public sealed record DeletedDto(string Outcome, string Message);
+
+    /// <summary>
+    /// Deletes one of the caller's own listings.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Ownership is established from the token, never from the id.</b> The id in the path names
+    /// a row; it does not prove anything about who is asking. The lookup joins `business_members`
+    /// on the caller's own user id, so a listing belonging to somebody else does not match and the
+    /// answer is 404 rather than 403 -- an owner has no business learning that another owner's
+    /// listing id exists.
+    /// </para>
+    /// <para>
+    /// <b>Two outcomes, decided by whether money is involved.</b> A listing that has never carried
+    /// a subscription or a payment is removed outright; its children go with it through the
+    /// cascades already on their foreign keys. A listing that has either is <i>archived</i>
+    /// instead: `status = 'archived'` is unreachable by every public query, so it leaves the site
+    /// exactly as a delete would, while the subscription and payment rows -- which are financial
+    /// records, and not the owner's to erase -- stay where they are.
+    /// </para>
+    /// <para>
+    /// The super-admin delete refuses outright in that case and says to archive it. Staff can do
+    /// that; an owner has no archive button, so refusing would leave them stuck with a listing they
+    /// cannot remove. Doing the archive for them is the same outcome by the only route they have.
+    /// </para>
+    /// </remarks>
+    private static async Task<IResult> DeleteOwned(
+        long id,
+        ClaimsPrincipal principal,
+        HttpContext http,
+        SqlDatabase db,
+        CancellationToken ct)
+    {
+        if (!MeEndpoints.TryGetUserId(principal, out var userId))
+        {
+            return Results.Unauthorized();
+        }
+
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginSqlTransactionAsync(ct);
+
+        string slug;
+        string name;
+        string status;
+        bool isPlaceholder;
+        long subscriptions;
+        long payments;
+
+        /* The row is locked as it is read, so two deletes of the same listing queue instead of both
+           acting on what they saw. The join is the authorisation: no membership, no row. */
+        await using (var find = new SqlCommand(
+            @"SELECT li.slug, li.name, li.status, li.is_placeholder,
+                     (SELECT COUNT_BIG(*) FROM dbo.subscriptions s WHERE s.listing_id = li.id),
+                     (SELECT COUNT_BIG(*) FROM dbo.subscription_payments p WHERE p.listing_id = li.id)
+              FROM dbo.listings li WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
+              JOIN dbo.business_members bm ON bm.business_id = li.business_id AND bm.user_id = @user
+              WHERE li.id = @id AND li.status <> 'archived'", conn, tx))
+        {
+            find.Parameters.AddWithValue("user", userId);
+            find.Parameters.AddWithValue("id", id);
+            await using var reader = await find.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+            {
+                /* Not theirs, already gone, or already archived. All three are the same answer:
+                   there is nothing here for this caller to delete. Deleting twice is therefore
+                   safe, which matters because the button can be pressed twice. */
+                return Results.NotFound();
+            }
+            slug = reader.GetString(0);
+            name = reader.GetString(1);
+            status = reader.GetString(2);
+            isPlaceholder = reader.GetBoolean(3);
+            subscriptions = reader.GetInt64(4);
+            payments = reader.GetInt64(5);
+        }
+
+        var keepRecords = subscriptions > 0 || payments > 0;
+
+        /* Written before the change and inside the same transaction, as the super-admin delete does
+           and for the same reason: written after, it would record an id that no longer resolves,
+           and if the delete threw the log would be missing the entry entirely. */
+        await WriteAudit(
+            conn, tx, userId,
+            keepRecords ? "listing.archived_by_owner" : "listing.deleted_by_owner",
+            id, http, ct);
+
+        if (keepRecords)
+        {
+            await using var archive = new SqlCommand(
+                @"UPDATE dbo.listings
+                  SET status = 'archived', updated_at = SYSDATETIMEOFFSET()
+                  WHERE id = @id", conn, tx);
+            archive.Parameters.AddWithValue("id", id);
+            await archive.ExecuteNonQueryAsync(ct);
+
+            await tx.CommitAsync(ct);
+            return Results.Ok(new DeletedDto(
+                "archived",
+                "This listing is no longer on Hyderabad Links. Its payment history has been kept."));
+        }
+
+        /* The staged copy goes too (S0034). `staged_for_listing_id` carries no foreign key -- SQL
+           Server cannot cascade a self-reference -- so the relationship is maintained here, as it
+           is in the super-admin delete. Without it the copy survives as a draft nothing points at,
+           invisible to every screen because every screen skips staged rows. */
+        await using (var staged = new SqlCommand(
+            "DELETE FROM dbo.listings WHERE staged_for_listing_id = @id", conn, tx))
+        {
+            staged.Parameters.AddWithValue("id", id);
+            await staged.ExecuteNonQueryAsync(ct);
+        }
+
+        await using (var delete = new SqlCommand(
+            "DELETE FROM dbo.listings WHERE id = @id", conn, tx))
+        {
+            delete.Parameters.AddWithValue("id", id);
+            await delete.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        return Results.Ok(new DeletedDto(
+            "deleted",
+            isPlaceholder || status == "draft"
+                ? "That draft has been deleted."
+                : "That listing has been deleted."));
     }
 
     /// <summary>One listing, on its own connection. For the paths that have already committed.</summary>

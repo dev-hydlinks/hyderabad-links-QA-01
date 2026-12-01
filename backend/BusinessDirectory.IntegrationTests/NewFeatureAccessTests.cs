@@ -37,6 +37,9 @@ public class NewFeatureAccessTests(WebApplicationFactory<Program> factory)
         { "GET", "/api/v1/me/listings/1/attributes" },
         { "POST", "/api/v1/me/listings/1/attributes" },
         { "DELETE", "/api/v1/me/listings/1/attributes/1" },
+        // Deleting a whole listing. Anonymous must never reach it: the handler establishes
+        // ownership from the token, so with no token there is nothing to establish it from.
+        { "DELETE", "/api/v1/me/listings/1" },
     };
 
     [Theory]

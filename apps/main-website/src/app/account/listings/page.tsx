@@ -3,6 +3,7 @@ import Link from "next/link";
 import { PlanBanner } from "@/components/PlanBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ButtonLink } from "@/components/ui/Button";
+import { DeleteListingButton } from "@/components/account/DeleteListingButton";
 import { startNewListingAction } from "../actions";
 import { EmptyState } from "@/components/ui/EmptyState";
 import {
@@ -16,14 +17,14 @@ export const metadata: Metadata = { title: "My listings" };
 
 const MAX_LISTINGS = 5; // same limit the API enforces
 
-type Props = { searchParams: Promise<{ submitted?: string; welcome?: string; error?: string }> };
+type Props = { searchParams: Promise<{ submitted?: string; welcome?: string; error?: string; done?: string }> };
 
 /* The four counters that used to sit across the top -- Live, In review, Drafts, Needs changes --
    are gone. Each card already carries its own status badge, so with five listings at most the
    counters were restating what was visible a few pixels below. */
 
 export default async function MyListingsPage({ searchParams }: Props) {
-  const { submitted, welcome, error } = await searchParams;
+  const { submitted, welcome, error, done } = await searchParams;
 
   /* Two requests, in parallel. The listings carry each one's plan; this adds the paid plan's price,
      which lives in the `plans` table, so the banner can say "₹399/year" without the figure being
@@ -97,6 +98,14 @@ export default async function MyListingsPage({ searchParams }: Props) {
       {submitted ? (
         <p role="status" className="mt-6 rounded-2xl border border-brand-200 bg-brand-50 px-5 py-4 text-sm text-brand-800">
           Submitted for review. We will show your listing on the site once it is approved.
+        </p>
+      ) : null}
+
+      {/* The API's own words, because it knows which of the two things happened: a listing with a
+          payment history is archived rather than removed, and the owner is told so. */}
+      {done && !error ? (
+        <p role="status" className="mt-6 rounded-2xl border border-brand-200 bg-brand-50 px-5 py-4 text-sm text-brand-800">
+          {done}
         </p>
       ) : null}
 
@@ -242,6 +251,13 @@ export default async function MyListingsPage({ searchParams }: Props) {
                       View public page <span aria-hidden="true">&rarr;</span>
                     </Link>
                   ) : null}
+
+                  {/* Pushed to the far end by its own `ms-auto`, so it reads as the way out rather
+                      than another thing to do. A placeholder counts as a draft: nobody has seen it. */}
+                  <DeleteListingButton
+                    listingId={listing.id}
+                    isDraft={listing.isPlaceholder || listing.status === "draft"}
+                  />
                 </div>
               </li>
             ))}

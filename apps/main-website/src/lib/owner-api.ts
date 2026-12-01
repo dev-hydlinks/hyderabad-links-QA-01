@@ -373,6 +373,19 @@ export const discardPendingChanges = (id: number) =>
  * moment they press Add. It is a draft, so nobody else can see it, and pressing Add twice returns
  * the same one rather than leaving a trail of empty drafts.
  */
+/** What the API did: a clean removal, or an archive because there were records worth keeping. */
+export type ListingDeleted = { outcome: "deleted" | "archived"; message: string };
+
+/**
+ * Removes one of the owner's listings.
+ *
+ * The id is checked against the caller's own memberships on the server, so this cannot reach
+ * somebody else's listing however it is called. A listing that is already gone answers 404, which
+ * is why pressing the button twice is safe.
+ */
+export const deleteListing = (id: number) =>
+  authed<ListingDeleted>(`/api/v1/me/listings/${id}`, { method: "DELETE" });
+
 export const startNewListing = () =>
   authed<OwnerListing>("/api/v1/me/listings/placeholder", { method: "POST" });
 

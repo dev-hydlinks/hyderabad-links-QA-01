@@ -9,6 +9,7 @@ import {
   startPendingChanges,
   updateListing,
   type ListingFormInput,
+  deleteListing,
 } from "@/lib/owner-api";
 import { clearSessionCookies, readTokens } from "@/lib/session";
 import type { ListingFormState } from "./form-state";
@@ -116,6 +117,22 @@ export async function startNewListingAction(): Promise<void> {
   redirect(
     result.ok
       ? `/account/listings/${result.data.id}/edit?started=1`
+      : `/account/listings?error=${encodeURIComponent(result.message)}`,
+  );
+}
+
+/**
+ * Deletes one of the owner's listings and comes back to the list with the outcome.
+ *
+ * The id is bound by the card that rendered it, but nothing here trusts that: the API establishes
+ * ownership from the token and answers 404 for a listing that is not the caller's, so a tampered
+ * form reaches nothing. Pressing twice is safe for the same reason -- the second answers 404.
+ */
+export async function deleteListingAction(listingId: number): Promise<void> {
+  const result = await deleteListing(listingId);
+  redirect(
+    result.ok
+      ? `/account/listings?done=${encodeURIComponent(result.data.message)}`
       : `/account/listings?error=${encodeURIComponent(result.message)}`,
   );
 }
