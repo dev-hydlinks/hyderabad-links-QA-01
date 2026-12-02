@@ -294,12 +294,34 @@ protection was not in scope. Raise it if those write tests are ever wanted again
   push to `checkpoint/db-target-guard-enforcement` touching `backend/**` — on this branch a push
   *is* a deployment, and the four `ci-*.yml` workflows only run on `main`, so the only thing in
   front of it is the deploy workflow's own `test` job.**
-- **The scheduled account deletion finaliser is deliberately disabled.**
-  `.github/workflows/finalise-account-deletions.yml` is committed, but every step is gated on
-  `vars.RUN_ACCOUNT_DELETIONS == 'true'` and the repository has **no variables set at all**, so the
-  job does nothing and says so. It has never run, and turning it on is an explicit approval of its
-  own. The command it would call also refuses to run without `--expect hyderab3_qa2_hl_db` matching
-  the connection string's catalogue.
+- **The scheduled account deletion finaliser is deliberately disabled, and its gate has now been
+  observed holding.** `.github/workflows/finalise-account-deletions.yml` is committed, so its hourly
+  `schedule` trigger is live — but every step is gated on `vars.RUN_ACCOUNT_DELETIONS == 'true'` and
+  the repository has **no variables set at all**, so the job does nothing and says so.
+
+  **Corrected 2026-12-02.** This said the workflow *had never run*, which was true when written and
+  is no longer. It has run **three times**, all on the `schedule` event, all **successful**:
+
+  | Run | When | Outcome |
+  |---|---|---|
+  | `46773876708` | 2026-12-01 23:52Z | success |
+  | `46794185249` | 2026-12-02 02:19Z | success |
+  | `46815738476` | 2026-12-02 05:15Z | success |
+
+  All three did the same thing, and it is the right thing. From the step outcomes of each run:
+  `Explain and stop when the job is not switched on` **ran**, and `Checkout QA repository`,
+  `Setup .NET 10` and `Finalise the deletions that are due` were all **skipped**. The log of each
+  says only `RUN_ACCOUNT_DELETIONS is not 'true', so no account was finalised.` **No account was
+  finalised, and no database connection was made** — the step that would have opened one never
+  executed, and nor did the checkout, so neither the command nor the repository was ever present on
+  the runner, and `ConnectionStrings__Default` was never placed in an environment.
+
+  Note the schedule's real behaviour: the cron is `17 * * * *`, but GitHub ran these late and not
+  every hour. That is ordinary for scheduled workflows and is why the command is written to be
+  idempotent and retry-safe — a missed hour is caught by the next run.
+
+  Turning it on is an explicit approval of its own. The command it would call also refuses to run
+  without `--expect hyderab3_qa2_hl_db` matching the connection string's catalogue.
 - **Any real SMS, email or payment.** Not attempted — but note what is now configured on the
   deployed API, in section 11: this is no longer a case where an accidental send would fail.
 
