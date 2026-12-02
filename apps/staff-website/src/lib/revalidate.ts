@@ -65,18 +65,73 @@ export const PAGE_META_TAG = "page-meta";
 
 /** Never throws: a failed refresh is not a reason to tell the admin their change did not work. */
 export async function revalidatePublicPages(paths: string[], tags: string[] = []): Promise<void> {
-  if (!MAIN_SITE_URL || !REVALIDATE_TOKEN || (paths.length === 0 && tags.length === 0)) return;
+  if (paths.length === 0 && tags.length === 0) return;
+
+  /* **Every outcome is logged, and the reason is that none of them used to be.** This function is
+     fire-and-forget by design -- a staff member pressing Save must not see an error because the
+     public site was slow -- but "not shown to the user" became "not recorded anywhere", and a
+     refresh that silently never happened is indistinguishable from one that worked. It cost real
+     time twice: once when `pagesAffectedBy` emitted a path shape the public site has no route for,
+     and again when a published blog post took eleven minutes to appear on the index.
+
+     What is logged is the request's own shape and the answer's status. **Never the token**: it is
+     the only secret here, it is sent as a header, and it is deliberately not interpolated into any
+     message below. */
+  const wanted = describeTarget(paths, tags);
+
+  if (!MAIN_SITE_URL || !REVALIDATE_TOKEN) {
+    const missing = [
+      MAIN_SITE_URL ? null : "MAIN_SITE_URL",
+      REVALIDATE_TOKEN ? null : "REVALIDATE_TOKEN",
+    ].filter((name) => name !== null);
+
+    /* A warning, not an error: this is a deployment that was never configured for instant
+       refreshes, which is a slower site rather than a broken one. It is still said out loud, so
+       nobody has to deduce it from a page that will not update. */
+    console.warn(
+      `[revalidate] not configured (${missing.join(" and ")} unset), so ${wanted} was not refreshed. ` +
+        "The public site will pick the change up on its own timing.",
+    );
+    return;
+  }
 
   try {
-    await fetch(`${MAIN_SITE_URL.replace(/\/$/, "")}/api/revalidate`, {
+    const response = await fetch(`${MAIN_SITE_URL.replace(/\/$/, "")}/api/revalidate`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-revalidate-token": REVALIDATE_TOKEN },
       body: JSON.stringify({ paths, tags }),
       cache: "no-store",
     });
-  } catch {
-    // The public site is unreachable or slow; its timed revalidation will catch up.
+
+    if (!response.ok) {
+      /* The statuses this can be, and what each means, because the number alone sends people
+         looking in the wrong place: 401 the two deployments disagree about the token, 503 the
+         public site has no token set at all, 400 a path this endpoint refused as unsafe. */
+      console.error(
+        `[revalidate] the public site answered ${response.status} for ${wanted}. ` +
+          "401 means the two deployments' tokens differ, 503 that the public site has none, " +
+          "400 that a path was refused. The change is saved; the public site is stale until its " +
+          "own timing catches up.",
+      );
+    }
+  } catch (error) {
+    // Unreachable, DNS, TLS, or a timeout. The message only: an error object can be large and
+    // nothing in it is needed beyond what went wrong.
+    console.error(
+      `[revalidate] could not reach the public site for ${wanted}: ` +
+        (error instanceof Error ? error.message : String(error)),
+    );
   }
+}
+
+/** What a log line calls the thing being refreshed. Paths and tags only; never the token. */
+function describeTarget(paths: string[], tags: string[]): string {
+  const parts = [
+    paths.length > 0 ? `path(s) ${paths.join(", ")}` : null,
+    tags.length > 0 ? `tag(s) ${tags.join(", ")}` : null,
+  ].filter((part) => part !== null);
+
+  return parts.join(" and ");
 }
 
 /** Drops blanks and duplicates, so a caller can build a list without checking as it goes. */

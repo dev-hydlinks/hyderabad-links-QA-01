@@ -8,7 +8,10 @@ import { getBlogPost } from "@/lib/api";
 import { absoluteUrl } from "@/lib/format";
 import { JsonLd } from "@/components/JsonLd";
 
-export const revalidate = 3600;
+/* **No `revalidate` export, deliberately** — see the note in ../page.tsx. `getBlogPost` is
+   `no-store`, so the API is asked on every render and a post moved back to drafts stops being
+   served on the next request rather than at the end of an hour. Pairing an ISR window with an
+   uncached fetch is a build error in Next, not a silent fallback. */
 
 type Props = { params: Promise<{ slug: string }> };
 

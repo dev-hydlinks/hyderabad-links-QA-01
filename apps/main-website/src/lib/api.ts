@@ -28,12 +28,20 @@ import { failureMessage, requestSignal } from "./request-timeout";
  * unreachable while it was in fact answering 500s promptly.
  */
 export class ApiResponseError extends Error {
-  constructor(
-    readonly status: number,
-    readonly path: string,
-  ) {
+  /* Declared and assigned, rather than written as constructor parameter properties. The class's
+     shape is identical; what changes is that Node can read this file with type stripping alone.
+     Parameter properties are the one TypeScript feature that *emits* code rather than only removing
+     types, so `node --test` refuses a module containing them -- and refusing it meant no test could
+     import this module and assert how it calls `fetch`, which is where the blog caching bug lived.
+     See blog-freshness.test.mts. */
+  readonly status: number;
+  readonly path: string;
+
+  constructor(status: number, path: string) {
     super(`API request ${path} failed with status ${status}`);
     this.name = "ApiResponseError";
+    this.status = status;
+    this.path = path;
   }
 }
 
@@ -49,7 +57,17 @@ export class ApiResponseError extends Error {
  */
 export const PAGE_META_TAG = "page-meta";
 
-async function getJson<T>(path: string, revalidateSeconds: number, tags?: string[]): Promise<T | null> {
+/**
+ * How long a read may be served from Next's data cache.
+ *
+ * A number is seconds. <b>`"no-store"` means never</b> — the request goes to the API every time the
+ * page renders, so what the API knows now is what the visitor sees now. Reserved for reads where a
+ * stale answer is wrong rather than merely old: a post that was just published and is not listed,
+ * or one that was just withdrawn and is still being served.
+ */
+export type Freshness = number | "no-store";
+
+async function getJson<T>(path: string, freshness: Freshness, tags?: string[]): Promise<T | null> {
   /* **This one deliberately carries no timeout signal, unlike every other fetch in this app.**
      Worth stating, because it looks like an omission and reverting it would cost more than it buys.
 
@@ -67,9 +85,16 @@ async function getJson<T>(path: string, revalidateSeconds: number, tags?: string
      So the bound for this path belongs upstream (a server-side limit in the API, or an explicit
      `maxDuration`), not here. The failure is already contained: every caller of this function
      swallows the throw and falls back to the page's own metadata. */
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    next: { revalidate: revalidateSeconds, ...(tags ? { tags } : {}) },
-  });
+  /* The two cases build different init objects rather than one carrying both keys, because
+     `cache: "no-store"` and `next.revalidate` contradict each other -- one says never cache, the
+     other says how long to cache for -- and Next refuses a route that sets both. Tags are
+     meaningless without a cache entry to tag, so they are dropped in the no-store case. */
+  const response = await fetch(
+    `${API_BASE_URL}${path}`,
+    freshness === "no-store"
+      ? { cache: "no-store" }
+      : { next: { revalidate: freshness, ...(tags ? { tags } : {}) } },
+  );
   if (response.status === 404) return null;
   if (!response.ok) throw new ApiResponseError(response.status, path);
   return (await response.json()) as T;
@@ -347,18 +372,35 @@ export async function getListing(
 }
 
 /**
- * Published blog posts, newest first.
+ * Published blog posts, newest first. <b>Never cached.</b>
  *
- * Revalidated every ten minutes rather than on every request: a blog changes when somebody
- * publishes, not continuously, and the index page is a likely landing page from search.
+ * This used to be cached for ten minutes, on the reasoning that a blog changes when somebody
+ * publishes rather than continuously. The reasoning was right and the behaviour was still wrong:
+ * publishing is meant to refresh this page at once through `/api/revalidate`, and when that did not
+ * take effect the index sat there saying "Nothing here yet" while the API was already serving the
+ * post. Measured on QA: published at 07:51:27Z, listed at 08:02:46Z — eleven minutes of a staff
+ * member reasonably concluding the feature was broken.
+ *
+ * So the freshness no longer depends on an invalidation message arriving. The index is a listing of
+ * at most a page of rows from one indexed query, and it is read far less often than any category
+ * page; paying for it on each request is the cheaper half of that trade. Revalidation on publish is
+ * still sent, and still useful for the client-side router cache — but nothing now *relies* on it.
  */
 export async function getBlogPage(page: number): Promise<BlogPage | null> {
-  return getJson<BlogPage>(`/api/v1/public/blog?page=${page}`, 600);
+  return getJson<BlogPage>(`/api/v1/public/blog?page=${page}`, "no-store");
 }
 
-/** One published post. A draft answers 404, exactly as a post that does not exist does. */
+/**
+ * One published post. A draft answers 404, exactly as a post that does not exist does.
+ *
+ * <b>Never cached, for the sharper version of the same reason.</b> A cached post page does not just
+ * show stale words: a post moved back to drafts keeps being served to anyone with the link, and an
+ * edit that corrected something wrong stays uncorrected, both for as long as the entry lives. The
+ * API decides what is published; this asks it every time, so withdrawing a post takes effect on the
+ * next request.
+ */
 export async function getBlogPost(slug: string): Promise<BlogPost | null> {
-  return getJson<BlogPost>(`/api/v1/public/blog/${encodeURIComponent(slug)}`, 600);
+  return getJson<BlogPost>(`/api/v1/public/blog/${encodeURIComponent(slug)}`, "no-store");
 }
 
 /**

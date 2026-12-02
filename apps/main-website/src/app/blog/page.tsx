@@ -17,8 +17,12 @@ export async function generateMetadata(): Promise<Metadata> {
   return { ...applied, alternates: { canonical: absoluteUrl("/blog") } };
 }
 
-/** Revalidated hourly: posts appear when somebody publishes, not continuously. */
-export const revalidate = 3600;
+/* **No `revalidate` export, deliberately.** It said 3600 and read as "posts appear within the
+   hour", which was both wrong and misleading: the page reads `searchParams`, so it already rendered
+   per request, and the real delay was the ten-minute cache on the list fetch itself (`getBlogPage`,
+   now `no-store`). Setting it again would be worse than useless — Next refuses a route that pairs a
+   `revalidate` window with an uncached fetch, so the build would fail rather than go quietly stale.
+   The list is read on every render; there is nothing left here to time. */
 
 type Props = { searchParams: Promise<{ page?: string }> };
 
