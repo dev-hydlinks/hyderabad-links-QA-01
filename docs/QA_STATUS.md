@@ -1,8 +1,10 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-01 — section 5 re-measured and corrected (migration state, connection state),
-section 12 item 1 closed. Commissioned 2026-11-30. Branch
-`checkpoint/db-target-guard-enforcement`.
+**Updated:** 2026-12-02 — the owner **account deletion** release: committed, pushed, migrated and
+deployed, with sections 5, 6, 8, 10.2, 11 and 12 re-measured against the live environment. Release
+commit **`23e90ed`** (`feat: secure owner account deletion lifecycle`). Previously 2026-12-01 —
+section 5 re-measured and corrected (migration state, connection state), section 12 item 1 closed.
+Commissioned 2026-11-30. Branch `checkpoint/db-target-guard-enforcement`.
 
 ## 1. Purpose
 
@@ -42,15 +44,16 @@ The scope and acceptance criteria for what QA is meant to prove must still be co
 | **Catalogue** | `hyderab3_qa2_hl_db` |
 | **Connection string** | **set, in user-secrets** (not in any file). Its value has never been read or printed by this work |
 | **Guard verdict** | `npm run qa:preflight` → **`db target: approved QA server`**, catalogue `hyderab3_qa2_hl_db`, resolved from user-secrets, exit 0 |
-| **Connected?** | **Yes, read-only, 2026-12-01.** `npm run db:migrate -- --what-if` reads the DbUp journal — one `SELECT` per engine, and the only database access it makes. Nothing else in this repository has opened a connection, and the guard itself still connects to nothing |
-| **Migration state** | **Verified, 2026-12-01.** `npm run db:migrate -- --what-if` answered **`No migrations pending.`** Both `S0035__payu_provider_default.sql` and `S0036__page_meta_multiple_configs.sql` are **applied**, so the QA database is at **S0036** |
+| **Connected?** | **Yes, and written to, 2026-12-02.** `S0037` was applied by `npm run db:migrate` with the owner's approval — the first write this repository has made to the QA database. `npm run db:check` and the API's `db-verify` have also connected since; both leave nothing behind, the checks because each one rolls back. Read-only connections before that, from 2026-12-01 |
+| **Migration state** | **Verified, 2026-12-02.** `S0037__account_deletion.sql` is **applied**, and `db-verify` answers `schema: OK - All 36 migration(s) up to schema version 37 are recorded as applied` with 37 scripts in the journal. The QA database is at **schema version 37**, and nothing is pending |
 
-**Every migration in the repository is applied on QA, S0001 through S0036.** This is worth stating
+**Every migration in the repository is applied on QA, through `S0037`.** This is worth stating
 because `docs/PROJECT_STATUS.md` says S0030–S0034 "have not been run anywhere" — that statement is
 about the *original* environment and is not true of this database. The consequence that matters:
-`SchemaContract.MinimumSchemaVersion` is **36** (raised from 34 by the multiple-SEO-configuration
-work in `3dbc55c`) and it is satisfied, so the API's own `db-verify` would pass here and the deployed
-API cannot be running ahead of its schema.
+`SchemaContract.MinimumSchemaVersion` is **37** (raised from 36 by the account deletion work in
+`23e90ed`, and from 34 before that by the multiple-SEO-configuration work in `3dbc55c`) and it is
+satisfied — `db-verify` was **run** against QA on 2026-12-02 rather than reasoned about, and
+answered OK, so the deployed API is not running ahead of its schema.
 
 > **Correction, 2026-12-01.** This section previously recorded the database at **S0034** with
 > `S0035` pending, and that stale line was taken at face value during a later investigation into QA
@@ -76,6 +79,14 @@ would run".
 code, not a promise: `--what-if` returns from `MigrationRunner.Run` before both `PerformUpgrade`
 calls and before `ApplySeedFiles`, `ReportPending` only reads the journal and lists seed *filenames*,
 and there is no `EnsureDatabase` call anywhere in `backend/`, so it cannot create a database either.
+
+**The 2026-12-02 migrate did write**, because it was an approved write: one migration, `S0037`,
+inside a per-script transaction (DbUp is configured `WithTransactionPerScript`, and the script is not
+named `.notx.sql`), followed by the four reference seeds exactly as described above. `--what-if` was
+run first and listed `S0037` as the **only** pending script, and the target guard printed
+`db target: approved QA server`, catalogue `hyderab3_qa2_hl_db`, before the command was spawned.
+`S0037` also asserts its own post-conditions at the end and throws — rolling itself back — if the
+columns, the widened status constraint and the filtered index are not all present. It did not throw.
 
 
 ## 6. VERIFIED
@@ -112,6 +123,43 @@ Each line here was executed in this repository on 2026-11-30 and observed, not i
 The counts are higher than `PROJECT_STATUS.md`'s historical 961 because this branch carries more
 tests, not because anything was relaxed. No test was modified by this run.
 
+### Account deletion release — executed and observed 2026-12-02
+
+Commit **`23e90ed`** `feat: secure owner account deletion lifecycle`, 29 files, +2,521/−9, on
+`checkpoint/db-target-guard-enforcement`. Everything below was run, not inferred.
+
+| Area | Result |
+|---|---|
+| `npm run verify` | **passed end to end, exit 0** — migration check, script tests, both typechecks, both production builds, .NET build and the full .NET suite |
+| `npm run check:migrations` | **passed**, including `S0037` |
+| `npm run test:scripts` | **passed — 286 of 286**, 0 failed (21 of them the new `check-account-deletion.test.mjs`) |
+| `dotnet test BusinessDirectory.sln` | **passed — 1,383 of 1,383** (1,014 unit + 369 integration), 0 failed, 0 skipped |
+| `npm run db:migrate -- --what-if` | **`S0037` the only pending script**, against catalogue `hyderab3_qa2_hl_db` |
+| `npm run db:migrate` | **`S0037` applied**, `Upgrade successful`, four reference seeds re-applied |
+| `db-verify` | **`schema: OK`** — schema version **37**, all 36 required migrations recorded |
+| `npm run db:check` | **all 34 database checks passed**, including the new `account_deletion.sql` (6 assertions). Transactional: every one rolls back, so nothing persisted |
+| QA API deployment | **success** — Actions run `46753789941`, SHA `23e90ed3eff7452dc38b5a520aad71e3f2fa1a16`, jobs `test`, `build`, `deploy` all green, to `hyderabad-links-qa-api-01` |
+| Vercel deployments | **both READY** — `hyderabad-links-qa-01-main-website` and `…-staff-website`, same commit |
+| Live API probes | `/api/v1/public/plans` **200**; `POST /api/v1/me/deletion/otp/request` and `POST /api/v1/me/deletion` **401** anonymously; `POST /api/v1/auth/owner/deletion/revoke/otp/request` and `…/revoke` **400** (reachable without a token, refused at validation); `POST /api/v1/customer/deletion` **404** (not on the customer surface) |
+| Live website probes | `/account/delete` **307** → `/login?tab=business&next=…`; `/login/deletion-requested?until=…` **200**; `/login/deletion-pending` **200** with proof parameters and **307** → `/login?tab=business` without them; the pending page renders the server's deadline and the cancel action |
+
+**What the security work was.** The audit's Critical finding — that a 24-hour access token would
+survive into `deletion_pending` — was **a false positive, and is recorded as one**:
+`ActiveAccount.RequireActiveAccount(ActiveAccount.Owner)` is an endpoint filter on the whole
+`/api/v1/me` group whose statement is `… WHERE id = @id AND status = 'active'`, so a pending or
+deleted account was already refused 401 before any handler ran. Nothing needed fixing; what was
+missing were the tests that would have said so, and they are now there. Three real findings were
+remediated: the finaliser now refuses a database nobody named (`DeletionTargetGuard`, fail-closed on
+a missing `--expect`, an unreadable connection string, or a mismatch); the per-phone hourly OTP
+allowance is counted within the purpose's family, so codes spent signing in can no longer make the
+code that *cancels* a deletion unobtainable, with the per-IP cap and the resend cooldown left
+global; and an unreachable duplicate-request branch was removed.
+
+**What has not been tested — see section 12.** No account has been requested for deletion,
+cancelled or finalised anywhere, and **the end-to-end OTP lifecycle has not been exercised at all**.
+The evidence above is per-layer: SQL against real QA rows, routes against the live deployment, and
+gate logic in tests. It is not a test of the flow a person would actually walk.
+
 ## 7. CONFIGURED BUT NOT VERIFIED
 
 Written and correct as far as static inspection goes; nothing has exercised them at runtime, because
@@ -134,8 +182,8 @@ Nothing in the repository can produce them.
 |---|---|---|
 | ~~QA database host + catalogue~~ | **Supplied and configured on 2026-11-30** — see sections 5 and 10.1 | — |
 | **QA database connection string** | Set by the user via `dotnet user-secrets set "ConnectionStrings:Default" … --project backend/BusinessDirectory.Api`. Never in a file | `ConnectionStrings:Default` |
-| **Azure CLI QA login** | `az account show` reports *not logged in*. No Azure inventory was possible: subscription, resource groups, and whether `hyderabad-links-qa-api-01` exists are all **unknown** | — |
-| **GitHub CLI QA login** | `gh auth status` reports *not logged in*. Could not check (existence only) whether the secret `AZURE_WEBAPP_PUBLISH_PROFILE_QA` is set | — |
+| ~~Azure CLI QA login~~ | **Authenticated** — confirmed again 2026-12-02: subscription `1aac81fb-…`, `hyderabad-links-qa-api-01` Running in `hyderabad-links-qa-rg` | — |
+| ~~GitHub CLI QA login~~ | **Authenticated** as `dev-hydlinks` — confirmed again 2026-12-02; the deploy workflow's runs are readable, and `AZURE_WEBAPP_PUBLISH_PROFILE_QA` is present (section 11) | — |
 | HYONWEB SMS credentials | Only if a real SMS test is ever approved. Console provider covers all local work | `Hyonweb:Username`, `Hyonweb:ApiKey`, `Hyonweb:SenderId`, `Hyonweb:TemplateId`, `Hyonweb:MessageTemplate` (optional) |
 | Email provider | Only if real email is ever needed | `Email:Provider=resend`, `Email:ApiKey`, `Email:FromAddress` on a DNS-verified domain |
 | **PayU merchant key** | Only if payments are to be exercised. The adapter refuses to run without it | `Payments:MerchantKey` |
@@ -235,30 +283,44 @@ protection was not in scope. Raise it if those write tests are ever wanted again
 
 ### 10.2 Everything else awaiting approval
 
-- **Azure CLI and GitHub CLI logins.** Both unauthenticated. The commissioning run did not run
-  `az login` or `gh auth login`: choosing which identity to authenticate as is the user's.
-- **Any database connection, migration, seed, query or export.** Not attempted.
-- **Any deployment.** Not attempted. **`.github/workflows/deploy-qa-api.yml` deploys to
-  `hyderabad-links-qa-api-01` on every push to `checkpoint/db-target-guard-enforcement` touching
-  `backend/**` — on this branch a push is a deployment, and the four `ci-*.yml` workflows only run
-  on `main`, so nothing tests it first.**
-- **Any real SMS, email or payment.** Not attempted.
+- ~~**Azure CLI and GitHub CLI logins.**~~ Both authenticated by the owner; see sections 8 and 11.
+- **Database writes** remain per-approval, one at a time. Two have been approved and made: the
+  `S0037` migration on 2026-12-02 (section 5) and the reference seeds that every migrate re-runs.
+  Everything else — a seed, a reset, a repair, an export — is still unapproved and untried, and the
+  destructive verbs cannot reach a remote target at all (section 10.1).
+- **Deployments** remain per-approval, one at a time. Several have been approved and made; the most
+  recent is `23e90ed` on 2026-12-02 (section 11). **The trap is unchanged and still the thing to
+  remember: `.github/workflows/deploy-qa-api.yml` deploys to `hyderabad-links-qa-api-01` on every
+  push to `checkpoint/db-target-guard-enforcement` touching `backend/**` — on this branch a push
+  *is* a deployment, and the four `ci-*.yml` workflows only run on `main`, so the only thing in
+  front of it is the deploy workflow's own `test` job.**
+- **The scheduled account deletion finaliser is deliberately disabled.**
+  `.github/workflows/finalise-account-deletions.yml` is committed, but every step is gated on
+  `vars.RUN_ACCOUNT_DELETIONS == 'true'` and the repository has **no variables set at all**, so the
+  job does nothing and says so. It has never run, and turning it on is an explicit approval of its
+  own. The command it would call also refuses to run without `--expect hyderab3_qa2_hl_db` matching
+  the connection string's catalogue.
+- **Any real SMS, email or payment.** Not attempted — but note what is now configured on the
+  deployed API, in section 11: this is no longer a case where an accidental send would fail.
 
 ## 11. Deployment readiness
 
-Connectivity audited 2026-11-30, read-only.
+Connectivity audited 2026-11-30, read-only. Rows carrying a 2026-12-02 date were re-measured
+during the account deletion release; the rest are as audited.
 
 | Piece | State |
 |---|---|
-| QA API workflow | **exists and has run successfully twice** — `deploy-qa-api.yml`, target `hyderabad-links-qa-api-01`, triggered by pushes to `checkpoint/db-target-guard-enforcement` |
+| QA API workflow | **exists and has run successfully 9 times, 0 failures** (counted 2026-12-02; latest is the account deletion release `23e90ed`) — `deploy-qa-api.yml`, target `hyderabad-links-qa-api-01`, triggered by pushes to `checkpoint/db-target-guard-enforcement` touching `backend/**` |
 | `AZURE_WEBAPP_PUBLISH_PROFILE_QA` | **present**, created 2026-11-24T23:23Z — five minutes before the first deployment, which is what made it work |
 | GitHub CLI | **connected** as `dev-hydlinks`, scopes `gist, read:org, repo, workflow`; `dev-hydlinks/hyderabad-links-QA-01` readable |
 | Remote branches | **one**: `checkpoint/db-target-guard-enforcement`. There is no `main` on the QA remote, so the four `ci-*.yml` workflows (which trigger on `main`) have never run here — the deploy workflow is the only CI this repository has |
 | Azure QA | **connected** via `azqa`: subscription `1aac81fb-…`, `hyderabad-links-qa-api-01` Running on `DOTNETCORE|10.0` in `hyderabad-links-qa-rg` |
 | QA Vercel projects | **verified 2026-11-30** via the Vercel CLI as `devhydlinks-7658`, team `hyderabad-links` (Pro). Both exist, both linked to `dev-hydlinks/hyderabad-links-QA-01`, both with the correct root directory and production branch, both **READY**. See the configuration gap below |
-| App Service `Payments__*` | **absent.** The deployed API cannot take a payment |
+| App Service `Payments__*` | **present now** (read 2026-12-02, names and non-secret values only): `Payments__Provider=payu`, `Payments__Environment=test`, `Payments__CallbackBaseUrl`, `Payments__ReturnBaseUrl`, and `Payments__MerchantKey` / `Payments__MerchantSalt` both **set**. `Payments__LiveModeApproved` is **absent**, so the live environment stays refused |
+| App Service SMS | **`Sms__Provider=hyonweb`, and all four `Hyonweb__*` credentials are set** (read 2026-12-02). **The deployed QA API can send real, paid SMS to real phones.** Console-only is the *local* state, not the deployed one. This is why the account deletion lifecycle has not been walked end to end (section 12), and why the only OTP probes made against the deployment used malformed numbers, which `PhoneNumber.TryNormalizeIndia` refuses with 400 before `OtpFlow.SendCode` is reached |
+| App Service `Auth__DummyOtpEnabled` | **absent**, so dummy OTP is off on QA and every code is a real SMS |
 
-### The QA websites, and the one thing that is actually broken
+### The QA websites, and the one thing that was actually broken
 
 | | main-website | staff-website |
 |---|---|---|
@@ -289,24 +351,35 @@ path could never cover: a configuration addressed by numeric entity id, where no
 built at all.
 
 
-**`hyderabad-links-qa-01-staff-website` has no environment variables, and that breaks staff sign-in
-on the deployed site.** `API_BASE_URL` falls back to `http://localhost:5080` in
-`apps/staff-website/src/lib/admin-api.ts`, `super-admin-api.ts` and `proxy.ts` — and that fallback is
-evaluated **on Vercel's server**, where nothing listens on 5080. The `/login` page renders because it
-needs no API; the moment credentials are submitted, every call fails. The main website works because
-its `API_BASE_URL` *is* set, which is why one site looks fine and the other does not.
+> **Closed, and re-measured 2026-12-02.** This section used to say that
+> `hyderabad-links-qa-01-staff-website` had **no** environment variables, which broke staff sign-in
+> on the deployed site: `API_BASE_URL` falls back to `http://localhost:5080` in
+> `apps/staff-website/src/lib/admin-api.ts`, `super-admin-api.ts` and `proxy.ts`, and that fallback
+> is evaluated **on Vercel's server**, where nothing listens on 5080. The `/login` page rendered
+> because it needs no API; the moment credentials were submitted, every call failed. That is fixed
+> — the variable is set — and the diagnosis is kept because the failure mode is worth recognising
+> again.
 
-Also missing, in order of how much they matter:
+**What each project actually has**, read from Vercel on 2026-12-02 (names and targets only, no
+values):
 
-- **`APP_ENV`** on both. The code reads `process.env.APP_ENV ?? "LOCAL"`, so a deployed QA site
-  reports itself as `LOCAL` — the main site shows the sign-in page's development hint, and the staff
-  chrome displays the wrong environment badge.
-- **`SITE_URL`** on main-website. Not urgent: `format.ts` falls back to Vercel's own
+| Project | Production environment variables |
+|---|---|
+| `…-main-website` | `API_BASE_URL` (production, preview, development), `REVALIDATE_TOKEN` |
+| `…-staff-website` | `API_BASE_URL`, `APP_ENV`, `MAIN_SITE_URL`, `REVALIDATE_TOKEN` |
+
+Still absent, in order of how much it matters:
+
+- **`APP_ENV` on main-website.** The code reads `process.env.APP_ENV ?? "LOCAL"`, so the deployed
+  main site still reports itself as `LOCAL` and shows the sign-in page's development hint. The staff
+  site has it, so its environment badge is right.
+- **`SITE_URL` on main-website.** Not urgent: `format.ts` falls back to Vercel's own
   `VERCEL_PROJECT_PRODUCTION_URL`, so canonicals resolve to the `.vercel.app` host rather than to
   localhost — the failure that bit this project before cannot recur here. Setting it is still the
   honest thing once QA has a chosen origin.
-- **`MAIN_SITE_URL` + `REVALIDATE_TOKEN`** (the same token on both projects). Without them an
-  approved listing refreshes on the public site within 60 seconds instead of immediately. Optional.
+- **`MAIN_SITE_URL` on main-website** is not needed (it is the staff site that calls the main site's
+  revalidation route), and both projects hold `REVALIDATE_TOKEN`, so staff changes do reach the
+  public site at once.
 
 **One mismatch worth a decision, not a fix:** both projects build on **Node 26.x**, while the
 repository pins `engines.node` to `24.x` and the CI workflows use Node 24 — and `README.md` states
@@ -316,23 +389,26 @@ the repository and the deployment currently disagree about the runtime.
 
 ### What is actually running on the QA API, and why it matters
 
-The active deployment is **not** the PayU work. Timeline from the Azure deployment history and the
-GitHub Actions runs together:
+**This is no longer the awkward situation it describes below.** As of 2026-12-02 the running build
+is Actions-deployed from a commit on the remote: **`23e90ed`**, SHA
+`23e90ed3eff7452dc38b5a520aad71e3f2fa1a16`, Actions run `46753789941`, all three jobs green. It
+therefore contains the PayU work, the SEO work, the Add Listing fixes and account deletion. The API
+answers `/api/v1/public/plans` with 200, so it is serving and reading the QA database.
 
-| When | How | What |
-|---|---|---|
-| 2026-11-24 23:28Z | GitHub Actions | first deploy |
-| 2026-11-25 18:28Z | GitHub Actions | commit *"Replace MSG91 SMS provider with HYONWEB"* |
-| 2026-11-25 19:52Z | **by hand** (not Actions) | the deployment currently serving traffic |
+Kept for the history, and for the lesson in it:
 
-Two consequences worth keeping straight:
-
-1. **The deployed API has no PayU in it.** Every PayU change is local and uncommitted, by instruction.
-   The remote repository's README still describes Razorpay and MSG91 for the same reason — that is
-   expected, not a mistake.
-2. **The newest deployment was pushed by hand**, so what is running does not necessarily correspond
-   to any commit on the remote. The first thing a future deployment does is replace it, which is
-   fine; it just means the running build is not a reliable record of anything.
+> The active deployment used **not** to be the PayU work. Timeline from the Azure deployment history
+> and the GitHub Actions runs together:
+>
+> | When | How | What |
+> |---|---|---|
+> | 2026-11-24 23:28Z | GitHub Actions | first deploy |
+> | 2026-11-25 18:28Z | GitHub Actions | commit *"Replace MSG91 SMS provider with HYONWEB"* |
+> | 2026-11-25 19:52Z | **by hand** (not Actions) | the deployment that served traffic until 2026-12-01 |
+>
+> The newest deployment having been pushed by hand meant what was running did not necessarily
+> correspond to any commit on the remote — so the running build was not a reliable record of
+> anything. A later deployment replaced it, which is what fixed it.
 
 ## 12. Exact remaining tasks
 
@@ -341,12 +417,33 @@ Two consequences worth keeping straight:
 1. ~~**Apply `S0035`**~~ — **done.** Verified applied on 2026-12-01, along with `S0036`; nothing is
    pending (section 5). A `npm run db:migrate` would now apply no migration and only re-run the four
    idempotent reference seeds, so it is a write with nothing to gain and is **not** a next step.
-2. **Run `npm run db:check`** afterwards — 24 transactional checks that insert, assert and roll back.
-   `subscription_smoke` now names the provider explicitly, so it passes either side of S0035;
-   `payu_payment_verify` reads a real payment and will report none until one exists.
+2. ~~**Run `npm run db:check`**~~ — **done, 2026-12-02: all 34 passed** against QA, including the
+   new `account_deletion.sql`. They insert, assert and roll back, so nothing persisted.
+   `payu_payment_verify` reports a SKIP, honestly, because no payment has ever been recorded.
 3. **PayU test credentials** into user-secrets (`Payments:MerchantKey`, `Payments:MerchantSalt`). The
    live dashboard pair does **not** authenticate against `test.payu.in`.
 4. **`create-admin`** to make the first QA super admin — still the only way to make the first one.
+
+**The account deletion lifecycle has not been tested end to end, and that is the next real gap.**
+Nothing below should be read as a claim that it has. What exists is per-layer evidence (section 6):
+the SQL against real QA rows, the routes against the live deployment, the gate logic in tests. No
+account has been requested for deletion, no deletion has been cancelled, and no deletion has been
+finalised — not in QA, not anywhere.
+
+Two things block the walk-through, and each needs the owner's decision, not a workaround:
+
+- **A code cannot be received without a real SMS.** The deployed QA API has
+  `Sms__Provider=hyonweb` with all four credentials set (section 11), so an OTP request with a valid
+  Indian mobile number sends a real, paid message to a real phone. That needs approval for the one
+  test, and a number that is not the owner's personal account.
+- **Or `Auth:DummyOtpEnabled` on the QA App Service**, which would make every code a known constant
+  for as long as it is set. That is a deliberate weakening of authentication on a deployed
+  environment: approval first, scoped to the test, and switched off afterwards.
+
+The finaliser half (what happens when the seven days run out) is separately gated: see section 10.2.
+Testing it means either waiting out a real deadline or dispatching the workflow by hand against an
+account created for the purpose — and the workflow is off, by design, until somebody sets
+`RUN_ACCOUNT_DELETIONS`.
 
 **Then, in order:**
 
