@@ -1,0 +1,357 @@
+using BusinessDirectory.Api.Listings;
+
+namespace BusinessDirectory.UnitTests;
+
+/// <summary>
+/// The whole resolution table: every depth, every legacy shape, every ambiguity.
+///
+/// <para>
+/// Asserted here rather than against a database because CI runs with none, and because this is the
+/// one piece of the city-first migration where being wrong is invisible: a resolver that answers
+/// 404 for a page that exists, or 308 to the wrong place, produces no error anywhere. The slugs
+/// used are the real ones in the QA directory -- `hyderabad`, `alwal`, `beeramguda`, `electricians`,
+/// `restaurants` under `restaurants-and-food`, the segment `food` -- so a case here is a URL
+/// somebody can actually type.
+/// </para>
+/// </summary>
+public class UrlResolverTests
+{
+    // ---- the fixture ----------------------------------------------------------------------------
+    private static UrlResolver.Snapshot Snapshot(
+        IEnumerable<UrlResolver.HistoryRow>? history = null,
+        IEnumerable<UrlResolver.CityRow>? cities = null,
+        IEnumerable<UrlResolver.LocalityRow>? localities = null) => new(
+        (cities ?? [new UrlResolver.CityRow(1, "hyderabad")]).ToList(),
+        (localities ??
+        [
+            new UrlResolver.LocalityRow("hyderabad", "alwal"),
+            new UrlResolver.LocalityRow("hyderabad", "beeramguda"),
+            new UrlResolver.LocalityRow("hyderabad", "nacharam"),
+        ]).ToList(),
+        [
+            new UrlResolver.CategoryRow("food", CategoryTree.SegmentLevel, null),
+            new UrlResolver.CategoryRow("home-services", CategoryTree.CategoryLevel, "food"),
+            new UrlResolver.CategoryRow("restaurants-and-food", CategoryTree.CategoryLevel, "food"),
+            new UrlResolver.CategoryRow("restaurants", CategoryTree.SubcategoryLevel, "restaurants-and-food"),
+            new UrlResolver.CategoryRow("electricians", CategoryTree.SubcategoryLevel, "home-services"),
+        ],
+        (history ?? []).ToList());
+
+    /// <summary>
+    /// The listings in QA, plus whatever history a case needs. Deliberately not a mock framework:
+    /// the interface is two methods and the fake is what the test is about.
+    /// </summary>
+    private sealed class Listings : UrlResolver.IListingLookup
+    {
+        private readonly Dictionary<string, UrlResolver.ListingTarget> current = new(StringComparer.Ordinal)
+        {
+            ["hyd-links"] = new("hyderabad", "alwal", "electricians", "hyd-links"),
+        };
+
+        public Dictionary<string, UrlResolver.ListingTarget> Historical { get; } =
+            new(StringComparer.Ordinal);
+
+        public Task<UrlResolver.ListingTarget?> ByCurrentSlugAsync(string slug, CancellationToken ct) =>
+            Task.FromResult(current.GetValueOrDefault(slug));
+
+        public Task<UrlResolver.ListingTarget?> ByHistoricalSlugAsync(string slug, CancellationToken ct) =>
+            Task.FromResult(Historical.GetValueOrDefault(slug));
+    }
+
+    private static Task<UrlResolver.Resolution> Resolve(
+        string path, UrlResolver.Snapshot? snapshot = null, Listings? listings = null) =>
+        UrlResolver.ResolveAsync(path, snapshot ?? Snapshot(), listings ?? new Listings(), default);
+
+    private static async Task Redirects(string from, string to, UrlResolver.Snapshot? snapshot = null,
+        Listings? listings = null)
+    {
+        var resolution = await Resolve(from, snapshot, listings);
+        Assert.Equal(UrlResolver.Outcome.Redirect, resolution.Kind);
+        Assert.Equal(to, resolution.Target);
+    }
+
+    private static async Task NotFound(string path, UrlResolver.Snapshot? snapshot = null,
+        Listings? listings = null) =>
+        Assert.Equal(UrlResolver.Outcome.NotFound, (await Resolve(path, snapshot, listings)).Kind);
+
+    // ---- the canonical pages --------------------------------------------------------------------
+    [Fact]
+    public async Task The_city_page_renders()
+    {
+        var resolution = await Resolve("/hyderabad");
+        Assert.Equal(UrlResolver.Outcome.City, resolution.Kind);
+        Assert.Equal("hyderabad", resolution.CitySlug);
+    }
+
+    [Theory]
+    [InlineData("/hyderabad/food", UrlResolver.Outcome.Segment, "food")]
+    [InlineData("/hyderabad/restaurants-and-food", UrlResolver.Outcome.Category, "restaurants-and-food")]
+    [InlineData("/hyderabad/restaurants", UrlResolver.Outcome.Subcategory, "restaurants")]
+    public async Task Each_taxonomy_tier_renders_one_segment_under_the_city(
+        string path, UrlResolver.Outcome kind, string slug)
+    {
+        var resolution = await Resolve(path);
+        Assert.Equal(kind, resolution.Kind);
+        Assert.Equal("hyderabad", resolution.CitySlug);
+        Assert.Equal(slug, resolution.CategorySlug);
+    }
+
+    [Fact]
+    public async Task A_locality_renders_at_the_same_depth_as_a_category()
+    {
+        var resolution = await Resolve("/hyderabad/beeramguda");
+        Assert.Equal(UrlResolver.Outcome.Locality, resolution.Kind);
+        Assert.Equal("beeramguda", resolution.LocalitySlug);
+    }
+
+    [Fact]
+    public async Task A_locality_narrowed_by_a_subcategory_renders()
+    {
+        var resolution = await Resolve("/hyderabad/beeramguda/restaurants");
+        Assert.Equal(UrlResolver.Outcome.LocalityCategory, resolution.Kind);
+        Assert.Equal("beeramguda", resolution.LocalitySlug);
+        Assert.Equal("restaurants", resolution.CategorySlug);
+    }
+
+    [Fact]
+    public async Task A_listing_renders_on_its_own_path()
+    {
+        var resolution = await Resolve("/hyderabad/alwal/electricians/hyd-links");
+        Assert.Equal(UrlResolver.Outcome.Listing, resolution.Kind);
+        Assert.Equal("hyd-links", resolution.ListingSlug);
+    }
+
+    // ---- the legacy shapes ----------------------------------------------------------------------
+    [Theory]
+    // a segment, a category and a subcategory at the root
+    [InlineData("/food", "/hyderabad/food")]
+    [InlineData("/restaurants-and-food", "/hyderabad/restaurants-and-food")]
+    [InlineData("/restaurants", "/hyderabad/restaurants")]
+    // the old two-segment subcategory page: the parent is dropped, because D4 makes it redundant
+    [InlineData("/restaurants-and-food/restaurants", "/hyderabad/restaurants")]
+    [InlineData("/home-services/electricians", "/hyderabad/electricians")]
+    // the old area pages
+    [InlineData("/areas/beeramguda", "/hyderabad/beeramguda")]
+    [InlineData("/areas/beeramguda/restaurants", "/hyderabad/beeramguda/restaurants")]
+    // the courtesy forms, typed without any prefix
+    [InlineData("/beeramguda", "/hyderabad/beeramguda")]
+    [InlineData("/beeramguda/restaurants", "/hyderabad/beeramguda/restaurants")]
+    public async Task Every_legacy_shape_redirects_to_its_canonical_url(string from, string to) =>
+        await Redirects(from, to);
+
+    [Fact]
+    public async Task The_old_listing_path_redirects_through_the_listing_itself()
+    {
+        /* Rebuilt from the row, not from the segments: the new path needs a city and a locality
+           that the old path never carried. */
+        await Redirects("/home-services/electricians/hyd-links", "/hyderabad/alwal/electricians/hyd-links");
+    }
+
+    [Fact]
+    public async Task A_listing_asked_for_on_a_stale_path_is_sent_to_the_one_it_has_now()
+    {
+        // Refiled or moved: the slug alone identifies it (S0015), so the other segments are
+        // verified rather than searched on, and a wrong set is a redirect rather than a 404.
+        await Redirects(
+            "/hyderabad/nacharam/restaurants/hyd-links", "/hyderabad/alwal/electricians/hyd-links");
+    }
+
+    // ---- the broader tiers never redirect sideways ----------------------------------------------
+    [Theory]
+    [InlineData("/hyderabad/beeramguda/food", "/hyderabad/food")]
+    [InlineData("/hyderabad/beeramguda/restaurants-and-food", "/hyderabad/restaurants-and-food")]
+    [InlineData("/areas/beeramguda/food", "/hyderabad/food")]
+    [InlineData("/beeramguda/food", "/hyderabad/food")]
+    public async Task A_locality_narrowed_by_a_broader_tier_goes_up_not_sideways(string from, string to)
+    {
+        /* Depth 3 accepts subcategories only (D70), so there is no page here to render. The one
+           unambiguous page is the city-wide page for that tier -- never some other locality's,
+           which would be a destination picked out of several. */
+        await Redirects(from, to);
+    }
+
+    // ---- renames ---------------------------------------------------------------------------------
+    [Fact]
+    public async Task A_renamed_category_keeps_its_old_url_working()
+    {
+        var snapshot = Snapshot(history:
+            [new UrlResolver.HistoryRow(SlugHistory.Category, "cafes", "restaurants", null)]);
+        await Redirects("/hyderabad/cafes", "/hyderabad/restaurants", snapshot);
+        await Redirects("/cafes", "/hyderabad/restaurants", snapshot);
+    }
+
+    [Fact]
+    public async Task A_renamed_locality_keeps_its_old_url_working()
+    {
+        var snapshot = Snapshot(history:
+            [new UrlResolver.HistoryRow(SlugHistory.Locality, "beeramguda-old", "beeramguda", "hyderabad")]);
+        await Redirects("/hyderabad/beeramguda-old", "/hyderabad/beeramguda", snapshot);
+        await Redirects("/areas/beeramguda-old", "/hyderabad/beeramguda", snapshot);
+        await Redirects("/beeramguda-old", "/hyderabad/beeramguda", snapshot);
+    }
+
+    [Fact]
+    public async Task A_renamed_business_keeps_its_old_url_working()
+    {
+        var listings = new Listings();
+        listings.Historical["sri-krishna"] = new("hyderabad", "alwal", "electricians", "hyd-links");
+        await Redirects(
+            "/hyderabad/alwal/electricians/sri-krishna",
+            "/hyderabad/alwal/electricians/hyd-links",
+            listings: listings);
+    }
+
+    [Fact]
+    public async Task Three_renames_still_produce_one_hop()
+    {
+        /* The property that makes this safe at all. A stale segment is mapped to an *entity* and the
+           path is rebuilt from that entity's current slugs, so there is no chain to follow however
+           many times things have been renamed. */
+        var snapshot = Snapshot(history:
+        [
+            new UrlResolver.HistoryRow(SlugHistory.Locality, "beeramguda-old", "beeramguda", "hyderabad"),
+            new UrlResolver.HistoryRow(SlugHistory.Category, "cafes", "restaurants", null),
+        ]);
+
+        var resolution = await Resolve("/hyderabad/beeramguda-old/cafes", snapshot);
+        Assert.Equal(UrlResolver.Outcome.Redirect, resolution.Kind);
+
+        // One hop: the target resolves to a page, not to another redirect.
+        var second = await Resolve(resolution.Target!, snapshot);
+        Assert.Equal(UrlResolver.Outcome.LocalityCategory, second.Kind);
+    }
+
+    [Fact]
+    public async Task A_current_slug_is_never_hijacked_by_a_historical_one()
+    {
+        /* `restaurants` is in use now and was also something else's old name. The live tables are
+           tried first at every depth, so the page that exists wins and the history row is never
+           reached. */
+        var snapshot = Snapshot(history:
+            [new UrlResolver.HistoryRow(SlugHistory.Category, "restaurants", "electricians", null)]);
+
+        var resolution = await Resolve("/hyderabad/restaurants", snapshot);
+        Assert.Equal(UrlResolver.Outcome.Subcategory, resolution.Kind);
+        Assert.Equal("restaurants", resolution.CategorySlug);
+    }
+
+    // ---- ambiguity and identity ------------------------------------------------------------------
+    [Fact]
+    public async Task An_ambiguous_bare_locality_slug_is_not_resolved_to_either_city()
+    {
+        /* Two cities, each with an area called `kompally`. There is no correct city to pick, so
+           none is picked (decision D72): guessing would send half the visitors to the wrong city
+           and tell a search engine the two places were one. */
+        var snapshot = Snapshot(
+            cities: [new UrlResolver.CityRow(1, "hyderabad"), new UrlResolver.CityRow(2, "secunderabad")],
+            localities:
+            [
+                new UrlResolver.LocalityRow("hyderabad", "kompally"),
+                new UrlResolver.LocalityRow("secunderabad", "kompally"),
+            ]);
+
+        await NotFound("/kompally", snapshot);
+        await NotFound("/kompally/restaurants", snapshot);
+
+        // Each is still reachable on its own city's path, which is the canonical one anyway.
+        Assert.Equal(
+            UrlResolver.Outcome.Locality, (await Resolve("/hyderabad/kompally", snapshot)).Kind);
+        Assert.Equal(
+            UrlResolver.Outcome.Locality, (await Resolve("/secunderabad/kompally", snapshot)).Kind);
+    }
+
+    [Fact]
+    public async Task A_business_url_with_no_verified_identity_is_a_404_not_a_guess()
+    {
+        /* This is the Rithik Automotives case. The QA sitemap advertised
+           /automotive/car-dealers/rithik-automotives after the listing behind it had gone, and no
+           slug_history row says what became of it -- because nothing wrote that table. There is
+           therefore no verified identity, and D76 says the answer is 404.
+
+           A redirect to the one listing that happens to be in the same category would walk a
+           visitor to a different company and tell Google the two URLs were one page. */
+        await NotFound("/hyderabad/alwal/electricians/rithik-automotives");
+        await NotFound("/home-services/electricians/rithik-automotives");
+    }
+
+    [Fact]
+    public async Task A_retired_slug_claimed_by_two_entities_resolves_to_neither()
+    {
+        var snapshot = Snapshot(history:
+        [
+            new UrlResolver.HistoryRow(SlugHistory.Category, "cafes", "restaurants", null),
+            new UrlResolver.HistoryRow(SlugHistory.Category, "cafes", "electricians", null),
+        ]);
+        // Two claimants means no verified identity, which means 404 rather than a choice.
+        await NotFound("/hyderabad/cafes", snapshot);
+    }
+
+    // ---- refusals ---------------------------------------------------------------------------------
+    [Theory]
+    [InlineData("/no-such-thing")]
+    [InlineData("/hyderabad/no-such-thing")]
+    [InlineData("/hyderabad/beeramguda/no-such-thing")]
+    // a real subcategory under the wrong parent
+    [InlineData("/food/restaurants")]
+    // a real locality where a city belongs
+    [InlineData("/beeramguda/alwal/restaurants")]
+    public async Task An_unknown_path_is_not_found(string path) => await NotFound(path);
+
+    [Theory]
+    [InlineData("/a/b/c/d/e")]
+    [InlineData("/hyderabad/alwal/electricians/hyd-links/extra")]
+    public async Task Anything_deeper_than_four_segments_is_refused_before_any_lookup(string path)
+    {
+        /* A catch-all at the root turns every unmatched URL into a server render, so a scanner
+           walking six-segment paths must cost nothing. Refused on the shape alone. */
+        await NotFound(path);
+    }
+
+    [Theory]
+    [InlineData("/wp-login.php")]
+    [InlineData("/.env")]
+    [InlineData("/Hyderabad")]
+    [InlineData("/hyderabad/--double")]
+    [InlineData("/hyderabad/trailing-")]
+    [InlineData("/hyderabad/under_score")]
+    public async Task A_segment_that_is_not_shaped_like_a_slug_is_refused(string path)
+    {
+        // The same rule the *_slug_format CHECK constraints enforce, so nothing that could not be
+        // stored can reach a lookup. It also disposes of the probes for free.
+        await NotFound(path);
+    }
+
+    [Fact]
+    public async Task A_reserved_word_is_refused_rather_than_falling_through()
+    {
+        /* Unreachable in practice -- Next.js prefers a static route over a dynamic one, so /blog
+           never gets here -- but answering NotFound keeps the registry's claim and the resolver's
+           behaviour in step, rather than depending on the router to be the only thing stopping it. */
+        foreach (var reserved in UrlSlugs.ReservedFirstSegments)
+        {
+            if (reserved.Contains('.')) continue;   // not slug-shaped; refused one step earlier
+            await NotFound($"/{reserved}");
+        }
+    }
+
+    [Fact]
+    public async Task An_empty_path_is_not_found_rather_than_the_home_page()
+    {
+        /* The home page is app/page.tsx and a required catch-all does not match "/". If one ever
+           reached here it would be a routing mistake, and answering the city page would hide it. */
+        await NotFound("/");
+        await NotFound("");
+    }
+
+    // ---- the legacy city ---------------------------------------------------------------------------
+    [Fact]
+    public async Task A_legacy_path_with_no_city_in_it_belongs_to_the_first_city()
+    {
+        /* Not a guess. Every legacy URL was minted while this directory covered one city, so a path
+           with no city segment predates every city but the first -- which is the lowest id. */
+        var snapshot = Snapshot(
+            cities: [new UrlResolver.CityRow(1, "hyderabad"), new UrlResolver.CityRow(2, "warangal")]);
+        await Redirects("/restaurants", "/hyderabad/restaurants", snapshot);
+        await Redirects("/restaurants-and-food/restaurants", "/hyderabad/restaurants", snapshot);
+    }
+}

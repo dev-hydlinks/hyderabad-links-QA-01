@@ -245,17 +245,21 @@ public static class AdminPendingChangeEndpoints
         await using (var command = new SqlCommand(
             @"SELECT s.id, li.name, li.status, li.description, li.address_line, li.pincode,
                      li.phone_primary, li.phone_whatsapp, li.website_url,
-                     pc.name AS category_name, pcparent.slug AS parent_category_slug, pc.slug AS category_slug,
+                     pc.name AS category_name, ci.slug AS city_slug, pc.slug AS category_slug,
                      li.slug,
                      s.status, s.updated_at, s.review_note,
                      s.name, s.description, s.address_line, s.pincode,
                      s.phone_primary, s.phone_whatsapp, s.website_url,
-                     sc.name AS staged_category_name
+                     sc.name AS staged_category_name,
+                     -- Appended: this result set is read by position, so a column inserted in the
+                     -- middle would shift every index after it.
+                     lo.slug AS locality_slug
               FROM dbo.listings s
               JOIN dbo.listings li ON li.id = s.staged_for_listing_id
+              JOIN dbo.localities lo ON lo.id = li.locality_id
+              JOIN dbo.cities ci ON ci.id = lo.city_id
               LEFT JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
               LEFT JOIN dbo.categories pc ON pc.id = lc.category_id
-              LEFT JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
               LEFT JOIN dbo.listing_categories slc ON slc.listing_id = s.id AND slc.is_primary = 1
               LEFT JOIN dbo.categories sc ON sc.id = slc.category_id
               WHERE s.staged_for_listing_id = @listing", conn, tx))
@@ -287,7 +291,7 @@ public static class AdminPendingChangeEndpoints
                 listingId,
                 reader.GetString(1),
                 reader.GetString(2),
-                PublicUrl.ForListing(Text(10), Text(11), reader.GetString(12)),
+                PublicUrl.ForListing(Text(10), Text(24), Text(11), reader.GetString(12)),
                 reader.GetString(13),
                 reader.GetString(13) == "pending_review" ? reader.GetFieldValue<DateTimeOffset>(14) : null,
                 Text(15),

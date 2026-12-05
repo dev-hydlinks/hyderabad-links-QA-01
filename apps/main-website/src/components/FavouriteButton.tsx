@@ -1,8 +1,8 @@
 "use client";
 
 import { useActionState } from "react";
-import { toggleFavouriteAction } from "@/app/[category]/[subcategory]/[slug]/actions";
-import type { FavouriteState } from "@/app/[category]/[subcategory]/[slug]/report-state";
+import { toggleFavouriteAction } from "@/app/_listing/actions";
+import type { FavouriteState } from "@/app/_listing/report-state";
 
 /**
  * Saves this listing to the signed-in person's list, or takes it off.
@@ -14,6 +14,7 @@ export function FavouriteButton({
   city,
   locality,
   slug,
+  path,
   saved,
   signedIn,
   signInHref,
@@ -21,12 +22,14 @@ export function FavouriteButton({
   city: string;
   locality: string;
   slug: string;
+  /** This listing's canonical path, so the action can refresh the page it is pressed on. */
+  path: string;
   saved: boolean;
   signedIn: boolean;
   signInHref: string;
 }) {
   const [state, formAction, pending] = useActionState<FavouriteState>(
-    () => toggleFavouriteAction({ city, locality, slug }, saved),
+    () => toggleFavouriteAction({ city, locality, slug, path }, saved),
     { saved },
   );
 

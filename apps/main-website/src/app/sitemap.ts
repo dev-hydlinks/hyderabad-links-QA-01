@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { getSitemap } from "@/lib/api";
+import { getBlogPage, getSitemap } from "@/lib/api";
 import { absoluteUrl } from "@/lib/format";
 
 /**
@@ -9,51 +9,114 @@ import { absoluteUrl } from "@/lib/format";
  * waiting for review, a rejected one and a suspended one are all absent, as they must be — a
  * sitemap entry for a page that answers 404 is worse than no entry at all.
  *
- * It is revalidated hourly rather than built at deploy time, because listings go live between
- * deploys.
+ * <b>Every other page arrives already filtered</b>, decided by `IndexEligibility` in the API — the
+ * same decision each page's own `robots` directive is read from. This route does no filtering of
+ * its own, and that is the point: when it did, the two disagreed. The API listed every active
+ * category with no condition on anything existing beneath it, each page set `noindex` when its own
+ * search came back empty, and 139 of the 167 URLs in the QA sitemap pointed at a page telling
+ * crawlers to stay away. A sitemap entry says "this is worth your time"; a `noindex` tag says the
+ * opposite. One decision, in one place, is the only way the two cannot drift.
+ *
+ * Revalidated every five minutes rather than hourly, and the fetch underneath it carries a cache
+ * tag. The two used to be an hour each and independent, so they stacked: for up to two hours after
+ * a listing was approved the sitemap did not know, and nothing a staff member could press would
+ * shorten it.
  */
-export const revalidate = 3600;
+export const revalidate = 300;
+
+/**
+ * How many pages of the blog index to walk.
+ *
+ * The blog has no sitemap endpoint of its own, so its posts are collected by paging the public
+ * index — which is the "where supported by the existing architecture" part. The cap is here so a
+ * blog that grows unexpectedly, or a `totalPages` that comes back wrong, cannot turn one sitemap
+ * render into an unbounded number of requests. At 20 posts a page that is 1,000 posts.
+ */
+const MAX_BLOG_PAGES = 50;
+
+/**
+ * Every published post's URL.
+ *
+ * Returns what it managed to collect rather than throwing: a sitemap missing its blog posts is
+ * worth more than no sitemap at all, and the posts are also linked from `/blog`, which is in the
+ * sitemap either way, so a crawler still reaches them.
+ */
+async function blogUrls(): Promise<MetadataRoute.Sitemap> {
+  const urls: MetadataRoute.Sitemap = [];
+  try {
+    for (let page = 1; page <= MAX_BLOG_PAGES; page += 1) {
+      const result = await getBlogPage(page);
+      if (!result) break;
+
+      for (const post of result.items) {
+        urls.push({
+          url: absoluteUrl(`/blog/${post.slug}`),
+          lastModified: post.publishedAt ? new Date(post.publishedAt) : undefined,
+          changeFrequency: "yearly",
+          priority: 0.5,
+        });
+      }
+
+      if (page >= result.totalPages) break;
+    }
+  } catch (error) {
+    console.error("Could not list blog posts for the sitemap; continuing without them", error);
+  }
+  return urls;
+}
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  // The fixed pages are listed whatever the API says, so a sitemap is always served.
   /*
-   * /search is deliberately absent. Its page sets robots noindex, because a filtered result page is
-   * not a destination, and listing a page in the sitemap while telling crawlers not to index it is
-   * a contradiction — the sitemap says "this is worth your time", the page says the opposite.
-   * The category and area pages below are the real browse pages, and they are indexable.
+   * The fixed pages are listed whatever the API says, so a sitemap is always served.
+   *
+   * /search is deliberately absent: its page sets robots noindex, because a filtered result page is
+   * not a destination. /privacy and /terms are absent for the same reason while they hold
+   * placeholder text. /areas, /categories, /trending and /verified are here — they are real browse
+   * pages with content of their own, and they were missing from this list until now.
    */
   const fixed: MetadataRoute.Sitemap = [
     { url: absoluteUrl("/"), changeFrequency: "daily", priority: 1 },
     { url: absoluteUrl("/about"), changeFrequency: "yearly", priority: 0.4 },
     { url: absoluteUrl("/pricing"), changeFrequency: "monthly", priority: 0.7 },
     { url: absoluteUrl("/list-your-business"), changeFrequency: "monthly", priority: 0.7 },
+    { url: absoluteUrl("/help"), changeFrequency: "monthly", priority: 0.4 },
     { url: absoluteUrl("/blog"), changeFrequency: "weekly", priority: 0.6 },
+    { url: absoluteUrl("/areas"), changeFrequency: "weekly", priority: 0.6 },
+    { url: absoluteUrl("/categories"), changeFrequency: "weekly", priority: 0.6 },
+    { url: absoluteUrl("/trending"), changeFrequency: "daily", priority: 0.5 },
+    { url: absoluteUrl("/verified"), changeFrequency: "daily", priority: 0.5 },
   ];
 
-  const data = await getSitemap();
+  const [data, blog] = await Promise.all([getSitemap(), blogUrls()]);
   if (!data) {
     // The API is unreachable. A short sitemap of the pages we know exist beats a 500, which some
     // crawlers treat as the whole sitemap being broken.
-    return fixed;
+    return [...fixed, ...blog];
+  }
+
+  if (data.truncated) {
+    /* The API hit its 50,000-URL ceiling, so this file is now incomplete and the sitemap needs
+       splitting into an index. Logged rather than ignored: the old code read past this flag without
+       looking at it, which would have meant silently losing pages with nothing to say so. */
+    console.error(
+      "The sitemap is truncated: there are more live listings than one file may hold. " +
+        "It needs splitting into a sitemap index.",
+    );
   }
 
   return [
     ...fixed,
+    ...blog,
     ...data.listings.map((entry) => ({
       url: absoluteUrl(entry.url),
       lastModified: entry.lastModified ? new Date(entry.lastModified) : undefined,
       changeFrequency: "weekly" as const,
       priority: 0.7,
     })),
-    ...data.localities.map((entry) => ({
+    ...data.pages.map((entry) => ({
       url: absoluteUrl(entry.url),
       changeFrequency: "weekly" as const,
       priority: 0.6,
-    })),
-    ...data.categories.map((entry) => ({
-      url: absoluteUrl(entry.url),
-      changeFrequency: "weekly" as const,
-      priority: 0.5,
     })),
   ];
 }

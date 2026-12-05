@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { BreadcrumbJsonLd } from "./Breadcrumbs";
 
 export type Crumb = { label: string; href?: string };
 
@@ -26,6 +27,9 @@ type Props = {
  *
  * The last crumb is rendered as text, never a link — a link to the page you are on is a small lie,
  * and `aria-current` tells a screen reader the same thing.
+ *
+ * It also emits the `BreadcrumbList` structured data for the same trail. Here rather than in each
+ * page so the two cannot drift: see Breadcrumbs.tsx.
  */
 export function PageHero({ crumbs, title, subtitle, aside }: Props) {
   return (
@@ -37,6 +41,8 @@ export function PageHero({ crumbs, title, subtitle, aside }: Props) {
       />
 
       <div className="mx-auto max-w-[1500px] px-5 py-10 sm:px-8 sm:py-12 lg:px-12 lg:py-14 xl:px-16">
+        <BreadcrumbJsonLd crumbs={crumbs} />
+
         <nav aria-label="Breadcrumb">
           <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-brand-100">
             {crumbs.map((crumb, index) => {

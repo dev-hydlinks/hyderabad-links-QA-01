@@ -243,11 +243,15 @@ public static class SuperAdminSubscriptionEndpoints
                          pay.amount_paise AS last_payment_paise,
                          COALESCE(pay.provider_payment_id, pay.provider_order_id) AS last_payment_reference,
                          live.source, live.grant_reason, ga.display_name AS granted_by,
-                         li.slug, pc.slug AS category_slug, pcparent.slug AS parent_category_slug,
-                         last.bought_at
+                         li.slug, pc.slug AS category_slug, ci.slug AS city_slug,
+                         last.bought_at,
+                         -- Appended: this result set is read by position, so a column inserted in
+                         -- the middle would shift every index after it.
+                         lo.slug AS locality_slug
                   FROM dbo.listings li
                   JOIN dbo.listing_entitlements e ON e.listing_id = li.id
                   JOIN dbo.localities lo ON lo.id = li.locality_id
+                  JOIN dbo.cities ci ON ci.id = lo.city_id
                   LEFT JOIN dbo.users u ON u.id = li.created_by_user_id
                   /* The period in force, for how it came about. The entitlement view says what the
                      listing may do; it does not say who paid, which is the question a report about
@@ -264,7 +268,6 @@ public static class SuperAdminSubscriptionEndpoints
                   LEFT JOIN dbo.admin_users ga ON ga.id = live.granted_by_admin_id
                   LEFT JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
                   LEFT JOIN dbo.categories pc ON pc.id = lc.category_id
-                  LEFT JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
                   -- Has this listing ever bought a period? That is what separates 'lapsed' from
                   -- 'never paid', and the entitlement view cannot say: both read as free.
                   OUTER APPLY (
@@ -340,7 +343,8 @@ public static class SuperAdminSubscriptionEndpoints
                 reader.IsDBNull(17) ? null : reader.GetString(17),
                 reader.IsDBNull(18) ? null : reader.GetString(18),
                 Listings.PublicUrl.ForListing(
-                    reader.IsDBNull(21) ? null : reader.GetString(21),
+                    reader.GetString(21),
+                    reader.GetString(23),
                     reader.IsDBNull(20) ? null : reader.GetString(20),
                     reader.GetString(19))));
         }

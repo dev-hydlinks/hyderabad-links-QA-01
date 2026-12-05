@@ -65,7 +65,7 @@ const stripComments = (source) =>
  * worth doing on its own rather than inside a release.
  */
 const ALLOWED = new Map([
-  ["apps/main-website/src/lib/api.ts:55", "getJson: the throw is the public site's error boundary"],
+  ["apps/main-website/src/lib/api.ts:74", "getJson: the throw is the public site's error boundary"],
   ["apps/staff-website/src/lib/admin-api.ts:115", "same shape as getJson, on the admin surface"],
   ["apps/staff-website/src/lib/super-admin-api.ts:99", "same shape as getJson, on the super-admin surface"],
 ]);

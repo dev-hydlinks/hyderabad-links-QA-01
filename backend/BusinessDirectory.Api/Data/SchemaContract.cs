@@ -74,7 +74,15 @@ public static class SchemaContract
        writes the 'deletion_pending' status, so a database without S0037 would fail at the moment an
        owner pressed Delete rather than at startup -- which is exactly the kind of late failure this
        declaration exists to turn into an early one. */
-    public const int MinimumSchemaVersion = 37;
+    /* Raised to 38 by the city-first URL work. `UrlSlugs` INSERTs into, UPDATEs and DELETEs from
+       dbo.url_slugs on every category, segment and area that is created, renamed or deleted, with
+       no OBJECT_ID probe and no fallback -- so against an S0037 database the first rename in the
+       admin panel would fail on a table that does not exist. Declared here so db-verify refuses the
+       database before the deployment rather than after it.
+
+       dbo.slug_history is *not* what sets this number. That table has existed since S0001; what
+       changed is that something finally reads and writes it. */
+    public const int MinimumSchemaVersion = 38;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately

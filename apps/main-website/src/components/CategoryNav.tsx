@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { navLabel } from "@/lib/categories";
+import { categoryPath } from "@/lib/urls";
 import type { Category } from "@/lib/types";
 
 /**
@@ -280,7 +281,7 @@ export function CategoryNav({ tree }: { tree: Category[] }) {
               {isOpen ? (
                 <div id={panelId} className={PANEL_CLASS}>
                   <Link
-                    href={`/${parent.slug}`}
+                    href={categoryPath(parent.slug)}
                     className="text-xs font-black tracking-[0.18em] text-brand-700 uppercase hover:underline"
                   >
                     All {parent.name} &rarr;
@@ -288,7 +289,7 @@ export function CategoryNav({ tree }: { tree: Category[] }) {
                   <ul className="mt-4 grid grid-cols-2 gap-x-8 gap-y-2 md:grid-cols-3 xl:grid-cols-4">
                     {parent.children.map((child) => (
                       <li key={child.slug}>
-                        <Link href={`/${parent.slug}/${child.slug}`} className={PANEL_LINK_CLASS}>
+                        <Link href={categoryPath(child.slug)} className={PANEL_LINK_CLASS}>
                           {child.name}
                         </Link>
                       </li>
@@ -326,7 +327,7 @@ export function CategoryNav({ tree }: { tree: Category[] }) {
               <ul className="mt-4 grid grid-cols-2 gap-x-8 gap-y-2 md:grid-cols-3 xl:grid-cols-4">
                 {tree.map((parent) => (
                   <li key={parent.slug}>
-                    <Link href={`/${parent.slug}`} className={PANEL_LINK_CLASS}>
+                    <Link href={categoryPath(parent.slug)} className={PANEL_LINK_CLASS}>
                       {parent.name}
                     </Link>
                   </li>
@@ -376,7 +377,7 @@ export function CategoryNav({ tree }: { tree: Category[] }) {
                   <ul id={panelId} className="pb-3">
                     <li>
                       <Link
-                        href={`/${parent.slug}`}
+                        href={categoryPath(parent.slug)}
                         className="block py-2 pl-3 text-sm font-black text-brand-700"
                       >
                         All {parent.name} &rarr;
@@ -384,7 +385,7 @@ export function CategoryNav({ tree }: { tree: Category[] }) {
                     </li>
                     {parent.children.map((child) => (
                       <li key={child.slug}>
-                        <Link href={`/${parent.slug}/${child.slug}`} className="block py-2 pl-3 text-sm text-ink">
+                        <Link href={categoryPath(child.slug)} className="block py-2 pl-3 text-sm text-ink">
                           {child.name}
                         </Link>
                       </li>

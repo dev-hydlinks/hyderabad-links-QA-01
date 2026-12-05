@@ -127,11 +127,12 @@ public static class ListingAlertEndpoints
         string name;
         string? listingUrl;
         await using (var lookup = new SqlCommand(
-            @"SELECT li.name, li.slug, pc.slug, pcparent.slug
+            @"SELECT li.name, li.slug, pc.slug, ci.slug, lo.slug
               FROM dbo.listings li
+              JOIN dbo.localities lo ON lo.id = li.locality_id
+              JOIN dbo.cities ci ON ci.id = lo.city_id
               LEFT JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
               LEFT JOIN dbo.categories pc ON pc.id = lc.category_id
-              LEFT JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
               WHERE li.id = @id", conn, tx))
         {
             lookup.Parameters.AddWithValue("id", id);
@@ -143,7 +144,8 @@ public static class ListingAlertEndpoints
 
             name = reader.GetString(0);
             listingUrl = PublicUrl.ForListing(
-                reader.IsDBNull(3) ? null : reader.GetString(3),
+                reader.GetString(3),
+                reader.GetString(4),
                 reader.IsDBNull(2) ? null : reader.GetString(2),
                 reader.GetString(1));
         }

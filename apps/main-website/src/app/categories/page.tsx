@@ -5,6 +5,7 @@ import { CategoryThumb } from "@/components/CategoryThumb";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { getCategories, getPageMeta, getSegments, withPageMeta } from "@/lib/api";
 import { absoluteUrl } from "@/lib/format";
+import { categoryPath } from "@/lib/urls";
 
 export async function generateMetadata(): Promise<Metadata> {
   const applied = withPageMeta(
@@ -90,7 +91,7 @@ export default async function CategoriesPage() {
                     key={category.slug}
                     className="rounded-2xl border border-line bg-white p-5 shadow-[0_8px_22px_#002a340b]"
                   >
-                    <Link href={`/${category.slug}`} className="flex items-center gap-3 group">
+                    <Link href={categoryPath(category.slug)} className="flex items-center gap-3 group">
                       <CategoryThumb slug={category.slug} name={category.name} className="h-11 w-11 shrink-0" />
                       {/* h3, under the segment's h2: the page is a three-tier contents list now,
                           and a screen reader's heading outline should say so. */}
@@ -102,7 +103,7 @@ export default async function CategoriesPage() {
                         {category.children.map((child) => (
                           <li key={child.slug}>
                             <Link
-                              href={`/${category.slug}/${child.slug}`}
+                              href={categoryPath(child.slug)}
                               className="inline-block rounded-full border border-line px-3 py-1.5 text-[13px] font-bold text-brand-700 transition hover:border-brand-700 hover:bg-brand-50"
                             >
                               {child.name}

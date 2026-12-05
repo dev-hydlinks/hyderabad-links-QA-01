@@ -103,10 +103,8 @@ public static class OwnerListingEndpoints
         @"SELECT li.id, li.slug, li.name, li.description, li.address_line, li.pincode, li.phone_primary, li.phone_whatsapp,
                  li.website_url, li.location.Lat, li.location.Long,
                  ci.slug, lo.slug, lo.name, pc.slug, pc.name, li.status, li.review_note, li.reviewed_at,
-                 -- Appended rather than placed where they belong logically: this result set is read
-                 -- by position, so inserting a column in the middle silently shifts every index
-                 -- after it. New columns go on the end.
-                 pcparent.slug AS parent_category_slug,
+                 -- New columns go on the end: this result set is read by position, so
+                 -- inserting one in the middle silently shifts every index after it.
                  e.effective_plan_slug, e.effective_plan_name, e.is_verified, e.paid_until,
                  (SELECT COUNT_BIG(*) FROM dbo.listing_alerts a
                   WHERE a.listing_id = li.id AND a.acknowledged_at IS NULL) AS open_alerts,
@@ -130,15 +128,15 @@ public static class OwnerListingEndpoints
              that a placeholder is listed -- so an owner who started a business had no way back to
              it.
 
-             pcparent is LEFT for a second reason worth keeping: a primary category at the top tier
-             has a NULL parent_id, and an inner join dropped those listings too.
+             PublicUrl.ForListing already takes the category slug as nullable and answers null,
+             which its own summary describes as a listing with no public page. The DTO says the
+             same.
 
-             PublicUrl.ForListing already takes both slugs as nullable and answers null, which its
-             own summary describes as a listing with no public page. The DTO now says the same. */
+             The parent category is no longer joined: a public path is
+             /city/locality/category/slug since the city-first cutover (D61), and the city and
+             locality are already selected above. */
           LEFT JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
           LEFT JOIN dbo.categories pc ON pc.id = lc.category_id
-          -- A public path is /parent/category/slug, so the parent travels with every listing.
-          LEFT JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
           /* Not the staged copies (S0034). A staged listing is a real row in this table -- the
              owner's proposed next version of a published listing -- and it belongs to the same
              business, so without this it would appear in My Listings as a second business. It is
@@ -578,19 +576,19 @@ public static class OwnerListingEndpoints
             r.GetString(16),
             r.IsDBNull(17) ? null : r.GetString(17),
             r.IsDBNull(18) ? null : r.GetFieldValue<DateTimeOffset>(18),
-            PublicUrl.ForListing(r.IsDBNull(19) ? null : r.GetString(19), category, slug),
+            PublicUrl.ForListing(city, locality, category, slug),
+            r.GetString(19),
             r.GetString(20),
-            r.GetString(21),
-            r.GetBoolean(22),
-            r.IsDBNull(23) ? null : r.GetFieldValue<DateTimeOffset>(23),
+            r.GetBoolean(21),
+            r.IsDBNull(22) ? null : r.GetFieldValue<DateTimeOffset>(22),
             // COUNT_BIG returns bigint; the count of open alerts on one listing fits an int easily.
-            (int)r.GetInt64(24),
+            (int)r.GetInt64(23),
             /* The staged edit itself is read separately (LoadOwned), so this stays null here and is
                filled in there. These two say what *this* row is: a staged copy, or a new listing
                nobody has saved yet. */
             PendingChanges: null,
-            StagedForListingId: r.IsDBNull(25) ? null : r.GetInt64(25),
-            IsPlaceholder: r.GetBoolean(26));
+            StagedForListingId: r.IsDBNull(24) ? null : r.GetInt64(24),
+            IsPlaceholder: r.GetBoolean(25));
     }
 
     private static async Task<OwnerListingDto?> LoadOwned(SqlConnection conn, SqlTransaction? tx, long userId, long listingId, CancellationToken ct)

@@ -5,7 +5,14 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { getBlogPage, getPageMeta, withPageMeta } from "@/lib/api";
 import { absoluteUrl } from "@/lib/format";
 
-export async function generateMetadata(): Promise<Metadata> {
+/** `?page=` as a positive integer. Anything else, including junk and negatives, means page 1. */
+function pageNumber(raw: string | undefined): number {
+  const parsed = Number.parseInt(raw ?? "1", 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
+export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
+  const page = pageNumber((await searchParams).page);
   const applied = withPageMeta(
     {
       title: "Blog",
@@ -14,7 +21,21 @@ export async function generateMetadata(): Promise<Metadata> {
     await getPageMeta("static", "blog"),
   );
 
-  return { ...applied, alternates: { canonical: absoluteUrl("/blog") } };
+  /* <b>This did not read `searchParams` at all.</b> So every page of the index claimed the title
+     "Blog", claimed `/blog` as its canonical URL, and asked to be indexed — three copies of one
+     page as far as a crawler could tell, and no way to reach pages two and three through the
+     canonical it was given.
+
+     The canonical stays `/blog` even on page two, which is deliberate and is not the same mistake:
+     a paged view carries no content that page one does not reach, so pointing it at the first page
+     consolidates the signal. What makes that safe is the `noindex` below — a paged view asks not
+     to be indexed, and `follow` keeps the crawler walking to the posts. */
+  return {
+    ...applied,
+    title: page > 1 ? `${applied.title} - page ${page}` : applied.title,
+    alternates: { canonical: absoluteUrl("/blog") },
+    robots: applied.robots ?? (page > 1 ? { index: false, follow: true } : undefined),
+  };
 }
 
 /* **No `revalidate` export, deliberately.** It said 3600 and read as "posts appear within the
@@ -38,9 +59,7 @@ function formatDate(iso: string): string {
  * rather than being a decorative strip on the homepage.
  */
 export default async function BlogIndexPage({ searchParams }: Props) {
-  const { page: rawPage } = await searchParams;
-  const parsed = Number.parseInt(rawPage ?? "1", 10);
-  const page = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1;
+  const page = pageNumber((await searchParams).page);
 
   const result = await getBlogPage(page);
 
@@ -76,6 +95,11 @@ export default async function BlogIndexPage({ searchParams }: Props) {
                           expanded to against this `relative` parent, so the 16/10 box, the crop and
                           the hover zoom are unchanged. A cover that fails to load leaves the tinted
                           box, which is what a post with no cover shows today. */}
+                      {/* `alt=""` on purpose, not an omission. The whole card is one link whose
+                          text is the post's title, two elements down; naming the image as well
+                          would make a screen reader read the title twice and say nothing new. An
+                          empty alt is the correct markup for an image that repeats its own
+                          caption. */}
                       <img
                         src={post.coverImageUrl}
                         alt=""
@@ -103,8 +127,15 @@ export default async function BlogIndexPage({ searchParams }: Props) {
 
           {result.totalPages > 1 ? (
             <nav className="mt-10 flex items-center justify-between gap-4" aria-label="Blog pages">
+              {/* Newer posts are the *lower* page number, so that link is rel="prev" and the older
+                  one is rel="next". The pair tells a crawler the pages are one sequence rather
+                  than three unrelated lists. */}
               {page > 1 ? (
-                <Link href={`/blog?page=${page - 1}`} className="font-bold text-brand-700 hover:underline">
+                <Link
+                  href={`/blog?page=${page - 1}`}
+                  rel="prev"
+                  className="font-bold text-brand-700 hover:underline"
+                >
                   &larr; Newer
                 </Link>
               ) : (
@@ -114,7 +145,11 @@ export default async function BlogIndexPage({ searchParams }: Props) {
                 Page {result.page} of {result.totalPages}
               </span>
               {page < result.totalPages ? (
-                <Link href={`/blog?page=${page + 1}`} className="font-bold text-brand-700 hover:underline">
+                <Link
+                  href={`/blog?page=${page + 1}`}
+                  rel="next"
+                  className="font-bold text-brand-700 hover:underline"
+                >
                   Older &rarr;
                 </Link>
               ) : (

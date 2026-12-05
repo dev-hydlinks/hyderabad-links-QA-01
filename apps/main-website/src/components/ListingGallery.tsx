@@ -71,12 +71,13 @@ export function ListingGallery({ media, businessName }: { media: ListingMedia[];
                 aria-label={`Open photo ${index + 1} of ${photos.length}`}
                 className="group block w-full cursor-zoom-in overflow-hidden rounded-xl border border-line bg-surface focus:ring-2 focus:ring-brand-700 focus:outline-none"
               >
-                {/* The alt text names the business: there is nothing stored describing each
-                    picture, and an invented description would be worse than none for a screen
-                    reader. */}
+                {/* `alt=""` because the button around it is already named "Open photo 2 of 7".
+                    The thumbnail is the control's face, not content of its own, and a non-empty
+                    alt here only competed with the label that actually says what pressing it
+                    does. */}
                 <img
                   src={photo.url}
-                  alt={businessName}
+                  alt=""
                   width={photo.width ?? undefined}
                   height={photo.height ?? undefined}
                   loading="lazy"
@@ -143,9 +144,13 @@ export function ListingGallery({ media, businessName }: { media: ListingMedia[];
             </>
           ) : null}
 
+          {/* Here the picture *is* the content, so it is named — and numbered, so stepping
+              through a gallery of eight does not read the same five words eight times. There is
+              nothing stored describing an individual photo, and an invented description would be
+              worse than none; the position is at least true. */}
           <img
             src={current.url}
-            alt={businessName}
+            alt={`Photo ${open! + 1} of ${photos.length} of ${businessName}`}
             onClick={(event) => event.stopPropagation()}
             className="max-h-[88vh] max-w-full rounded-lg object-contain"
           />

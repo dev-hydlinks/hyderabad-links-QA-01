@@ -44,18 +44,12 @@ export function navLabel(category: { slug: string; name: string }): string {
   return NAV_SHORT_NAMES[category.slug] ?? category.name;
 }
 
-/**
- * Where a category's own page lives: /shopping/supermarkets-and-groceries, or /shopping.
- *
- * Takes the two fields it actually reads rather than a `SearchCategory`, so the staff-curated
- * `PopularCategory` on the homepage can use it too. Both carry a slug and a `parentSlug` that is
- * null at the top level, and that pair is all this address is. One definition is the point: the
- * homepage had its own copy of this expression, the interpolations went missing from it, and every
- * chip on the busiest page on the site pointed at `//` for days without anything noticing.
+/*
+ * `categoryPath` used to live here, taking a `{ slug, parentSlug }` pair because a subcategory's
+ * page lived under its parent. It is in `lib/urls.ts` now and takes a slug and a city, because the
+ * parent left the path at the city-first cutover: every tier sits one segment under the city, and
+ * a caller that still had to supply a parent could supply the wrong one.
  */
-export function categoryPath(category: { slug: string; parentSlug: string | null }): string {
-  return category.parentSlug ? `/${category.parentSlug}/${category.slug}` : `/${category.slug}`;
-}
 
 /** Finds a category (parent or sub-category) by slug. */
 export function findCategory(tree: Category[], slug: string): { slug: string; name: string } | null {
@@ -113,3 +107,26 @@ export function exactCategory(text: string, categories: SearchCategory[]): Searc
   );
 }
 
+
+/**
+ * A subcategory by its own slug alone, with the parent it is filed under.
+ *
+ * The city-first path no longer carries the parent — `/hyderabad/restaurants`, not
+ * `/hyderabad/restaurants-and-food/restaurants` — so the parent is looked up rather than read from
+ * the URL. That is strictly better than `findSubCategory` above, which checks a parent the visitor
+ * typed: there is now one URL per subcategory and no pair to get wrong, and the breadcrumb says
+ * what the database says rather than what somebody put in the address bar.
+ *
+ * Returns the first match. Slugs are unique across the whole taxonomy (decision D4) and
+ * `dbo.url_slugs` refuses a duplicate at write time, so there is never a second.
+ */
+export function findSubcategoryBySlug(
+  tree: Category[],
+  slug: string,
+): { parent: Category; sub: SubCategory } | null {
+  for (const parent of tree) {
+    const sub = parent.children.find((c) => c.slug === slug);
+    if (sub) return { parent, sub };
+  }
+  return null;
+}

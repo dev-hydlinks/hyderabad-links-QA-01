@@ -3,14 +3,27 @@ import { PageHero } from "@/components/PageHero";
 import { ListingCard } from "@/components/ListingCard";
 import { Pagination } from "@/components/Pagination";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { getPageMeta, searchListings, withPageMeta } from "@/lib/api";
+import { getCategories, getPageMeta, searchListings, withPageMeta } from "@/lib/api";
 import { DEFAULT_CITY, DEFAULT_CITY_NAME } from "@/lib/brand";
+import { findCategory } from "@/lib/categories";
 import { absoluteUrl } from "@/lib/format";
 
-export async function generateMetadata(): Promise<Metadata> {
+type Props = { searchParams: Promise<{ page?: string; category?: string }> };
+
+/** `?page=` as a positive integer. Anything else, including junk and negatives, means page 1. */
+function pageNumber(raw: string | undefined): number {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 1;
+}
+
+export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
+  const { page: rawPage, category } = await searchParams;
+  const page = pageNumber(rawPage);
+  const filter = category ? findCategory(await getCategories(), category) : null;
+
   const applied = withPageMeta(
     {
-      title: "Verified businesses",
+      title: filter ? `Verified ${filter.name.toLowerCase()}` : "Verified businesses",
       description: `Businesses in ${DEFAULT_CITY_NAME} that have paid to be verified and had their details checked.`,
     },
     // "static", not "page": page_meta's CHECK allows listing, category, locality and
@@ -19,10 +32,24 @@ export async function generateMetadata(): Promise<Metadata> {
     await getPageMeta("static", "verified"),
   );
 
-  return { ...applied, alternates: { canonical: absoluteUrl("/verified") } };
-}
+  /* <b>Every variant of this page points its canonical at `/verified`.</b> `?category=cafes` is a
+     filter over the same collection, and the page that ought to rank for verified cafes is the
+     cafes page itself — not a second, thinner list of them over here. `?page=2` likewise carries
+     nothing page one does not reach.
 
-type Props = { searchParams: Promise<{ page?: string; category?: string }> };
+     That consolidation is only safe because of the `noindex` below. A canonical is a hint a
+     crawler may decline; a filtered or paged view that also asked to be indexed would be a second
+     candidate for the same query, which is the duplicate-content problem rather than the fix for
+     it. `follow` is kept either way, so the businesses listed here are still crawled. */
+  const filtered = Boolean(category) || page > 1;
+
+  return {
+    ...applied,
+    title: page > 1 ? `${applied.title} - page ${page}` : applied.title,
+    alternates: { canonical: absoluteUrl("/verified") },
+    robots: applied.robots ?? (filtered ? { index: false, follow: true } : undefined),
+  };
+}
 
 /**
  * Every Verified business — the original's `VerifiedListingGroup`, with its by-category variant
@@ -33,7 +60,7 @@ type Props = { searchParams: Promise<{ page?: string; category?: string }> };
  */
 export default async function VerifiedPage({ searchParams }: Props) {
   const { page: rawPage, category } = await searchParams;
-  const page = Math.max(Number(rawPage ?? "1") || 1, 1);
+  const page = pageNumber(rawPage);
 
   const results = await searchListings({
     city: DEFAULT_CITY,

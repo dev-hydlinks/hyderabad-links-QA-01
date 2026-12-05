@@ -51,25 +51,27 @@ public static class FavouriteEndpoints
         }
 
         await using var command = db.CreateCommand(
-            /* pcparent.slug, not ci.slug and lo.slug: a listing's page is
-               /[category]/[subcategory]/[slug], and this query used to build a four-segment path
-               from the city and locality, which matches no route -- so every link from a
-               customer's saved list to the listing was a 404. See PublicUrl. */
+            /* ci.slug and lo.slug, because a listing's page is
+               /[city]/[locality]/[category]/[slug] since the city-first cutover (D61). The path is
+               never built by hand here: a link from a customer's saved list to a listing was a 404
+               for a whole release because this query and the route disagreed. See PublicUrl. */
             @"SELECT li.id, li.name, pc.name, lo.name, li.phone_primary,
-                     pcparent.slug, pc.slug, li.slug,
+                     ci.slug, pc.slug, li.slug,
                      (SELECT m.storage_key FROM dbo.listing_media m
                       WHERE m.listing_id = li.id AND m.kind = 'logo' AND m.is_hidden = 0
                       ORDER BY m.sort_order, m.id OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY),
                      -- A comparison is not a value in SQL Server, so the yes/no answer is a bit.
                      CAST(CASE WHEN li.status = 'active' THEN 1 ELSE 0 END AS bit) AS is_available,
-                     f.created_at
+                     f.created_at,
+                     -- Appended: this result set is read by position, so a column inserted in the
+                     -- middle would shift every index after it.
+                     lo.slug AS locality_slug
               FROM dbo.favourites f
               JOIN dbo.listings li ON li.id = f.listing_id
               JOIN dbo.localities lo ON lo.id = li.locality_id
               JOIN dbo.cities ci ON ci.id = lo.city_id
               JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
               JOIN dbo.categories pc ON pc.id = lc.category_id
-              JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
               WHERE f.customer_id = @customer
               ORDER BY f.created_at DESC");
         command.Parameters.AddWithValue("customer", customerId);
@@ -84,8 +86,9 @@ public static class FavouriteEndpoints
                 reader.GetString(2),
                 reader.GetString(3),
                 reader.GetString(4),
-                // Not null: the parent join makes both category slugs present for every row.
-                Listings.PublicUrl.ForListing(reader.GetString(5), reader.GetString(6), reader.GetString(7))!,
+                // Not null: the inner joins make every segment of the path present for every row.
+                Listings.PublicUrl.ForListing(
+                    reader.GetString(5), reader.GetString(11), reader.GetString(6), reader.GetString(7))!,
                 reader.IsDBNull(8) ? null : storage.PublicUrl(reader.GetString(8)),
                 reader.GetBoolean(9),
                 reader.GetFieldValue<DateTimeOffset>(10)));

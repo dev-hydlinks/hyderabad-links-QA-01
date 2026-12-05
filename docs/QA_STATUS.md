@@ -1,6 +1,8 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-02 — the owner **account deletion** release: committed, pushed, migrated and
+**Updated:** 2026-12-05 — the **city-first URL and SEO architecture** was implemented locally: see
+section 14. Nothing was committed, pushed, deployed or migrated, and the QA database was not written
+to or read from by that work. Previously 2026-12-02 — the owner **account deletion** release: committed, pushed, migrated and
 deployed, with sections 5, 6, 8, 10.2, 11 and 12 re-measured against the live environment. Release
 commit **`23e90ed`** (`feat: secure owner account deletion lifecycle`). Previously 2026-12-01 —
 section 5 re-measured and corrected (migration state, connection state), section 12 item 1 closed.
@@ -492,3 +494,141 @@ account created for the purpose — and the workflow is off, by design, until so
   `PROJECT_STATUS.md`.
 - When instructions conflict or the target environment is unclear, stop and ask the user.
 - Do not make assumptions about the QA database or infrastructure.
+
+## 14. City-first URL and SEO architecture (2026-12-05)
+
+Implemented locally, on `checkpoint/db-target-guard-enforcement`, **uncommitted**. The scheme and
+its reasoning are in `docs/seo-architecture.md`; the decisions are **D61–D77** in
+`docs/decisions.md`.
+
+### What changed
+
+Every public page moved under the city: `/hyderabad`, `/hyderabad/food`, `/hyderabad/beeramguda`,
+`/hyderabad/beeramguda/restaurants`, `/hyderabad/beeramguda/restaurants/sri-krishna`. The old
+category-first and `/areas/**` shapes permanently redirect (308), in one hop. `/areas` itself, the
+A–Z locality index, is untouched and must never redirect. `/categories` and `/search` are unchanged.
+
+The website now has one dynamic route, `app/[...path]/page.tsx`, which asks
+`GET /api/v1/public/resolve` what a path means and does as it is told. Indexability became one
+decision in the API (`IndexEligibility`) read by both the sitemap and each page's own `robots`
+directive — the fix for 139 of the 167 URLs in the QA sitemap pointing at a page that asked crawlers
+to stay away.
+
+### Verified by running it
+
+| Command | Result |
+|---|---|
+| `node scripts/check-migrations.mjs` | passed |
+| `npm run test:scripts` | **313 passed, 0 failed** |
+| `npm run test:web` | **33 passed, 0 failed** |
+| `npm run typecheck` | passed, both websites |
+| `npm run build` | passed, both production builds, exit 0 |
+| `dotnet build backend/BusinessDirectory.sln` | succeeded, **0 warnings** |
+| `dotnet test backend/BusinessDirectory.sln` | **1,083 unit + 369 integration = 1,452 passed, 0 failed** |
+| `npm run verify` (all of the above in one run) | **exit 0** |
+
+The builds log `ECONNREFUSED` because no API is running locally; that is the documented
+degrade-gracefully path (`getCategories`, `getLocalities` and the sitemap each fall back), and both
+builds still exit 0.
+
+### Run against the QA database, and what it found
+
+Two read-only commands were run against the QA database (`hyderab3_qa2_hl_db`, on the approved QA
+server; the guard printed its verdict first, and neither command writes):
+
+| Command | Result |
+|---|---|
+| `npm run db:slug-collisions` | **No collisions.** No locality/category clash, no duplicate slug, no reserved word. |
+| `npm run db:url-map` | not run yet — it reads `dbo.url_slugs`, which does not exist until S0038 is applied |
+
+`npm run db:migrate` was then run **by the owner** and **failed**. S0038 was refused by its own
+CHECK constraint:
+
+> Number 547 — The INSERT statement conflicted with the CHECK constraint `url_slugs_slug_format`
+> … table `dbo.url_slugs`, column 'slug'.
+
+Three of the script's four backfills were terminated. DbUp uses `TransactionPerScriptStrategy`, so
+**the whole script rolled back, journal row included**: `dbo.url_slugs` does not exist, the QA
+database is exactly as it was before the attempt, and nothing needs undoing. That was confirmed
+afterwards by a new existence line in `npm run db:slug-collisions`, which prints
+`dbo.url_slugs does not exist yet, so S0038 has not been applied.`
+
+**The data was never wrong. The constraint was.** The character class was written
+`'%[^a-z0-9._-]%'` — hyphen last, which reads naturally and is how S0001 spells its narrower rule.
+SQL Server's `LIKE` parses the trailing `_-]` as a *range* starting at `_` rather than as two
+literals, so the hyphen falls outside the permitted set and the constraint rejects **every
+hyphenated slug**. That is why 12 of 103 localities (`banjara-hills`, `lb-nagar`, `sr-nagar`, …) and
+120 of 158 categories (`real-estate`, `restaurants-and-food`, …) were refused, and why the cities
+backfill was the one that passed: `hyderabad` has no hyphen. S0001 gets away with `[^a-z0-9-]`
+only because there its `-` follows the completed `0-9` range.
+
+Hex dumps of the rejected slugs were read before changing anything, to rule out the other
+explanation — an invisible character or a non-ASCII dash in the data. `real-estate` dumped as
+`7200650061006C002D00650073007400610074006500`: plain ASCII, `2D` for the hyphen, nothing hidden.
+
+The fix is the hyphen **first** in the class — `'%[^-a-z0-9._]%'`, which cannot be read as a range —
+applied in three places, with the reason written out at each:
+
+- `database/sqlserver/migrations/S0038__url_slug_registry.sql`
+- `backend/BusinessDirectory.Api/Data/UrlReports.cs` (both occurrences)
+- `database/sqlserver/checks/url_slugs.sql`
+
+**The gate was also wrong, and has been fixed.** `db:slug-collisions` checked collisions and
+reserved words but not the format rule, so it passed a database that the migration then refused —
+exactly the late failure it exists to prevent. It now runs S0038's format predicate verbatim and
+reports each offending slug with the sub-rule it broke, its byte length and a hex dump. Re-run after
+the fix, it reports **"No collisions and no malformed slugs. S0038's backfill has nothing to
+refuse."**
+
+`npm run verify` was re-run after the fix: **exit 0** (313 script tests, 33 web tests, both
+production builds, 0 .NET warnings, 1,452 .NET tests, 0 failures).
+
+### Still not run, and why
+
+- **`npm run db:check -- url_slugs` has not been run.** The new check is written but unexecuted, so
+  it is **unverified against a real database** — it has not even been parsed by SQL Server. The
+  checks insert, assert and roll back, which is write SQL, and no write SQL has been executed from
+  this session.
+- **`npm run db:url-map` has not been run.** It needs `dbo.url_slugs`, so it needs S0038 applied
+  first.
+- **S0038 is not applied.** The corrected script has not been run; the one run that was attempted
+  failed and rolled back.
+
+### Before S0038 is applied
+
+In this order. Each needs the owner's explicit approval for that step. Steps 1 and 2 are done.
+
+1. ~~`npm run db:slug-collisions`~~ — done, and it now checks the format rule as well. Clean.
+2. ~~Resolve whatever it reports~~ — nothing to resolve in the data; the constraint was corrected
+   instead.
+3. `npm run db:migrate` to apply S0038, with the corrected CHECK. Additive: it creates one table
+   and inserts; it drops nothing, alters no existing constraint, and contains no UPDATE of any slug
+   column. The previous failure left nothing behind, so this is a first attempt, not a retry on a
+   dirty database.
+4. `npm run db:check -- url_slugs`, which is also the first time that file will have been parsed.
+5. `npm run db:url-map`, to see the old-to-new mapping for every active row.
+
+`SchemaContract.MinimumSchemaVersion` is now **38**, so `db-verify` will refuse the QA database
+until step 3 has run. That is the intended order for a *deployment*: the declaration is what turns a
+late failure into an early one.
+
+### The deployment trap, restated
+
+`.github/workflows/deploy-qa-api.yml` fires on any push to `checkpoint/db-target-guard-enforcement`
+touching `backend/**`, with no CI in front of it. This work touches 32 backend files, so **a push
+is a deployment** to `hyderabad-links-qa-api-01`. It also raises the schema contract to 38, so
+deploying before S0038 is applied leaves the API refusing its own database. Nothing has been pushed.
+
+### Known gaps carried forward
+
+- The sitemap is one file capped at 50,000 URLs. `truncated` is logged as an error when the cap is
+  hit; splitting into a sitemap index is not done and is not needed at today's size.
+- After a staff rename that changes a slug, the renamed page catches up within its ordinary
+  300-second window rather than at once. The staff website is frozen for this release and sends the
+  pre-edit slug; see D74, where the limit is stated rather than claimed away.
+- `/hyderabad` has no staff SEO override, because `page_meta`'s CHECK cannot hold one. Giving it one
+  needs a migration and a staff-website change (D75).
+- A locality-plus-subcategory page has no SEO override either: `page_meta` is keyed by one entity
+  and there is no such entity.
+- Two of the three indexing gates are configured off (`Seo:Indexing`). Turning one on is a setting,
+  not a code change.

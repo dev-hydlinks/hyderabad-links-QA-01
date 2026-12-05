@@ -136,12 +136,68 @@ export type ListingMedia = {
 /** One URL for the sitemap. `lastModified` is only known for listings. */
 export type SitemapEntry = { url: string; lastModified: string | null };
 
-/** `truncated` is true when there are more live listings than one sitemap file may hold. */
+/**
+ * Everything the sitemap should list.
+ *
+ * `pages` is every indexable page that is not a listing — the city, its segments, categories and
+ * subcategories, its localities and the locality-plus-subcategory pairs that have something on
+ * them. **It arrives already filtered.** The API decides indexability once
+ * (`IndexEligibility`) and this website renders what it is sent, which is what stops the
+ * sitemap and the pages' own robots directives disagreeing: they used to be computed separately,
+ * and 139 of 167 URLs in the QA sitemap carried `noindex` on the page they pointed at.
+ *
+ * It replaced `localities` and `categories`, which were separate lists only because the two kinds
+ * of page had separate shapes. Under city-first URLs they are the same shape.
+ *
+ * `truncated` is true when there are more live listings than one sitemap file may hold.
+ */
 export type Sitemap = {
   listings: SitemapEntry[];
-  localities: SitemapEntry[];
-  categories: SitemapEntry[];
+  pages: SitemapEntry[];
   truncated: boolean;
+};
+
+/**
+ * Whether one public page may be indexed, and why not when it may not.
+ *
+ * `key` is the page's own slug, or `locality/category` for a pair. `reason` is in words so the page
+ * can be told apart from a page that is merely new — "no categories are assigned to this segment"
+ * is something a staff member can act on.
+ *
+ * A page kind this list does not cover — the home page, the blog, /about — keeps whatever its own
+ * template decides. An absent entry means "no opinion", not "do not index".
+ */
+export type PageEligibility = {
+  entityType: string;
+  key: string;
+  path: string;
+  indexable: boolean;
+  reason: string;
+  listings: number;
+};
+
+/**
+ * What a public path means, as the API's resolver answers it.
+ *
+ * `kind` is `notFound`, `redirect`, or the page to render: `city`, `segment`, `category`,
+ * `subcategory`, `locality`, `localityCategory` or `listing`. `target` is set only for `redirect`.
+ */
+export type Resolved = {
+  kind:
+    | "notFound"
+    | "redirect"
+    | "city"
+    | "segment"
+    | "category"
+    | "subcategory"
+    | "locality"
+    | "localityCategory"
+    | "listing";
+  target: string | null;
+  citySlug: string | null;
+  localitySlug: string | null;
+  categorySlug: string | null;
+  listingSlug: string | null;
 };
 
 /** Flat, search-friendly view of the category tree (sub-categories first, then parents). */

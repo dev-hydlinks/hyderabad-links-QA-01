@@ -100,7 +100,7 @@ export async function reportListingAction(
  * the next render, so this only reports a failure.
  */
 export async function toggleFavouriteAction(
-  target: { city: string; locality: string; slug: string },
+  target: { city: string; locality: string; slug: string; path: string },
   currentlySaved: boolean,
 ): Promise<FavouriteState> {
   const result = currentlySaved ? await forgetFavourite(target) : await saveFavourite(target);
@@ -108,8 +108,14 @@ export async function toggleFavouriteAction(
     return { saved: currentlySaved, message: "We could not save that just now. Please try again." };
   }
 
-  // The listing page shows the pressed state, so it has to be re-rendered.
-  revalidatePath(`/areas/${target.locality}`, "layout");
+  /* The listing page shows the pressed state, so it has to be re-rendered — and `path` is the
+     listing's own canonical URL, passed down from the page rather than rebuilt here.
+
+     It used to read `revalidatePath(`/areas/${target.locality}`, "layout")`, which refreshed the
+     area page and never the listing's. The listing has not lived under `/areas/` since S0015, so
+     that call had been refreshing the wrong page for its whole life — the kind of silent miss that
+     costs nothing visible, because the page expires on its own a minute later. */
+  revalidatePath(target.path);
   revalidatePath("/my/saved");
   return { saved: !currentlySaved };
 }

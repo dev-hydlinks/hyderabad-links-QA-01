@@ -217,13 +217,14 @@ public static class AdminSeoEndpoints
             @"WITH matches AS (
                   SELECT li.id, li.name, li.status, li.slug, lo.name AS locality_name,
                          pc.name AS category_name, pc.slug AS category_slug,
-                         pcparent.slug AS parent_category_slug,
-                         CASE WHEN pm.id IS NULL THEN CAST(0 AS bit) ELSE CAST(1 AS bit) END AS has_override
+                         ci.slug AS city_slug,
+                         CASE WHEN pm.id IS NULL THEN CAST(0 AS bit) ELSE CAST(1 AS bit) END AS has_override,
+                         lo.slug AS locality_slug
                   FROM dbo.listings li
                   JOIN dbo.localities lo ON lo.id = li.locality_id
+                  JOIN dbo.cities ci ON ci.id = lo.city_id
                   LEFT JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
                   LEFT JOIN dbo.categories pc ON pc.id = lc.category_id
-                  LEFT JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
                   LEFT JOIN dbo.page_meta pm ON pm.entity_type = 'listing' AND pm.entity_id = li.id
                   /* Staged edits and unsaved new listings have no public page to write a
                      title for (S0034): a staged row may never be active, which is the condition
@@ -235,7 +236,8 @@ public static class AdminSeoEndpoints
               )
               SELECT (SELECT COUNT_BIG(*) FROM matches) AS total,
                      m.id, m.name, m.status, m.slug, m.locality_name,
-                     m.category_name, m.category_slug, m.parent_category_slug, m.has_override
+                     m.category_name, m.category_slug, m.city_slug, m.has_override,
+                     m.locality_slug
               FROM (SELECT 1 AS one) AS always_one_row
               LEFT JOIN (
                   SELECT TOP (@limit) * FROM matches ORDER BY name ASC, id ASC
@@ -268,7 +270,8 @@ public static class AdminSeoEndpoints
                 reader.GetString(5),
                 reader.IsDBNull(6) ? null : reader.GetString(6),
                 Listings.PublicUrl.ForListing(
-                    reader.IsDBNull(8) ? null : reader.GetString(8),
+                    reader.GetString(8),
+                    reader.GetString(10),
                     reader.IsDBNull(7) ? null : reader.GetString(7),
                     reader.GetString(4)),
                 reader.GetBoolean(9)));

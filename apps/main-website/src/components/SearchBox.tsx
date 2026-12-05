@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { LocalityCombobox, type LocalityChoice } from "@/components/LocalityCombobox";
-import { categoryPath, exactCategory } from "@/lib/categories";
+import { exactCategory } from "@/lib/categories";
+import { categoryPath, localityCategoryPath } from "@/lib/urls";
 import type { SearchCategory } from "@/lib/types";
 
 type Props = {
@@ -84,19 +85,19 @@ export function SearchBox({ categories, initialQuery = "", placeholders = [] }: 
     }
 
     if (category && place) {
-      router.push(`/areas/${place.slug}/${category.slug}`);
+      router.push(localityCategoryPath(place.slug, category.slug));
       return;
     }
 
     /* Picking a category from the list and pressing Search should land on that category's page,
-       not on a search for its name: /shopping/supermarkets-and-groceries is the real page, and
+       not on a search for its name: /hyderabad/supermarkets-and-groceries is the real page, and
        /search?q=... is a filtered view of the same thing with a worse address.
 
        Only when the text *is* the category name, which is what picking it from the list leaves
        behind. Typing "supermarket" stays on /search, where the full-text match can do better than
        one category's worth of results. */
     if (category && !place && text.toLowerCase() === category.name.toLowerCase()) {
-      router.push(categoryPath(category));
+      router.push(categoryPath(category.slug));
       return;
     }
 

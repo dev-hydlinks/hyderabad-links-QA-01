@@ -44,10 +44,44 @@ function walk(dir) {
 
 const pages = walk(publicApp).filter((f) => /[/\\]page\.tsx$/.test(f));
 
+/**
+ * One route's whole source: its `page.tsx` and every module co-located beside it.
+ *
+ * <b>Reading `page.tsx` alone stopped being enough at the city-first cutover.</b> The catch-all
+ * route, `app/[...path]/page.tsx`, resolves a path and then delegates to a view module next to it —
+ * `city-view.tsx`, `taxonomy-view.tsx`, `listings-view.tsx`, `listing-view.tsx` — and it is those
+ * that build the metadata. Seven of the site's nine page kinds now live there.
+ *
+ * So a reader that looked only at `page.tsx` would have reported those seven pages as emitting no
+ * canonical (true of the file, false of the page) and would have seen none of their `getPageMeta`
+ * lookups at all — which is worse, because an unseen lookup is exactly the defect this file exists
+ * to catch. One such lookup was in fact written and missed during that work: `getPageMeta("city",
+ * …)`, an `entity_type` the CHECK constraint cannot hold.
+ *
+ * Not recursive: a view sits beside its page, and a nested folder is a route of its own with its
+ * own entry in `pages`.
+ */
+function routeSource(pageFile) {
+  const dir = dirname(pageFile);
+  return readdirSync(dir)
+    .filter((entry) => /\.tsx?$/.test(entry))
+    .filter((entry) => statSync(join(dir, entry)).isFile())
+    .map((entry) => stripComments(readFileSync(join(dir, entry), "utf8")))
+    .join("\n");
+}
+
+/* Comments are stripped before anything is matched, so prose *about* a lookup is not read as one.
+   Needed as soon as this started reading whole folders: `city-view.tsx` explains in a doc comment
+   why it does not call `getPageMeta("city", …)`, and an unstripped reader found that sentence and
+   reported the very lookup the comment exists to say was removed. */
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+}
+
 /** Every override lookup the public site performs: { entityType, key, literal, file }. */
 const lookups = [];
 for (const file of pages) {
-  const source = readFileSync(file, "utf8");
+  const source = routeSource(file);
   for (const m of source.matchAll(/getPageMeta\(\s*"([a-z]+)"\s*,\s*([^)]+?)\s*\)/g)) {
     const rawKey = m[2].trim();
     // A quoted key is a literal we can check; anything else is computed at runtime.
@@ -145,7 +179,7 @@ test("every indexable public page sets a canonical URL", () => {
   const missing = [];
   for (const file of pages) {
     if (PRIVATE.test(file)) continue;
-    const source = readFileSync(file, "utf8");
+    const source = routeSource(file);
     if (source.includes("canonical")) continue;
     // A page whose every path sets index:false has nothing to canonicalise.
     if (/robots:\s*(?:applied\.robots\s*\?\?\s*)?\{\s*index:\s*false/.test(source)) continue;

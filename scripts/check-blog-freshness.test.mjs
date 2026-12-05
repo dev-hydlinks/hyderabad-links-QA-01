@@ -82,7 +82,14 @@ test("the reads that are meant to be cached still are", () => {
      panel invalidates by tag. Both must keep a numeric window. */
   const body = stripComments(api);
 
-  assert.match(body, /categories",\s*\d+\)/, "the category tree must stay cached");
+  /* Tagged as well as cached, which is stronger than the window alone. `TAXONOMY_TAG` is what a
+     rename invalidates: without it a renamed category keeps its old slug in the menu for up to the
+     full 300 seconds, and nothing a staff member can press shortens that. */
+  assert.match(
+    body,
+    /categories",\s*\d+,\s*\[TAXONOMY_TAG\]/,
+    "the category tree must stay cached, and tagged so a taxonomy change can refresh it",
+  );
   assert.match(body, /\d+,\s*\[PAGE_META_TAG\]/, "the page-meta read must stay cached and tagged");
 });
 

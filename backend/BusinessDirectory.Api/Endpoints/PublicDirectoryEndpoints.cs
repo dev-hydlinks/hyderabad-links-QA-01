@@ -147,7 +147,7 @@ public static class PublicDirectoryEndpoints
            have shown seven rows where it expects seventeen until the new build went out. */
         group.MapGet("/segments", GetSegments);
         group.MapGet("/listings/nearby", GetNearby);
-        group.MapGet("/listings/{parentCategorySlug}/{categorySlug}/{slug}", GetListing);
+        group.MapGet("/listings/{citySlug}/{localitySlug}/{categorySlug}/{slug}", GetListing);
         return group;
     }
 
@@ -418,8 +418,7 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
 
         await using var command = db.CreateCommand(
             @"SELECT TOP (@max) li.slug, li.name, ci.slug, lo.slug, lo.name, pc.slug, pc.name,
-                     li.location.STDistance(p.pt), li.address_line, li.phone_primary, li.phone_whatsapp,
-                     pcparent.slug AS parent_category_slug
+                     li.location.STDistance(p.pt), li.address_line, li.phone_primary, li.phone_whatsapp
               FROM (SELECT geography::Point(@lat, @lng, 4326) AS pt) p
               -- ST_DWithin(a, b, r) meant within r metres, which is a plain distance comparison
               -- here. The spatial index is still used: SQL Server recognises STDistance() <= value.
@@ -427,10 +426,9 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
               JOIN dbo.localities lo ON lo.id = li.locality_id
               JOIN dbo.cities ci ON ci.id = lo.city_id
               JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
+              -- Inner, not left: a listing with no primary category has no page to point a
+              -- card at, because its path is built from one.
               JOIN dbo.categories pc ON pc.id = lc.category_id
-              -- The parent of the primary category, because a public path starts with it. Inner,
-              -- not left: a listing with no parent category has no page to point a card at.
-              JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
               WHERE (@cat IS NULL OR EXISTS (
                         SELECT 1
                         FROM dbo.listing_categories x
@@ -464,21 +462,28 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
                 reader.IsDBNull(8) ? null : reader.GetString(8),
                 reader.GetString(9),
                 reader.IsDBNull(10) ? null : reader.GetString(10),
-                PublicUrl.ForListing(reader.GetString(11), categorySlug, slug)!));
+                PublicUrl.ForListing(
+                    reader.GetString(2), reader.GetString(3), categorySlug, slug)!));
         }
         return Results.Ok(results);
     }
 
     /// <summary>
-    /// One listing, addressed as /parent-category/category/slug.
+    /// One listing, addressed as /city/locality/category/slug (decision D61).
     ///
     /// The slug alone identifies it — S0015 made that unique across the whole directory — so the
-    /// two category segments are verified rather than searched on. That is deliberate: a listing
-    /// refiled under a different category is still found, and the caller is told the path it
-    /// should be using instead of getting a 404 for a page that exists.
+    /// other three segments are verified rather than searched on. That is deliberate: a listing
+    /// refiled under a different category, or moved to another area, is still found, and the
+    /// caller is told the path it should be using instead of getting a 404 for a page that exists.
     /// </summary>
     private static async Task<IResult> GetListing(
-        string parentCategorySlug, string categorySlug, string slug, SqlDatabase db, IMediaStorage storage, CancellationToken ct)
+        string citySlug,
+        string localitySlug,
+        string categorySlug,
+        string slug,
+        SqlDatabase db,
+        IMediaStorage storage,
+        CancellationToken ct)
     {
         await using var command = db.CreateCommand(
             @"SELECT li.slug, li.name, li.description, li.address_line, li.pincode, li.phone_primary, li.phone_whatsapp,
@@ -486,15 +491,13 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
                      ci.slug, ci.name, lo.slug, lo.name, pc.slug, pc.name, li.id,
                      -- The badge comes from the entitlement view, never from li.plan_slug: that
                      -- column says what was bought, the view says what is still paid for.
-                     e.is_verified,
-                     pcparent.slug AS parent_category_slug
+                     e.is_verified
               FROM dbo.listings li
               JOIN dbo.listing_entitlements e ON e.listing_id = li.id
               JOIN dbo.localities lo ON lo.id = li.locality_id
               JOIN dbo.cities ci ON ci.id = lo.city_id
               JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
               JOIN dbo.categories pc ON pc.id = lc.category_id
-              JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
               WHERE li.slug = @slug AND li.status = 'active'");
         command.Parameters.AddWithValue("slug", slug);
 
@@ -507,14 +510,16 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
         var actualCategorySlug = reader.GetString(14);
         var listingId = reader.GetInt64(16);
         var isVerified = reader.GetBoolean(17);
-        var actualParentSlug = reader.GetString(18);
+        var actualCitySlug = reader.GetString(10);
+        var actualLocalitySlug = reader.GetString(12);
 
         /* The slug found a listing; the path has to agree before it is served. Answering on the
-           wrong category path would give one listing two live URLs, which is the duplicate-content
+           wrong path would give one listing several live URLs, which is the duplicate-content
            problem canonical tags exist to clean up after. 404 here, and the website turns it into
            a redirect to the right path using the Url on the DTO it gets from the correct one. */
         if (!string.Equals(actualCategorySlug, categorySlug, StringComparison.Ordinal) ||
-            !string.Equals(actualParentSlug, parentCategorySlug, StringComparison.Ordinal))
+            !string.Equals(actualCitySlug, citySlug, StringComparison.Ordinal) ||
+            !string.Equals(actualLocalitySlug, localitySlug, StringComparison.Ordinal))
         {
             return Results.NotFound();
         }
@@ -551,7 +556,8 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
             reader.GetString(13),
             actualCategorySlug,
             reader.GetString(15),
-            PublicUrl.ForListing(actualParentSlug, actualCategorySlug, reader.GetString(0))!,
+            PublicUrl.ForListing(
+                actualCitySlug, actualLocalitySlug, actualCategorySlug, reader.GetString(0))!,
             media,
             isVerified,
             links,

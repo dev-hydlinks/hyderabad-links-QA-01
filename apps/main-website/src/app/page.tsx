@@ -18,8 +18,9 @@ import {
   withPageMeta,
 } from "@/lib/api";
 import { BRAND_NAME, DEFAULT_CITY, DEFAULT_CITY_NAME } from "@/lib/brand";
-import { categoryPath, toSearchCategories } from "@/lib/categories";
+import { toSearchCategories } from "@/lib/categories";
 import { absoluteUrl } from "@/lib/format";
+import { categoryPath } from "@/lib/urls";
 
 // Fetches live data, so it must render per request (never at build time).
 export const dynamic = "force-dynamic";
@@ -88,18 +89,21 @@ export default async function HomePage() {
      protocol-relative URL that leaves the site — or at `/`. The repeated addresses were also the
      `key` below, so they were duplicate React keys at the same time. One correct address fixes
      both, and nothing here can produce a duplicate: a category is popular by a flag on its own row
-     (S0025), so it appears in this list at most once, and its path is unique to it. */
+     (S0025), so it appears in this list at most once, and its path is unique to it.
+
+     `parentSlug` is no longer read: every tier sits one segment under the city now, so a curated
+     subcategory and a curated top-level category have the same shape of address. */
   const quickLinks =
     curation.popularCategories.length > 0 ?
       curation.popularCategories.map((category) => ({
         slug: category.slug,
         name: category.name,
-        href: categoryPath(category),
+        href: categoryPath(category.slug),
       }))
     : tree.slice(0, 7).map((parent) => ({
         slug: parent.slug,
         name: parent.name,
-        href: categoryPath({ slug: parent.slug, parentSlug: null }),
+        href: categoryPath(parent.slug),
       }));
 
   return (
@@ -337,7 +341,6 @@ export default async function HomePage() {
                 <CategoryCard
                   key={parent.slug}
                   title={parent.name}
-                  parentSlug={parent.slug}
                   items={parent.children.slice(0, ITEMS_PER_CARD)}
                 />
               ))}

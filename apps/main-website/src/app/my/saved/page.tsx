@@ -65,6 +65,8 @@ export default async function FavouritesPage() {
               className="flex items-start gap-4 rounded-xl border border-line bg-white p-5 shadow-[0_8px_22px_#002a340b]"
             >
               {item.logoUrl ? (
+                /* Decorative: the business name is the link immediately beside it, so naming the
+                   logo as well would make a screen reader say the same thing twice. */
                 <img
                   src={item.logoUrl}
                   alt=""

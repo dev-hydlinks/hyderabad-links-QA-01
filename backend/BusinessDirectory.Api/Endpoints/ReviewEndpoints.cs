@@ -288,13 +288,17 @@ public static class ReviewEndpoints
 
                Inner, like every other listing-URL query here: a write only ever files a listing
                under a level-2 category, so requiring a parent excludes nothing that can exist. */
-            @"SELECT r.id, r.listing_id, li.name, pcparent.slug, pc.slug, li.slug,
-                     r.rating, r.body, r.status, r.moderation_note, r.created_at
+            @"SELECT r.id, r.listing_id, li.name, ci.slug, pc.slug, li.slug,
+                     r.rating, r.body, r.status, r.moderation_note, r.created_at,
+                     -- Appended rather than placed beside ci.slug: this result set is read by
+                     -- position, so a column inserted in the middle shifts every index after it.
+                     lo.slug AS locality_slug
               FROM dbo.reviews r
               JOIN dbo.listings li ON li.id = r.listing_id
+              JOIN dbo.localities lo ON lo.id = li.locality_id
+              JOIN dbo.cities ci ON ci.id = lo.city_id
               JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
               JOIN dbo.categories pc ON pc.id = lc.category_id
-              JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
               WHERE r.customer_id = @customer
               ORDER BY r.created_at DESC");
         command.Parameters.AddWithValue("customer", customerId);
@@ -307,8 +311,9 @@ public static class ReviewEndpoints
                 reader.GetInt64(0),
                 reader.GetInt64(1),
                 reader.GetString(2),
-                // Not null: the parent join above makes both slugs present for every row returned.
-                PublicUrl.ForListing(reader.GetString(3), reader.GetString(4), reader.GetString(5))!,
+                // Not null: the inner joins above make every segment present for each row returned.
+                PublicUrl.ForListing(
+                    reader.GetString(3), reader.GetString(11), reader.GetString(4), reader.GetString(5))!,
                 reader.GetInt16(6),
                 reader.GetString(7),
                 reader.GetString(8),
@@ -353,13 +358,15 @@ public static class ReviewEndpoints
                          -- For the listing's public path. Left, not inner, unlike the public
                          -- queries: a listing with no primary category has no public page, and the
                          -- queue shows its reviews anyway so they can still be decided.
-                         pcparent.slug AS parent_slug, pc.slug AS category_slug, li.slug AS listing_slug
+                         ci.slug AS city_slug, pc.slug AS category_slug, li.slug AS listing_slug,
+                         lo.slug AS locality_slug
                   FROM dbo.reviews r
                   JOIN dbo.listings li ON li.id = r.listing_id
+                  JOIN dbo.localities lo ON lo.id = li.locality_id
+                  JOIN dbo.cities ci ON ci.id = lo.city_id
                   LEFT JOIN dbo.customers c ON c.id = r.customer_id
                   LEFT JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
                   LEFT JOIN dbo.categories pc ON pc.id = lc.category_id
-                  LEFT JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
                   WHERE r.status = @status
               ),
               page AS (
@@ -367,7 +374,7 @@ public static class ReviewEndpoints
               )
               SELECT (SELECT COUNT_BIG(*) FROM matching),
                      p.id, p.listing_id, p.listing_name, p.rating, p.body, p.phone_e164, p.created_at,
-                     p.parent_slug, p.category_slug, p.listing_slug
+                     p.city_slug, p.category_slug, p.listing_slug, p.locality_slug
               FROM (SELECT 1 AS one) AS always_one_row
               LEFT JOIN page p ON 1 = 1
               ORDER BY p.created_at");
@@ -397,6 +404,7 @@ public static class ReviewEndpoints
                 // Null for a listing with no primary category, which ForListing returns for itself.
                 PublicUrl.ForListing(
                     reader.IsDBNull(8) ? null : reader.GetString(8),
+                    reader.IsDBNull(11) ? null : reader.GetString(11),
                     reader.IsDBNull(9) ? null : reader.GetString(9),
                     reader.GetString(10))));
         }

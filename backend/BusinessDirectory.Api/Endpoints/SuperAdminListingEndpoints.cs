@@ -344,9 +344,15 @@ public static class SuperAdminListingEndpoints
         await ListingWriter.UpdateListing(conn, tx, id, value, latitude, longitude, ct);
         await ListingWriter.SetPrimaryCategory(conn, tx, id, categoryId.Value, ct);
 
+        /* A staff rename moves the public URL and records the old one, so every link that pointed
+           at it permanently redirects (decisions D62 and D65). An owner editing the same field
+           moves nothing (D63), which is why this call is here and not in UpdateListing. */
+        var newSlug = await ListingWriter.RenameByStaffAsync(conn, tx, id, value.Name, ct);
+
         await AuditLog.WriteAsync(
             conn, tx, admin.Id, "listing.edited_by_super_admin", "listing",
-            id.ToString(System.Globalization.CultureInfo.InvariantCulture), http, new { status }, ct);
+            id.ToString(System.Globalization.CultureInfo.InvariantCulture), http,
+            new { status, slug = newSlug }, ct);
 
         var dto = await AdminListingEndpoints.LoadDetail(conn, tx, id, ct);
         await tx.CommitAsync(ct);

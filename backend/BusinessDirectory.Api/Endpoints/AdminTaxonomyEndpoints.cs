@@ -13,11 +13,18 @@ namespace BusinessDirectory.Api.Endpoints;
 ///
 /// Two rules shape the whole file.
 ///
-/// **A slug is never edited.** `/hyderabad/madhapur/dentists/smile-care` is built from a city, a
-/// locality and a category slug, so renaming a slug silently breaks every link and search result
-/// that pointed at it. Listings have `slug_history` to survive that; categories and localities have
-/// no such table, so the slug is settled once, when the row is created, and only the display name
-/// moves afterwards. Admins who need a different slug create the new row and retire the old one.
+/// **A slug follows its name, and the old one keeps working** (decisions D62 and D65). Renaming a
+/// category or an area moves its public URL, and the word it used to answer on is recorded in
+/// `slug_history` so the old URL permanently redirects (308) to the new one.
+///
+/// This is the reverse of what this file used to do, and the reason for the reversal is worth
+/// recording. The old rule was "a slug is never edited", because `slug_history` -- created by
+/// S0001 with a comment promising exactly this behaviour -- was never read or written by anything:
+/// a rename would have broken every link that pointed at the old URL with nothing to catch it. The
+/// rule was correct for as long as that table was empty. `SlugHistory` fills it in, and
+/// `dbo.url_slugs` (S0038) refuses a rename onto a word something else already occupies, so the
+/// opposite rule is now the safe one. A business owner renaming their own business is the one case
+/// that still moves no URL (D63): staff renames move slugs, owners' do not.
 ///
 /// **Retiring is not deleting.** `is_active = 0` hides a row from the public site everywhere
 /// (PublicDirectoryEndpoints filters on it) while leaving the listings that sit on it intact.
@@ -270,6 +277,17 @@ public static class AdminTaxonomyEndpoints
                 statusCode: StatusCodes.Status409Conflict);
         }
 
+        /* The registry claim, in the same transaction. A category and an area are both one segment
+           under the city, so `categories_slug_key` alone no longer proves this slug is free -- an
+           area may already hold it, and nothing but this table would notice. */
+        if (!await UrlSlugs.TryClaimTaxonomyAsync(conn, tx, slug, level, id, ct))
+        {
+            return Results.Problem(
+                $"Something already uses the web address '{slug}' -- an area, most likely, since "
+                + "areas and categories share one level of the URL. Use a different name.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
         await AuditLog.WriteAsync(
             conn, tx, admin.Id, "taxonomy.category_created", "category",
             id.ToString(System.Globalization.CultureInfo.InvariantCulture), http,
@@ -307,11 +325,57 @@ public static class AdminTaxonomyEndpoints
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginSqlTransactionAsync(ct);
 
+        /* The slug the row carries now, and its tier, read before anything is written: a rename
+           needs to know what it is moving away from, and the tier decides which registry kind the
+           row holds. */
+        string currentSlug;
+        short level;
+        await using (var lookup = new SqlCommand(
+            "SELECT slug, level FROM dbo.categories WHERE id = @id", conn, tx))
+        {
+            lookup.Parameters.AddWithValue("id", id);
+            await using var reader = await lookup.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+            {
+                return Results.NotFound();
+            }
+            currentSlug = reader.GetString(0);
+            level = reader.GetInt16(1);
+        }
+
+        /* Does this rename move the URL?
+
+           Only when the name was changed *and* the slug derived from it differs. "Cafés" and
+           "Cafes" both derive `cafes`, and a rename that produces the same slug moves nothing --
+           so it writes no history row and no redirect, which is right: there is no old URL to
+           preserve. */
+        string? newSlug = null;
+        if (name is not null)
+        {
+            if (!TryReadSlug(name, out var derived, out var slugError))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [slugError] });
+            }
+            if (!string.Equals(derived, currentSlug, StringComparison.Ordinal))
+            {
+                /* Both the live slugs and the retired ones count as taken. A slug that used to
+                   point somewhere must not be handed to something else, or the old URL would
+                   quietly start serving a different page -- so the second "Dentists" becomes
+                   `dentists-2` whether the first is still called that or merely used to be. */
+                var taken = await SlugHistory.TakenAsync(
+                    conn, tx, SlugHistory.Category, string.Empty,
+                    "SELECT slug FROM dbo.categories", ct);
+                taken.Remove(currentSlug);
+                newSlug = SlugGenerator.NextFree(derived, taken);
+            }
+        }
+
         /* COALESCE leaves a field alone when the request omitted it, so this one statement serves
-           "rename", "reorder" and "retire" without three endpoints. The slug is absent on purpose. */
+           "rename", "reorder" and "retire" without three endpoints. */
         await using (var update = new SqlCommand(
             @"UPDATE dbo.categories
               SET name = COALESCE(@name, name),
+                  slug = COALESCE(@slug, slug),
                   sort_order = COALESCE(@sort, sort_order),
                   is_active = COALESCE(@active, is_active),
                   updated_at = SYSDATETIMEOFFSET()
@@ -319,11 +383,29 @@ public static class AdminTaxonomyEndpoints
         {
             update.Parameters.AddWithValue("id", id);
             update.Parameters.Add(new SqlParameter("name", SqlDbType.NVarChar) { Value = (object?)name ?? DBNull.Value });
+            update.Parameters.Add(new SqlParameter("slug", SqlDbType.NVarChar) { Value = (object?)newSlug ?? DBNull.Value });
             update.Parameters.Add(new SqlParameter("sort", SqlDbType.Int) { Value = (object?)request.SortOrder ?? DBNull.Value });
             update.Parameters.Add(new SqlParameter("active", SqlDbType.Bit) { Value = (object?)request.IsActive ?? DBNull.Value });
             if (await update.ExecuteNonQueryAsync(ct) == 0)
             {
                 return Results.NotFound();
+            }
+        }
+
+        if (newSlug is not null)
+        {
+            /* The old word is recorded against this category's id, and the registry row moves with
+               it -- in this transaction, across every city's scope, because the taxonomy is
+               registered per city. A registry refusal rolls the whole rename back rather than
+               leaving the category renamed in `categories` and still claimed under its old slug. */
+            await SlugHistory.RecordAsync(
+                conn, tx, SlugHistory.Category, id, string.Empty, currentSlug, ct);
+
+            if (!await UrlSlugs.TryRenameTaxonomyAsync(conn, tx, currentSlug, newSlug, ct))
+            {
+                return Results.Problem(
+                    $"Something already uses the web address '{newSlug}'. Use a different name.",
+                    statusCode: StatusCodes.Status409Conflict);
             }
         }
 
@@ -344,7 +426,16 @@ public static class AdminTaxonomyEndpoints
         await AuditLog.WriteAsync(
             conn, tx, admin.Id, "taxonomy.category_updated", "category",
             id.ToString(System.Globalization.CultureInfo.InvariantCulture), http,
-            new { name, sortOrder = request.SortOrder, isActive = request.IsActive, subcategoriesRetired = cascaded }, ct);
+            new
+            {
+                name,
+                slug = newSlug,
+                previousSlug = newSlug is null ? null : currentSlug,
+                level,
+                sortOrder = request.SortOrder,
+                isActive = request.IsActive,
+                subcategoriesRetired = cascaded,
+            }, ct);
         await tx.CommitAsync(ct);
 
         return Results.NoContent();
@@ -411,6 +502,11 @@ public static class AdminTaxonomyEndpoints
             delete.Parameters.AddWithValue("id", id);
             await delete.ExecuteNonQueryAsync(ct);
         }
+
+        /* The slug becomes claimable again, in every city's scope. Only deleting does this --
+           retiring keeps the row, so the word stays occupied while the category may yet come back
+           and nothing else can take it in the meantime (decision D77). */
+        await UrlSlugs.ReleaseTaxonomyAsync(conn, tx, slug, ct);
 
         await AuditLog.WriteAsync(
             conn, tx, admin.Id, "taxonomy.category_deleted", "category",
@@ -484,16 +580,6 @@ public static class AdminTaxonomyEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [slugError] });
         }
 
-        /* `areas` is reserved: an area page is /areas/madhapur, so a segment with that slug would
-           make every area page unreachable. The same check guards category creation. */
-        if (string.Equals(slug, PublicUrl.ReservedFirstSegment, StringComparison.Ordinal))
-        {
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["name"] = [$"'{PublicUrl.ReservedFirstSegment}' is reserved for area pages. Please use a different name."],
-            });
-        }
-
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginSqlTransactionAsync(ct);
 
@@ -503,6 +589,14 @@ public static class AdminTaxonomyEndpoints
         {
             return Results.Problem(
                 $"Something already uses the web address '{slug}'. Slugs are unique across segments, categories and subcategories, so a page can be one segment deep. Use a different name.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        if (!await UrlSlugs.TryClaimTaxonomyAsync(conn, tx, slug, CategoryTree.SegmentLevel, id, ct))
+        {
+            return Results.Problem(
+                $"Something already uses the web address '{slug}' -- an area, most likely, since "
+                + "areas and the taxonomy share one level of the URL. Use a different name.",
                 statusCode: StatusCodes.Status409Conflict);
         }
 
@@ -726,6 +820,16 @@ public static class AdminTaxonomyEndpoints
                 statusCode: StatusCodes.Status409Conflict);
         }
 
+        // An area and a category share one level of the URL, so the registry has the last word.
+        if (!await UrlSlugs.TryClaimAsync(
+                conn, tx, UrlSlugs.CityScope(cityId), slug, UrlSlugs.KindLocality, id, ct))
+        {
+            return Results.Problem(
+                $"Something already uses the web address '{slug}' in this city -- a category, most "
+                + "likely, since areas and categories share one level of the URL. Use a different name.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
         await AuditLog.WriteAsync(
             conn, tx, admin.Id, "taxonomy.locality_created", "locality",
             id.ToString(System.Globalization.CultureInfo.InvariantCulture), http,
@@ -777,9 +881,48 @@ public static class AdminTaxonomyEndpoints
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginSqlTransactionAsync(ct);
 
+        // The slug now and the city it belongs to: an area's slug is unique per city, so the city
+        // is part of the question "is this word free?".
+        string currentSlug;
+        int cityId;
+        await using (var lookup = new SqlCommand(
+            "SELECT slug, city_id FROM dbo.localities WHERE id = @id", conn, tx))
+        {
+            lookup.Parameters.AddWithValue("id", id);
+            await using var reader = await lookup.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+            {
+                return Results.NotFound();
+            }
+            currentSlug = reader.GetString(0);
+            cityId = reader.GetInt32(1);
+        }
+
+        var scopeKey = SlugHistory.ScopeFor(SlugHistory.Locality, cityId);
+        string? newSlug = null;
+        if (name is not null)
+        {
+            if (!TryReadSlug(name, out var derived, out var slugError))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [slugError] });
+            }
+            if (!string.Equals(derived, currentSlug, StringComparison.Ordinal))
+            {
+                // Live and retired area slugs in this city, plus every taxonomy slug: an area and a
+                // category share one level of the URL, so a free word has to be free in both.
+                var taken = await SlugHistory.TakenAsync(
+                    conn, tx, SlugHistory.Locality, scopeKey,
+                    @"SELECT slug FROM dbo.url_slugs WHERE scope = @scope
+                      UNION SELECT slug FROM dbo.categories", ct);
+                taken.Remove(currentSlug);
+                newSlug = SlugGenerator.NextFree(derived, taken);
+            }
+        }
+
         await using (var update = new SqlCommand(
             @"UPDATE dbo.localities
               SET name = COALESCE(@name, name),
+                  slug = COALESCE(@slug, slug),
                   center = CASE WHEN @move = 1 THEN geography::Point(@lat, @long, 4326) ELSE center END,
                   pincode = CASE WHEN @clearPincode = 1 THEN NULL ELSE COALESCE(@pincode, pincode) END,
                   is_active = COALESCE(@active, is_active),
@@ -788,6 +931,7 @@ public static class AdminTaxonomyEndpoints
         {
             update.Parameters.AddWithValue("id", id);
             update.Parameters.Add(new SqlParameter("name", SqlDbType.NVarChar) { Value = (object?)name ?? DBNull.Value });
+            update.Parameters.Add(new SqlParameter("slug", SqlDbType.NVarChar) { Value = (object?)newSlug ?? DBNull.Value });
             update.Parameters.AddWithValue("move", movingCentre);
             update.Parameters.AddWithValue("lat", latitude);
             update.Parameters.AddWithValue("long", longitude);
@@ -801,10 +945,31 @@ public static class AdminTaxonomyEndpoints
             }
         }
 
+        if (newSlug is not null)
+        {
+            await SlugHistory.RecordAsync(
+                conn, tx, SlugHistory.Locality, id, scopeKey, currentSlug, ct);
+
+            if (!await UrlSlugs.TryRenameAsync(
+                    conn, tx, UrlSlugs.CityScope(cityId), currentSlug, newSlug, ct))
+            {
+                return Results.Problem(
+                    $"Something already uses the web address '{newSlug}' in this city. Use a different name.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+        }
+
         await AuditLog.WriteAsync(
             conn, tx, admin.Id, "taxonomy.locality_updated", "locality",
             id.ToString(System.Globalization.CultureInfo.InvariantCulture), http,
-            new { name, movedCentre = movingCentre, isActive = request.IsActive }, ct);
+            new
+            {
+                name,
+                slug = newSlug,
+                previousSlug = newSlug is null ? null : currentSlug,
+                movedCentre = movingCentre,
+                isActive = request.IsActive,
+            }, ct);
         await tx.CommitAsync(ct);
 
         return Results.NoContent();
@@ -834,10 +999,12 @@ public static class AdminTaxonomyEndpoints
         string slug;
         long listings;
         long serviceAreas;
+        int cityId;
         await using (var find = new SqlCommand(
             @"SELECT l.slug,
                      (SELECT COUNT_BIG(*) FROM dbo.listings li WHERE li.locality_id = l.id),
-                     (SELECT COUNT_BIG(*) FROM dbo.listing_service_areas sa WHERE sa.locality_id = l.id)
+                     (SELECT COUNT_BIG(*) FROM dbo.listing_service_areas sa WHERE sa.locality_id = l.id),
+                     l.city_id
               FROM dbo.localities l WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
               WHERE l.id = @id", conn, tx))
         {
@@ -850,6 +1017,7 @@ public static class AdminTaxonomyEndpoints
             slug = reader.GetString(0);
             listings = reader.GetInt64(1);
             serviceAreas = reader.GetInt64(2);
+            cityId = reader.GetInt32(3);
         }
 
         if (listings > 0)
@@ -871,6 +1039,10 @@ public static class AdminTaxonomyEndpoints
             delete.Parameters.AddWithValue("id", id);
             await delete.ExecuteNonQueryAsync(ct);
         }
+
+        // Claimable again in this city, and only in this city: another city may have an area of
+        // the same name, and its claim is a different row.
+        await UrlSlugs.ReleaseAsync(conn, tx, UrlSlugs.CityScope(cityId), slug, ct);
 
         await AuditLog.WriteAsync(
             conn, tx, admin.Id, "taxonomy.locality_deleted", "locality",
@@ -917,12 +1089,16 @@ public static class AdminTaxonomyEndpoints
 
         slug = SlugGenerator.FromName(name);
 
-        /* `/areas/madhapur` and `/food/cafes` are both two segments, and the first wins when they
-           collide. A top-level category called "Areas" would therefore make every area page
-           unreachable — refused here rather than discovered later as pages that quietly 404. */
-        if (string.Equals(slug, PublicUrl.ReservedFirstSegment, StringComparison.Ordinal))
+        /* Every word the website already answers on from a file of its own, not just `areas`.
+           Under city-first URLs a category, a segment, a subcategory and an area all sit one
+           segment under the city, and Next.js prefers a static route over a dynamic one at every
+           depth -- so a category slugged `blog` or `pricing` would be created without complaint,
+           appear in the menu, and have its link serve the static page instead. Refused here, and
+           refused again by dbo.url_slugs (S0038) at the moment of writing, which is what makes it
+           a guarantee rather than a check somebody has to remember to call. */
+        if (UrlSlugs.IsReserved(slug))
         {
-            error = $"'{PublicUrl.ReservedFirstSegment}' is reserved for area pages. Please use a different name.";
+            error = $"'{slug}' is a page this website already has. Please use a different name.";
             return false;
         }
 

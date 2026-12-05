@@ -280,8 +280,8 @@ public class ModerationReviewContractTests
             System.Reflection.NullabilityState.Nullable,
             context.Create(listingUrl).WriteState);
 
-        Assert.Null(BusinessDirectory.Api.Listings.PublicUrl.ForListing(null, "cafes", "garden-cafe"));
-        Assert.Null(BusinessDirectory.Api.Listings.PublicUrl.ForListing("food", null, "garden-cafe"));
+        Assert.Null(BusinessDirectory.Api.Listings.PublicUrl.ForListing(
+            "hyderabad", "alwal", null, "garden-cafe"));
     }
 
     [Fact]

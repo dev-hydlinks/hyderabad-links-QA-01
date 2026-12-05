@@ -51,19 +51,103 @@ public static class ListingWriter
     public static async Task<string> ChooseSlug(SqlConnection conn, SqlTransaction tx, string name, CancellationToken ct)
     {
         var baseSlug = SlugGenerator.FromName(name);
-        var taken = new HashSet<string>();
-        await using (var command = new SqlCommand(
-            "SELECT slug FROM dbo.listings WHERE slug = @base OR slug LIKE @pattern", conn, tx))
+        return SlugGenerator.NextFree(baseSlug, await TakenSlugsAsync(conn, tx, baseSlug, ct));
+    }
+
+    /// <summary>
+    /// Every slug already spoken for that could collide with <paramref name="baseSlug"/>: the ones
+    /// in use now and the ones that have been retired.
+    ///
+    /// <para>
+    /// Retired ones count, and that is the point. A slug a listing used to answer on still
+    /// redirects to it, so handing the same word to a different business would make the old URL
+    /// quietly start serving a company nobody asked for -- and would tell a search engine the two
+    /// were one page. So the second "Sri Krishna" becomes <c>sri-krishna-2</c> whether the first is
+    /// still called that or merely used to be.
+    /// </para>
+    /// </summary>
+    private static async Task<HashSet<string>> TakenSlugsAsync(
+        SqlConnection conn, SqlTransaction tx, string baseSlug, CancellationToken ct)
+    {
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        await using var command = new SqlCommand(
+            @"SELECT slug FROM dbo.listings WHERE slug = @base OR slug LIKE @pattern
+              UNION
+              SELECT old_slug FROM dbo.slug_history
+              WHERE entity_type = 'listing' AND (old_slug = @base OR old_slug LIKE @pattern)",
+            conn, tx);
+        command.Parameters.AddWithValue("base", baseSlug);
+        command.Parameters.AddWithValue("pattern", baseSlug + "-%");
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
         {
-            command.Parameters.AddWithValue("base", baseSlug);
-            command.Parameters.AddWithValue("pattern", baseSlug + "-%");
-            await using var reader = await command.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
-            {
-                taken.Add(reader.GetString(0));
-            }
+            taken.Add(reader.GetString(0));
         }
-        return SlugGenerator.NextFree(baseSlug, taken);
+        return taken;
+    }
+
+    /// <summary>
+    /// Moves a listing's public URL to match a new business name. <b>Staff only.</b>
+    ///
+    /// <para>
+    /// Returns the new slug, or null when nothing moved -- either the derived slug is the one the
+    /// listing already has, or the name produced no usable slug at all.
+    /// </para>
+    ///
+    /// <para>
+    /// <b>Why this is separate from <see cref="UpdateListing"/>.</b> Both an owner and a staff
+    /// member can change a business name, and only one of them may move the URL (decision D63). An
+    /// owner correcting their own spelling must not invalidate the link they have printed on a
+    /// board, put in a WhatsApp message and given to their customers; staff renaming a business
+    /// because it genuinely changed its name should. Keeping the two in one method would mean the
+    /// difference lived in a boolean that is easy to pass wrongly; keeping them apart means an
+    /// owner path that never calls this cannot move a slug by accident.
+    /// </para>
+    ///
+    /// <para>
+    /// The old slug is recorded against this listing's <c>listings.id</c>, which is the only thing
+    /// that counts as proof of identity when the old URL is asked for again (decision D76).
+    /// </para>
+    /// </summary>
+    public static async Task<string?> RenameByStaffAsync(
+        SqlConnection conn, SqlTransaction tx, long listingId, string newName, CancellationToken ct)
+    {
+        string currentSlug;
+        await using (var lookup = new SqlCommand(
+            "SELECT slug FROM dbo.listings WHERE id = @id", conn, tx))
+        {
+            lookup.Parameters.AddWithValue("id", listingId);
+            if (await lookup.ExecuteScalarAsync(ct) is not string found)
+            {
+                return null;
+            }
+            currentSlug = found;
+        }
+
+        var derived = SlugGenerator.FromName(newName);
+        if (string.Equals(derived, currentSlug, StringComparison.Ordinal))
+        {
+            // "Cafés" and "Cafes" derive the same slug. Nothing moved, so there is no old URL to
+            // preserve and no history row to write.
+            return null;
+        }
+
+        var newSlug = SlugGenerator.NextFree(
+            derived, await TakenSlugsAsync(conn, tx, derived, ct));
+
+        await SlugHistory.RecordAsync(
+            conn, tx, SlugHistory.Listing, listingId, string.Empty, currentSlug, ct);
+
+        await using (var update = new SqlCommand(
+            "UPDATE dbo.listings SET slug = @slug, updated_at = SYSDATETIMEOFFSET() WHERE id = @id",
+            conn, tx))
+        {
+            update.Parameters.AddWithValue("id", listingId);
+            update.Parameters.AddWithValue("slug", newSlug);
+            await update.ExecuteNonQueryAsync(ct);
+        }
+
+        return newSlug;
     }
 
     public static async Task<long> InsertBusiness(SqlConnection conn, SqlTransaction tx, string name, CancellationToken ct)
@@ -126,8 +210,10 @@ public static class ListingWriter
     }
 
     /// <summary>
-    /// Updates the editable fields. The area (and so the public URL) is never changed here, by either
-    /// an owner or an admin: moving a listing to another area would break its links.
+    /// Updates the editable fields. <b>The slug is absent on purpose</b>, so neither an owner nor a
+    /// staff member moves a public URL by editing a listing: an owner never may (decision D63), and
+    /// staff do it through <see cref="RenameByStaffAsync"/>, which also records the old URL so it
+    /// keeps working.
     /// </summary>
     public static async Task UpdateListing(
         SqlConnection conn,

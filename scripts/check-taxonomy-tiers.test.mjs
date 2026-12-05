@@ -104,15 +104,33 @@ test("a popular-category card only gets a parent in its address when it is a sub
 });
 
 test("the sitemap lists segment pages as well, and does not build them from a missing parent", () => {
-  const source = read(api, "Endpoints", "PublicSitemapEndpoints.cs");
-  const query = source.slice(source.indexOf("Category pages"), source.indexOf("return Results.Ok"));
+  /* The rule is the same; the place is not. The sitemap used to hold its own taxonomy query, and
+     it asked for rows whose *parent* was active -- so every segment, having no parent, was left
+     out. Both the sitemap and each page's own robots directive are now decided from one read,
+     `PageEligibilityReader`, which is the whole point of that move: when the two had a query each
+     they disagreed about 139 URLs.
 
-  assert.match(query, /c\.parent_id IS NULL OR p\.is_active = 1/, "a segment has no parent to be active");
+     So this asserts in the new place, and asserts the absence rather than a spelling: the taxonomy
+     query must filter on the row's own `is_active` and on nothing about an ancestor. */
+  const reader = read(api, "Listings", "PageEligibilityReader.cs");
+  const query = reader.slice(reader.indexOf("WITH filed AS"), reader.indexOf("ORDER BY c.level"));
+
+  assert.match(query, /WHERE c\.is_active = 1/, "a page is offered on its own row's state");
+  assert.doesNotMatch(
+    query,
+    /\bp\.is_active\b|\bparent\.is_active\b/,
+    "a segment has no parent to be active, so no ancestor may gate it",
+  );
   assert.match(
     query,
-    /CategoryTree\.CategoryLevel/,
-    "one path segment deep covers both a segment and a category",
+    /c\.level, c\.slug/,
+    "all three tiers come out of one query, told apart by level",
   );
+
+  // And the sitemap reads that one decision rather than making its own again.
+  const sitemap = read(api, "Endpoints", "PublicSitemapEndpoints.cs");
+  assert.match(sitemap, /PageEligibilityReader/, "the sitemap must read the shared page list");
+  assert.match(sitemap, /IndexEligibility\.Decide/, "and the shared indexing verdict");
 });
 
 test("the admin screen can reach all three tiers", () => {

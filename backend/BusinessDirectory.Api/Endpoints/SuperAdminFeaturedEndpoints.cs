@@ -89,12 +89,16 @@ public static class SuperAdminFeaturedEndpoints
 
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var command = new SqlCommand(
-            @"SELECT li.id, li.name, li.status, li.slug, pc.slug, pcparent.slug, li.featured_at, fa.display_name,
-                     li.homepage_group_id
+            @"SELECT li.id, li.name, li.status, li.slug, pc.slug, ci.slug, li.featured_at, fa.display_name,
+                     li.homepage_group_id,
+                     -- Appended: this result set is read by position, so a column inserted in the
+                     -- middle would shift every index after it.
+                     lo.slug AS locality_slug
               FROM dbo.listings li
+              JOIN dbo.localities lo ON lo.id = li.locality_id
+              JOIN dbo.cities ci ON ci.id = lo.city_id
               LEFT JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
               LEFT JOIN dbo.categories pc ON pc.id = lc.category_id
-              LEFT JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
               LEFT JOIN dbo.admin_users fa ON fa.id = li.featured_by_admin_id
               WHERE li.featured_at IS NOT NULL
               ORDER BY li.featured_at DESC, li.id", conn);
@@ -108,7 +112,8 @@ public static class SuperAdminFeaturedEndpoints
                 reader.GetString(1),
                 reader.GetString(2),
                 PublicUrl.ForListing(
-                    reader.IsDBNull(5) ? null : reader.GetString(5),
+                    reader.GetString(5),
+                    reader.GetString(9),
                     reader.IsDBNull(4) ? null : reader.GetString(4),
                     reader.GetString(3)),
                 reader.GetDateTimeOffset(6),

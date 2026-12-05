@@ -12,6 +12,8 @@ import type {
   NearestLocality,
   SearchCriteria,
   SearchResults,
+  PageEligibility,
+  Resolved,
   Segment,
   Sitemap,
 } from "./types";
@@ -52,10 +54,41 @@ export class ApiResponseError extends Error {
  *   it is exactly what made a saved SEO title take up to five minutes to appear.
  */
 /**
- * The cache tag on the staff page-meta overrides. Exported because the revalidation endpoint has to
- * name the same string, and a tag that only matches by accident is a tag that stops working.
+ * The cache tags on the site-wide reads.
+ *
+ * Exported because `/api/revalidate` has to name the same strings, and a tag that only matches by
+ * accident is a tag that stops working. `scripts/check-cache-tags.test.mjs` asserts that every tag
+ * named here is one that endpoint will act on, and the other way round.
+ *
+ * Each of these fetches is shared across the whole site, which is why a tag is needed at all:
+ * `revalidatePath` on one page re-renders it and then reads the same still-valid cache entry, so
+ * the page comes back with the old answer. That is not hypothetical — it is exactly what made a
+ * saved SEO title take up to five minutes to appear.
  */
 export const PAGE_META_TAG = "page-meta";
+
+/**
+ * The sitemap's contents. Untagged until now, and that is the whole of defect M2a: the sitemap
+ * route was revalidated hourly *and* this fetch was cached for an hour independently, so the two
+ * windows stacked to about two hours, and nothing a staff member could press would shorten it. The
+ * QA sitemap was advertising a listing URL that had already become a 404 and omitting two listings
+ * that were live.
+ */
+export const SITEMAP_TAG = "sitemap";
+
+/** The indexing verdicts, read by every page's `generateMetadata`. */
+export const PAGE_ELIGIBILITY_TAG = "page-eligibility";
+
+/** The category tree, the segments and the locality lists: everything a taxonomy edit changes. */
+export const TAXONOMY_TAG = "taxonomy";
+
+/** Every tag this website will act on, for the revalidation endpoint to check against. */
+export const CACHE_TAGS = [
+  PAGE_META_TAG,
+  SITEMAP_TAG,
+  PAGE_ELIGIBILITY_TAG,
+  TAXONOMY_TAG,
+] as const;
 
 /**
  * How long a read may be served from Next's data cache.
@@ -110,7 +143,7 @@ async function getJson<T>(path: string, freshness: Freshness, tags?: string[]): 
  */
 export async function getCategories(): Promise<Category[]> {
   try {
-    return (await getJson<Category[]>("/api/v1/public/categories", 300)) ?? [];
+    return (await getJson<Category[]>("/api/v1/public/categories", 300, [TAXONOMY_TAG])) ?? [];
   } catch {
     return [];
   }
@@ -125,7 +158,7 @@ export async function getCategories(): Promise<Category[]> {
  */
 export async function getSegments(): Promise<Segment[]> {
   try {
-    return (await getJson<Segment[]>("/api/v1/public/segments", 300)) ?? [];
+    return (await getJson<Segment[]>("/api/v1/public/segments", 300, [TAXONOMY_TAG])) ?? [];
   } catch {
     return [];
   }
@@ -153,7 +186,11 @@ export async function getLocalities(citySlug: string): Promise<Locality[] | null
      site patched is a hazard that is still live everywhere else; the fetcher is where it belongs.
      That `.catch` is now redundant rather than wrong, and is left where it is. */
   try {
-    return await getJson<Locality[]>(`/api/v1/public/cities/${encodeURIComponent(citySlug)}/localities`, 300);
+    return await getJson<Locality[]>(
+      `/api/v1/public/cities/${encodeURIComponent(citySlug)}/localities`,
+      300,
+      [TAXONOMY_TAG],
+    );
   } catch (error) {
     console.error("Could not load the area list; continuing without it", error);
     return null;
@@ -291,11 +328,81 @@ export async function sendEnquiry(
 /**
  * Every page the sitemap should list. Returns null instead of throwing when the API is
  * unreachable: a sitemap that is briefly short is better than one that answers 500.
+ *
+ * Five minutes and a cache tag, not an hour and nothing. The hour was the second half of a stacked
+ * window — see `SITEMAP_TAG` — and the tag is what lets approving a listing refresh the sitemap at
+ * once instead of up to two hours later.
  */
 export async function getSitemap(): Promise<Sitemap | null> {
   try {
-    return await getJson<Sitemap>("/api/v1/public/sitemap", 3600);
+    return await getJson<Sitemap>("/api/v1/public/sitemap", 300, [SITEMAP_TAG]);
   } catch {
+    return null;
+  }
+}
+
+/**
+ * The indexing verdict for every public page built out of listings or taxonomy.
+ *
+ * Fetched whole and cached, then looked up per page, for the same reason `getPageMetaOverrides`
+ * is: Next.js builds metadata one page at a time, so a request per page would be a request per
+ * render.
+ *
+ * Swallows failures and returns an empty list, which every caller reads as "no opinion" and
+ * falls back to the page's own judgement. That matters more than it looks: this is read from
+ * `generateMetadata`, which Next.js runs *before* the page renders, so a throw here would fail the
+ * request before any error boundary could show the visitor anything at all.
+ */
+export async function getPageEligibility(): Promise<PageEligibility[]> {
+  try {
+    return (
+      (await getJson<PageEligibility[]>(
+        "/api/v1/public/page-eligibility",
+        300,
+        [PAGE_ELIGIBILITY_TAG],
+      )) ?? []
+    );
+  } catch (error) {
+    console.error("Could not load indexing verdicts; each page will decide for itself", error);
+    return [];
+  }
+}
+
+/**
+ * Whether one page may be indexed.
+ *
+ * Null means the API has no opinion about this page — either it is a kind the verdicts do not
+ * cover, or they could not be loaded. The caller keeps whatever its own template decided.
+ */
+export async function getPageIndexable(
+  entityType: string,
+  key: string,
+): Promise<PageEligibility | null> {
+  const verdicts = await getPageEligibility();
+  return verdicts.find((v) => v.entityType === entityType && v.key === key) ?? null;
+}
+
+/**
+ * What a public path means: a page to render, a path to redirect to, or nothing.
+ *
+ * The website's catch-all route hands every path it is given to this. It could resolve the live
+ * slugs itself from the taxonomy and locality lists it already caches and only ask on a miss, and
+ * that would be faster — but it would also be a second implementation of resolution, which is the
+ * arrangement that let the sitemap and the robots directives disagree about indexability on 139
+ * URLs. One resolver, one answer, at the cost of one cached fetch per distinct path.
+ *
+ * Returns null when the API cannot be reached, which the route turns into its error state rather
+ * than a 404: a path that exists must not be reported as missing because a fetch failed.
+ */
+export async function resolvePath(path: string): Promise<Resolved | null> {
+  try {
+    return await getJson<Resolved>(
+      `/api/v1/public/resolve?path=${encodeURIComponent(path)}`,
+      300,
+      [TAXONOMY_TAG],
+    );
+  } catch (error) {
+    console.error("Could not resolve a public path", error);
     return null;
   }
 }
@@ -357,17 +464,21 @@ export async function reportListing(
 }
 
 /**
- * One listing, addressed the way its public URL reads: /food/cafes/garden-cafe.
+ * One listing, addressed the way its public URL reads:
+ * /hyderabad/beeramguda/restaurants/sri-krishna.
  *
- * The API finds it by slug alone (unique since S0015) and then checks the two category segments,
- * so a wrong pair is a 404 rather than a second URL for the same page.
+ * The API finds it by slug alone (unique since S0015) and then checks the other three segments, so
+ * a wrong set is a 404 rather than a second URL for the same page. The resolver has already
+ * established that they are right, so a 404 here means the listing went away between the two
+ * calls.
  */
 export async function getListing(
-  parentCategorySlug: string,
+  citySlug: string,
+  localitySlug: string,
   categorySlug: string,
   slug: string,
 ): Promise<ListingDetail | null> {
-  const path = [parentCategorySlug, categorySlug, slug].map(encodeURIComponent).join("/");
+  const path = [citySlug, localitySlug, categorySlug, slug].map(encodeURIComponent).join("/");
   return getJson<ListingDetail>(`/api/v1/public/listings/${path}`, 60);
 }
 

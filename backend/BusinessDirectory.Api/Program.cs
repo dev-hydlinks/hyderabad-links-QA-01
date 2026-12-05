@@ -91,6 +91,23 @@ if (args.Contains("db-check"))
     Environment.Exit(DatabaseChecks.Run(builder.Configuration, builder.Environment.ContentRootPath, args));
 }
 
+/* `-- slug-collisions` reports every slug two things would claim in one scope, and `-- url-map`
+   prints the old and new address of every active listing, locality and taxonomy row.
+
+   Both are SELECT only, and neither takes the checked-target flag the destructive verbs do: there
+   is nothing to protect a database from. They exist for S0038 -- the first answers "can the slug
+   registry be built?" before the migration is attempted, and the second answers "does every old
+   address still lead to the right place?" after it. */
+if (args.Contains("slug-collisions"))
+{
+    Environment.Exit(UrlReports.SlugCollisions(builder.Configuration));
+}
+
+if (args.Contains("url-map"))
+{
+    Environment.Exit(UrlReports.UrlMap(builder.Configuration));
+}
+
 /* `-- finalise-deletions` carries out the account deletions whose seven days have run out.
    Run on a schedule; see .github/workflows/finalise-account-deletions.yml.
 
@@ -646,6 +663,8 @@ publicApi.MapPublicReportEndpoints();     // anyone reporting a listing or a rev
 publicApi.MapPublicBlogEndpoints();       // published posts; drafts answer 404 like anything else
 publicApi.MapPublicSearchTuningEndpoints();  // the search box placeholder, as data
 publicApi.MapPublicPageMetaEndpoints();   // staff-written titles and descriptions, as overrides
+publicApi.MapPublicPageEligibilityEndpoints();  // one indexing decision, read by sitemap and robots alike
+publicApi.MapPublicResolveEndpoints();    // what a public path means: a page, a 308, or nothing
 publicApi.MapPublicPlanEndpoints();       // what a listing costs, for the pricing page
 publicApi.MapPublicHomepageEndpoints();   // staff-curated popular categories and the scrolling strip
 

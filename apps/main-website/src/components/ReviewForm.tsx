@@ -3,8 +3,8 @@
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import { Field, describedBy, fieldClass } from "@/components/ui/Field";
-import { submitReviewAction } from "@/app/[category]/[subcategory]/[slug]/actions";
-import { emptyReviewState } from "@/app/[category]/[subcategory]/[slug]/review-state";
+import { submitReviewAction } from "@/app/_listing/actions";
+import { emptyReviewState } from "@/app/_listing/review-state";
 
 function SubmitButton() {
   const { pending } = useFormStatus();

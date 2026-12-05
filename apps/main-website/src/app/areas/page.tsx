@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { getLocalities, getPageMeta, withPageMeta } from "@/lib/api";
 import { DEFAULT_CITY, DEFAULT_CITY_NAME } from "@/lib/brand";
 import { absoluteUrl } from "@/lib/format";
+import { localityPath } from "@/lib/urls";
 
 export async function generateMetadata(): Promise<Metadata> {
   const applied = withPageMeta(
@@ -70,7 +71,7 @@ export default async function AreasPage() {
                   {items.map((locality) => (
                     <li key={locality.slug}>
                       <Link
-                        href={`/areas/${locality.slug}`}
+                        href={localityPath(locality.slug)}
                         className="block border-b border-line py-2 text-sm font-bold text-brand-700 hover:text-brand-900 hover:underline"
                       >
                         {locality.name}

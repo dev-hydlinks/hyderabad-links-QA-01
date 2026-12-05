@@ -83,7 +83,6 @@ public static class PublicSearchEndpoints
               SELECT li.slug, li.name, ci.slug AS city_slug,
                      lo.slug AS locality_slug, lo.name AS locality_name,
                      pc.slug AS category_slug, pc.name AS category_name,
-                     pcparent.slug AS parent_category_slug,
                      li.address_line, li.phone_primary, li.phone_whatsapp,
                      -- One logo and one photo per card, from listing_visible_media (S0012) so a
                      -- card can never show a file the listing page itself no longer displays. That
@@ -113,7 +112,6 @@ public static class PublicSearchEndpoints
               -- file a listing under a level-2 category (ListingWriter.FindCategoryId), so this
               -- excludes nothing that can exist, and a left join would hand the reader a null it
               -- would have to invent a URL for.
-              JOIN dbo.categories pcparent ON pcparent.id = pc.parent_id
               -- Exactly one row per listing, so this cannot multiply the result set. Inner rather
               -- than left for the same reason the highlights shelves join it: a listing with no
               -- entitlement row does not exist.
@@ -152,7 +150,7 @@ public static class PublicSearchEndpoints
                  p.slug, p.name, p.city_slug, p.locality_slug, p.locality_name,
                  p.category_slug, p.category_name, p.address_line, p.phone_primary,
                  p.phone_whatsapp, p.distance_metres, p.logo_key, p.photo_key,
-                 p.parent_category_slug, p.is_verified
+                 p.is_verified
           FROM (SELECT 1 AS one) AS always_one_row
           LEFT JOIN page p ON 1 = 1
           ORDER BY {1}";
@@ -285,10 +283,10 @@ public static class PublicSearchEndpoints
                 reader.IsDBNull(8) ? null : reader.GetString(8),
                 reader.GetString(9),
                 reader.IsDBNull(10) ? null : reader.GetString(10),
-                PublicUrl.ForListing(reader.GetString(14), categorySlug, slug)!,
+                PublicUrl.ForListing(citySlug, localitySlug, categorySlug, slug)!,
                 reader.IsDBNull(12) ? null : storage.PublicUrl(reader.GetString(12)),
                 reader.IsDBNull(13) ? null : storage.PublicUrl(reader.GetString(13)),
-                reader.GetBoolean(15)));
+                reader.GetBoolean(14)));
         }
 
         var totalPages = (int)Math.Ceiling(total / (double)query.PageSize);
