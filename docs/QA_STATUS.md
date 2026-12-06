@@ -1913,3 +1913,99 @@ id.
    repair.
 8. **The QA objective (section 4) is still undefined.** Everything above is "the environment works";
    none of it decides what QA is meant to prove.
+
+---
+
+## 22. URL and SEO architecture: audit findings implemented (2026-12-06)
+
+Commit `5b9aa12`, on top of the completion release in section 21. The audit that produced these
+findings was read-only; this section is what was done about them. `docs/seo-architecture.md` is the
+map and has been updated; this is the record of the change and of the one thing still outstanding.
+
+### 22a. The business URL
+
+| | |
+|---|---|
+| Before | `/hyderabad/nacharam/car-repair-and-service/new-94-218565486` |
+| After | `/hyderabad/nacharam/car-repair-and-service/rithik-automotives` |
+| Old address | **308**, one hop, through `dbo.slug_history` |
+
+The business is called "Rithik automotives". A slug is minted from the name at creation and an
+owner's rename deliberately never moves it (D63, which protects a printed link), so a listing
+created under a provisional name kept a provisional address for ever — and **nothing reported it**.
+`npm run db:reslug` is that report. It found one listing to correct and one (`hyd-links-2`) to leave
+alone, because a disambiguating suffix is the right answer, not a fault.
+
+Applied with `--apply` against the confirmed QA catalogue. Verified live: the new address answers
+200 and the old one 308s to it.
+
+### 22b. What changed
+
+- **Transliteration** (`Listings/Transliteration.cs`). Telugu, Devanagari and Latin accents become
+  Latin letters. A Telugu name used to slug to nothing and fall through to the literal word
+  `business`, so the first such listing would have taken `/…/business` and the second
+  `/…/business-2`. Hindi's word-final inherent vowel is dropped and Telugu's kept — a real
+  difference between the two scripts. **Arabic script is deliberately not transliterated**: Urdu is
+  written without short vowels, so any romanisation would be a guess presented as an address. Those
+  names keep the placeholder slug and `db:reslug` lists them for a staff rename.
+- **Word-safe truncation.** A long name is cut between words, not through one.
+- **Capitalised addresses 308.** `/Hyderabad/Alwal` was a 404, because slugs are lower case and
+  `IsWellFormedSlug` refused an upper-case letter before any lookup. A capitalised *legacy* address
+  is still one hop: the lower-cased path is resolved rather than assumed to be a page.
+- **Deleted-listing tombstones** (`dbo.url_tombstones`, S0040). A renamed listing redirected through
+  `slug_history`; a deleted one redirected nowhere, because there is no row left for history to
+  point at. The tombstone is written in the deleting transaction, read **last** by the resolver, and
+  both its read and its write are guarded on `OBJECT_ID` so the API can be deployed before the
+  migration.
+- **Pair links filtered.** A locality page linked all 134 subcategories unconditionally — 13,802
+  `/{city}/{area}/{subcategory}` addresses across the site, three of which had a listing; the rest
+  answered 200 and `noindex`, two internal links each. Both list pages now link only the pairs
+  `PageEligibilityReader` produces, which is the same list the sitemap is filtered through.
+  **Measured live: 134 → 2 on `/hyderabad/alwal`, 1 on `/hyderabad/nacharam`, 0 on an empty area.**
+- **Paged lists are self-canonical** and stay `noindex, follow`. Pointing page two at page one
+  asserted the two addresses were the same page, and they are not. A `?category=` filter still
+  consolidates, because that *is* a narrower view of one collection.
+- **`/groups/<slug>` is in the sitemap** — the one indexable page type it left out.
+- **Canonicals on `/search`, `/privacy`, `/terms`.** `check-seo-coverage` skips noindex pages, which
+  is why they had none; `?utm_source=` still makes a separate address of each.
+- **Cold resolution.** The resolver's reference data is reused in process for 30 seconds. The
+  website already caches each resolved path for 300, so this adds a tenth of a documented staleness.
+  **Measured live: 0.25s → 0.10s.**
+
+### 22c. Tests
+
+1,175 .NET unit, 379 .NET integration, 352 script, 47 web; two typechecks and both production
+builds. All green, 0 warnings. New: `scripts/check-eligible-pair-links.test.mjs`, plus slug and
+resolver cases. Two existing assertions were changed because they pinned behaviour that was the
+defect — `/Hyderabad` as a 404, and a Telugu name slugging to `business`.
+
+### 22d. Verified on deployed QA
+
+API run **`47676573459`** (`test`, `build`, `deploy` all success); both Vercel projects Ready.
+
+| Probe | Result |
+|---|---|
+| `/hyderabad/nacharam/car-repair-and-service/rithik-automotives` | 200 |
+| `…/new-94-218565486` | 308 → the above |
+| `/Hyderabad`, `/HYDERABAD/ALWAL` | 308 → lower case |
+| `/Restaurants-And-Food/Cafes` | 308 → `/hyderabad/cafes`, one hop |
+| `/NoSuchPlace`, `/WP-Login.php` | 404 |
+| `?page=2` on three list types, `/blog`, `/verified` | `noindex, follow`, self-canonical |
+| All 25 sitemap URLs | 200, and **none** carries `noindex` |
+
+### 22e. The one blocker
+
+**S0040 is written, dry-run and committed, but not applied.** `npm run db:migrate -- --what-if`
+confirmed exactly one pending migration against `hyderab3_qa2_hl_db`; the apply itself was refused
+by this session's tooling, not by the guard. Nothing is broken by the gap — that is what
+`SchemaContract.ToleratedAbove[40]` and the `OBJECT_ID` guards are for — but until it runs:
+
+- a **deleted listing's URL still 404s** rather than redirecting (`dbo.url_tombstones` absent);
+- the **seven segment pages still answer 200 and `noindex`** (`/hyderabad/food`, `/hyderabad/services`
+  and the rest), because S0030's category-to-segment mapping never ran on this database — it was
+  adopted rather than built by DbUp, so the data step was journalled without executing. S0040
+  repeats that mapping verbatim, filling only a NULL parent.
+
+To finish: `npm run db:migrate`. It is additive — one `UPDATE` that only ever fills a NULL, and one
+`CREATE TABLE` — and it asserts its own post-conditions, rolling the whole script back on `THROW
+50040`.
