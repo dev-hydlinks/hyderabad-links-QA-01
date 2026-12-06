@@ -1,6 +1,10 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-06 — the **QA completion release**: section 21. Deployed to all three QA
+**Updated:** 2026-12-07 — the **search autocomplete**: section 23. The search box no longer opens a
+list of every category on click; from two characters it suggests matching businesses, categories and
+areas from one debounced lookup over the reads that already existed. Verified against the deployed
+QA API with real QA rows; `npm run verify` exit 0. Nothing committed, pushed or deployed.
+Previously 2026-12-06 — the **QA completion release**: section 21. Deployed to all three QA
 targets, walked with a real owner OTP, and **the first real emails this project has ever sent were
 accepted by Resend** (section 21j) — including both new S0039 kinds. One further gap was found by
 the walk-through and fixed: a listing created straight into the review queue told the owner nothing
@@ -2052,3 +2056,111 @@ is the tombstone query executing against it rather than being skipped by its `OB
 because the only way to make it run is to delete a listing — which is destructive and was not
 authorised. To close it: create a throwaway listing (owner OTP needed), delete it, and confirm its
 address 308s to its category-in-area page.
+
+---
+
+## 23. Search autocomplete: suggestions only after two characters (2026-12-07)
+
+Implemented in the working tree on `checkpoint/db-target-guard-enforcement`. **Not committed, not
+pushed, not deployed** — none of the three was approved. Five files: one changed, four new.
+
+### 23a. The bug, and what it was
+
+Clicking the search box opened a dropdown of every category name and every search term in the
+directory — roughly two hundred words, before a single character had been typed — and it could not
+suggest a single business, which is what people come here to look for. It was a `<datalist>`, so
+that *was* its whole behaviour: a `datalist` opens on focus and offers its fixed list. There was no
+way to tune it.
+
+### 23b. What it is now
+
+| | |
+|---|---|
+| **Empty box** | No dropdown at all. Focus and click open nothing: `SearchSuggest` has no `onFocus` handler, and the lookup is driven by a separate `typed` state that only the input's own `onChange` sets — so a pre-filled box (the search results page puts the query back) cannot open a list over a page the visitor has just loaded |
+| **From two characters** | One request to `/api/suggest`, debounced 300ms, answering three groups: **Businesses**, **Categories**, **Localities** |
+| **Stale answers** | Each lookup is numbered and compared before any state is set; the request it replaces is aborted. The browser's fetch is bounded at 8s, so a wedged request becomes the error state rather than a permanent "Searching..." |
+| **States** | loading, nothing-matched, and error ("We could not load suggestions just now. Press Search to look anyway.") |
+| **Keyboard** | One flat index across the group headings. Nothing is marked to begin with, so **Enter still runs the full search** — the behaviour the form had before this existed. Arrow keys walk the list and come back round to nothing marked; Escape closes and keeps the text; Tab closes; a click or tap outside closes |
+| **Matching text** | Every occurrence marked, by `indexOf` and not a built pattern, so "c++" or "(" is ordinary text |
+
+### 23c. No backend change, and no new endpoint
+
+All three groups come from reads that already existed: `/api/v1/public/listings/search` (one page of
+five, with the same full-text, trigram and category-term ranking the search page uses),
+`/api/v1/public/localities/search`, and the cached category tree matched in the route handler. One
+round trip for the browser, three parallel reads behind it, settled rather than awaited together so
+one unavailable read does not cost the other two. The browser still never calls the API directly
+(architecture principle 1), and every destination is built on the server — a listing carries the
+canonical `url` the API put on it, the other two go through `lib/urls`.
+
+### 23d. One quality fix found by running it against QA
+
+Matching categories anywhere in the string was visibly wrong on the shortest queries, which are the
+commonest: against the real QA taxonomy, **"hy" offered Physiotherapists and General Physicians** —
+the letters are in there, mid-word. A match must now begin a word, which keeps every useful partial
+("groc" → Supermarkets and Groceries, "rest" → Biryani Restaurants, "tap" → Plumbers via its search
+term) and drops the coincidences. "hy" now offers only Biryani Restaurants, whose search term is
+"hyderabadi biryani".
+
+### 23e. Verified by running it
+
+`npm run verify` end to end, **exit 0**: 366 script tests (14 new), **70** web tests (47 before, 23 new),
+both production builds, 0 .NET warnings, 1,554 .NET tests, 0 failures.
+
+Then a local production server (`next start`, port 3111) pointed at the **deployed QA API** —
+`API_BASE_URL` on the command line, no local API and no database connection from this machine — and
+`/api/suggest` exercised against real QA rows:
+
+- `""`, `" "`, `"h"` → `{"groups":[]}`, 200, **and no `Cache-Control`**: the length is refused before
+  the API is called at all.
+- `"hy"` → Businesses `hyd links` (Alwal · Electricians) and `hyd links` (Alwal · Carpenters);
+  Categories `Biryani Restaurants`.
+- `"alw"` → Localities `Alwal` (Hyderabad, Telangana). `"nach"` → `Nacharam`.
+- `"rest"` → `Restaurants`, `Restaurants and Food`, `Biryani Restaurants`.
+- `"car rep"` → `Car Repair and Service` (a two-word query running across the space).
+- `"zzzzz"` → no suggestions. Never a fallback list.
+- **Every one of the eight destinations the suggestions produced answers 200** on that server.
+- **Error state proved**: a second server with `API_BASE_URL` pointing at a dead port answers
+  `{"error":"suggest_failed"}` with **502** for a two-character query, and still `{"groups":[]}` 200
+  below the minimum.
+- **The served home page carries no `datalist`** and renders the field as
+  `role="combobox" aria-expanded="false"` with an empty value and no listbox.
+
+The QA database holds **3 active listings**, which is why the Businesses group is short rather than
+full.
+
+### 23f. One defect this would have shipped, found before it did
+
+Both sections that hold this search box — the homepage hero and `PageHero` — are `overflow-hidden`,
+to contain their decorative gradients, and there are only about 170 pixels of hero below the box.
+`overflow: hidden` clips an absolutely positioned descendant, so a dozen rows would have been **cut
+off at the hero's edge on the busiest page on the site**. The dropdown is therefore `fixed`, measured
+from the field's own rect and re-measured on scroll and resize, which no ancestor's overflow can
+clip. Pinned by a check, with the two heroes asserted to still be the reason.
+
+`LocalityCombobox` has the same latent problem (its own list is `absolute`, up to 288px tall, in the
+same hero). It was left alone: it is not what this task changed, and it has behaved this way since
+it was written.
+
+### 23g. What is NOT verified
+
+**No browser was driven.** There is no browser automation in this repository and none was available
+to this session, so focus, keystrokes, the arrow keys, Escape, outside-click and the mobile layout
+are covered by the structural checks in `scripts/check-search-suggest.test.mjs` and by the
+server-rendered markup — not by a browser. The visual result and the touch behaviour need a human
+with a phone, or an approved deployment.
+
+**Nothing is deployed.** `/search`'s own filter form (`SearchFilters.tsx`) was deliberately left
+alone: it is a plain GET form that works without JavaScript, and that is worth more there than
+autocomplete.
+
+### 23h. The files
+
+```
+apps/main-website/src/lib/search-suggest.ts         the rules: minimum length, matching, highlighting, arrow keys
+apps/main-website/src/lib/search-suggest.test.mts   23 tests over those rules
+apps/main-website/src/app/api/suggest/route.ts      one lookup, three existing reads, every href built here
+apps/main-website/src/components/SearchSuggest.tsx  the field and the dropdown
+apps/main-website/src/components/SearchBox.tsx      changed: the datalist is gone
+scripts/check-search-suggest.test.mjs               14 checks on the arrangement a browser would be needed to see
+```

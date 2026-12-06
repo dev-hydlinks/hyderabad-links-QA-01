@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { LocalityCombobox, type LocalityChoice } from "@/components/LocalityCombobox";
+import { SearchSuggest } from "@/components/SearchSuggest";
 import { exactCategory } from "@/lib/categories";
 import { categoryPath, localityCategoryPath } from "@/lib/urls";
 import type { SearchCategory } from "@/lib/types";
@@ -42,9 +43,16 @@ export function SearchBox({ categories, initialQuery = "", placeholders = [] }: 
   const [place, setPlace] = useState<LocalityChoice | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
-  /* "All" leads the list on purpose. Every other entry narrows the search; this one is the way to
-     say "show me everything", which the box previously had no word for. */
-  const suggestions = [ALL_CATEGORIES, ...new Set(categories.flatMap((c) => [c.name, ...c.terms]))];
+  /* <b>There is no list of defaults any more, and that is the point.</b> This box used to hand a
+     `<datalist>` of every category name and every search term to the browser, so clicking into the
+     field produced a list of a couple of hundred words before the visitor had typed anything — and
+     it could not offer a single business, which is what people come here to look for. `/search`
+     with an empty box still lists everything, which is what "All" existed to reach; the submit
+     rules below keep that word working for anyone who types it.
+
+     What appears now is in `SearchSuggest`: nothing until two characters are typed, then matching
+     businesses, categories and areas from one lookup. The `categories` prop is still needed here,
+     for the exact-category rules in `onSubmit`. */
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -115,19 +123,13 @@ export function SearchBox({ categories, initialQuery = "", placeholders = [] }: 
           <label htmlFor={`${listId}-q`} className="sr-only">
             What are you looking for?
           </label>
-          <input
+          <SearchSuggest
             id={`${listId}-q`}
-            list={listId}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={setQuery}
             placeholder={placeholders[0] ?? DEFAULT_PLACEHOLDER}
-            autoComplete="off"
-className="w-full rounded-lg border border-neutral-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-500 caret-slate-900 outline-none transition focus:border-brand-600 focus:ring-2 focus:ring-brand-100"          />
-          <datalist id={listId}>
-            {suggestions.map((value) => (
-              <option key={value} value={value} />
-            ))}
-          </datalist>
+            className="w-full rounded-lg border border-neutral-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-500 caret-slate-900 outline-none transition focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+          />
         </div>
         <LocalityCombobox hideLabel onChange={setPlace} />
         <button
