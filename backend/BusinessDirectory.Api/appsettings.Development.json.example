@@ -61,29 +61,38 @@
     "ContainerName": "listing-media"
   },
 
-  "Payments": {
-    "//": "Unset means there is no checkout at all: the subscription endpoints answer 503 and write nothing, which is the honest state while no provider account is configured.",
-    "// payu": "Set Provider to \"payu\" to switch payments on. It then needs MerchantKey, MerchantSalt and CallbackBaseUrl. Put the salt in user-secrets, never in this file: dotnet user-secrets set \"Payments:MerchantSalt\" \"...\"",
-    "// environment": "PayU does not mark its credentials as test or live, so the environment is stated here. Anything that is not the word \"live\" means test, which posts to test.payu.in and takes no real money. Test credentials are a separate pair from live ones: live credentials do not work against the test host.",
-    "// live mode": "Environment=live also needs LiveModeApproved=true. Without it payments are refused outright, because a live environment charges a real card and that is not something to switch on by accident.",
-    "// callback": "CallbackBaseUrl is this API's own public base URL. PayU posts the result underneath it, the API verifies that result with PayU server to server, and only then is a subscription granted. ReturnBaseUrl is the website the owner is redirected to afterwards.",
-    "// untested": "No payment has ever been taken by this project. Until one is, and the subscription it bought has been seen in the database, treat payments as unverified.",
+    "Payments": {
+    "//": "Cashfree payment configuration. An empty Provider keeps checkout disabled until credentials and URLs are configured.",
+    "// cashfree": "Set Provider to \"cashfree\" to enable Cashfree checkout. Store ClientId and ClientSecret in .NET user-secrets, never in this file.",
+    "// environment": "Use \"sandbox\" for testing. This selects https://sandbox.cashfree.com/pg. Production requires explicit approval.",
+    "// api version": "Cashfree API version used by the integration.",
+    "// callback": "CallbackBaseUrl is this API's public base URL for Cashfree webhooks. ReturnBaseUrl is the website to which the customer returns after checkout.",
+    "// live mode": "LiveModeApproved must remain false until live payments are explicitly approved.",
+    "// untested": "Sandbox integration must be tested end to end before being considered verified.",
     "Provider": "",
-    "Environment": "test",
+    "Environment": "sandbox",
+    "ApiVersion": "2025-01-01",
     "LiveModeApproved": false,
     "CallbackBaseUrl": "http://localhost:5080",
     "ReturnBaseUrl": "http://localhost:3000",
     "PlanSlug": "verified",
     "PeriodMonths": 12
   },
-
   "Email": {
     "//": "'console' prints the message instead of sending it, so local work never emails a real person.",
     "// resend": "Set Provider to 'resend' to use the real provider (decision D14). It then also needs ApiKey and a FromAddress on a domain verified with Resend. Put ApiKey in user-secrets or Key Vault, never in this file: dotnet user-secrets set \"Email:ApiKey\" \"re_...\"",
-    "// untested": "The Resend adapter has never sent a real message. Until one goes out and arrives, treat email as unverified; every attempt is recorded in the notifications table either way.",
+    "// the resend aliases": "Email:ApiKey and Email:FromAddress are also read from Resend:ApiKey and Resend:FromEmail, which is how the QA App Service is configured. Email: wins where both exist. Neither one switches email on by itself - only Provider does.",
+    "// untested": "The Resend adapter has never sent a real message from this repository. Until one goes out and arrives, treat email as unverified; every attempt is recorded in the notifications table either way.",
+    "// allowed recipients": "THE SAFETY RAIL. With Provider 'resend', email is delivered ONLY to the addresses listed here - comma-, semicolon-, space- or newline-separated. Anything else is refused before a request leaves the process and recorded as a failed notification saying why. Empty means NOTHING is delivered: it fails closed, so a QA environment that has not named its verified address cannot email a real customer by accident.",
+    "// unrestricted": "UnrestrictedSendApproved true is the live setting: it lets email reach any address in the database. Leave it out until that has actually been approved. Same shape, and same reason, as Payments:LiveModeApproved.",
+    "// admin address": "Where the staff notification about a newly submitted listing goes - a shared inbox, not a person. Unset means that notification is simply not sent.",
+    "// staff base url": "The staff site, for the links inside a staff-addressed email. A different host from SiteBaseUrl. Unset, the email still carries the listing id, which is enough to find it in the queue.",
     "Provider": "console",
     "FromAddress": "no-reply@hyderabadlinks.local",
     "ReplyTo": "hello@hyderabadlinks.local",
-    "SiteBaseUrl": "http://localhost:3000"
+    "SiteBaseUrl": "http://localhost:3000",
+    "StaffBaseUrl": "http://localhost:3001",
+    "AdminAddress": "",
+    "AllowedRecipients": ""
   }
 }

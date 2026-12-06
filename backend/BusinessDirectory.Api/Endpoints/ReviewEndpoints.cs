@@ -380,7 +380,7 @@ public static class ReviewEndpoints
               ORDER BY p.created_at");
         command.Parameters.AddWithValue("status", wanted);
         command.Parameters.AddWithValue("size", ModerationPageSize);
-        command.Parameters.AddWithValue("offset", (currentPage - 1) * ModerationPageSize);
+        command.Parameters.AddWithValue("offset", Pagination.Offset(currentPage, ModerationPageSize));
 
         await using var reader = await command.ExecuteReaderAsync(ct);
         var items = new List<ModerationReviewDto>();

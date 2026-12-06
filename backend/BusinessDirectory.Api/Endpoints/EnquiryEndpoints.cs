@@ -249,7 +249,7 @@ public static class EnquiryEndpoints
         command.Parameters.Add(new SqlParameter("status", SqlDbType.NVarChar) { Value = (object?)wanted ?? DBNull.Value });
         command.Parameters.AddWithValue("user", userId);
         command.Parameters.AddWithValue("size", size);
-        command.Parameters.AddWithValue("offset", (currentPage - 1) * size);
+        command.Parameters.AddWithValue("offset", Pagination.Offset(currentPage, size));
 
         await using var reader = await command.ExecuteReaderAsync(ct);
         var items = new List<OwnerEnquiryDto>();

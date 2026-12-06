@@ -5,7 +5,18 @@ namespace BusinessDirectory.Api.Notifications;
 /// people and most spam filters prefer it, and an HTML part because most mail clients show it.
 /// </summary>
 /// <param name="To">A single recipient. Nothing we send goes to more than one person at a time.</param>
-public sealed record EmailMessage(string To, string Subject, string TextBody, string HtmlBody);
+/// <param name="IdempotencyKey">
+/// A stable key for this exact message, so a provider that supports one can refuse to deliver it
+/// twice. <see cref="Notifier.DeliverAsync"/> fills it in from the notification row's id — the row
+/// exists before anything is sent, so its id is the one thing that identifies the message and is
+/// the same on a retry. Null means "no key", which a provider adapter treats as an ordinary send.
+/// </param>
+public sealed record EmailMessage(
+    string To,
+    string Subject,
+    string TextBody,
+    string HtmlBody,
+    string? IdempotencyKey = null);
 
 /// <summary>
 /// Sends an email. The same shape as <see cref="Auth.ISmsSender"/>, for the same reason: the code
@@ -45,19 +56,69 @@ public interface IEmailSender
 /// The public site, e.g. "https://hyderabadlinks.com". Email has no "current page", so a link in it
 /// has to be absolute. Left unset, the templates leave the links out rather than printing a broken one.
 /// </param>
+/// <param name="StaffBaseUrl">
+/// The staff site, for the links in an email addressed to staff rather than to an owner. A different
+/// host from <paramref name="SiteBaseUrl"/>, and unset on purpose until somebody sets it: an admin
+/// notification with no console link is still useful, one with a wrong link is not.
+/// </param>
+/// <param name="AdminAddress">
+/// Where an admin notification goes — the shared staff inbox, not a person. Unset means the admin
+/// notifications are simply not sent, which is the honest state for an environment that has not
+/// named an inbox.
+/// </param>
+/// <param name="AllowedRecipients">
+/// The only addresses delivery is allowed to reach, comma- or semicolon-separated. This is the QA
+/// safety rail: with Resend's shared <c>onboarding@resend.dev</c> sender, Resend itself only accepts
+/// the account owner's own address, and the point of naming it here is that an attempt to reach
+/// anybody else is refused by <i>this</i> code, before a request leaves the machine, and recorded as
+/// a failed notification saying why. Empty means nothing may be delivered at all unless
+/// <paramref name="UnrestrictedSendApproved"/> says otherwise — fail closed, not fail open.
+/// </param>
+/// <param name="UnrestrictedSendApproved">
+/// The deliberate, written-down decision to email the real world. Until it is true and an
+/// allow-list is absent, <see cref="AllowListedEmailSender"/> refuses every send. The same shape as
+/// <c>Payments:LiveModeApproved</c>, for the same reason: the dangerous state should need a sentence
+/// somebody typed on purpose.
+/// </param>
 public sealed record EmailSettings(
     string? Provider,
     string? ApiKey,
     string? FromAddress,
     string? ReplyTo,
-    string? SiteBaseUrl)
+    string? SiteBaseUrl,
+    string? StaffBaseUrl = null,
+    string? AdminAddress = null,
+    string? AllowedRecipients = null,
+    bool UnrestrictedSendApproved = false)
 {
+    /// <summary>
+    /// The addresses delivery may reach, normalised and de-duplicated. Empty when none is configured.
+    ///
+    /// Computed rather than stored on purpose. A record's <c>with</c> expression copies fields and
+    /// does not re-run an initialiser, so a stored set would quietly go stale the first time a test
+    /// or a caller wrote <c>settings with { AllowedRecipients = ... }</c> — and a stale allow-list is
+    /// the one kind of bug this whole class exists to prevent.
+    /// </summary>
+    public IReadOnlySet<string> AllowedRecipientSet => RecipientAllowList.Parse(AllowedRecipients);
+
     public static EmailSettings Load(IConfiguration configuration) => new(
         configuration["Email:Provider"],
-        configuration["Email:ApiKey"],
-        configuration["Email:FromAddress"],
+        /* `Resend:ApiKey` and `Resend:FromEmail` are read as a second choice because that is how the
+           QA App Service was configured (`Resend__ApiKey`, `Resend__FromEmail`), and renaming a
+           setting on a deployed environment restarts it. `Email:` wins where both exist, so the
+           documented key is still the authoritative one and nothing silently prefers the alias.
+
+           Note what this does NOT do: it does not make a provider out of a key. `Email:Provider`
+           still has to say `resend`, or no provider is configured. A key appearing in configuration
+           must never be the thing that switches real email on. */
+        configuration["Email:ApiKey"] ?? configuration["Resend:ApiKey"],
+        configuration["Email:FromAddress"] ?? configuration["Resend:FromEmail"],
         configuration["Email:ReplyTo"],
-        configuration["Email:SiteBaseUrl"]);
+        configuration["Email:SiteBaseUrl"],
+        configuration["Email:StaffBaseUrl"],
+        configuration["Email:AdminAddress"],
+        configuration["Email:AllowedRecipients"],
+        configuration.GetValue("Email:UnrestrictedSendApproved", false));
 }
 
 /// <summary>

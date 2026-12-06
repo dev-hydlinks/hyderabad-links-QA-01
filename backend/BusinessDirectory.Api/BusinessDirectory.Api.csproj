@@ -19,6 +19,29 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The local development config is never deployed.
+
+         `dotnet publish` copies it by default, so it went into the zip that goes to Azure App
+         Service. That file is git-ignored precisely because it is a local, unreviewed file, and
+         putting an unreviewed config on a cloud host is the wrong way round: nothing stops the next
+         person leaving something in it that should not leave this machine.
+
+         Today it holds no credential — the connection string lives in `dotnet user-secrets`, and
+         `Media:BlobConnectionString` and `Payments:Provider` are empty — so this was a latent risk
+         rather than a live leak. What made it worth closing is the second half: `Auth:DummyOtpEnabled`
+         lives in that file, and it is a plain configuration switch, not one the code restricts to
+         the Development environment (`Program.cs` only warns when it is on). It is `false` today and
+         `ASPNETCORE_ENVIRONMENT` is not set on the QA App Service, so the host defaults to
+         Production and never reads the file. That is two accidents away from a fixed OTP code being
+         accepted by a deployed API, and neither accident is visible in a diff.
+
+         `CopyToPublishDirectory` and not `CopyToOutputDirectory`: running locally must be unchanged,
+         so the file still reaches `bin` and `dotnet run` still finds it. Only the published artefact
+         loses it — which covers the GitHub Actions deployment too, since that also runs publish. -->
+    <Content Update="appsettings.Development.json">
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </Content>
+
     <PackageReference Include="AWSSDK.S3" Version="4.*" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.*" />
     <PackageReference Include="dbup-sqlserver" Version="5.*" />

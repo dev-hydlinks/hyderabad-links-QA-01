@@ -64,7 +64,7 @@ public static class BlogEndpoints
               FROM matched
               ORDER BY published_at DESC, id DESC
               OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY", conn);
-        command.Parameters.AddWithValue("skip", (currentPage - 1) * DefaultPageSize);
+        command.Parameters.AddWithValue("skip", Pagination.Offset(currentPage, DefaultPageSize));
         command.Parameters.AddWithValue("take", DefaultPageSize);
 
         var (items, total) = await ReadSummaries(command, ct);
@@ -135,7 +135,7 @@ public static class BlogEndpoints
               FROM matched
               ORDER BY updated_at DESC, id DESC
               OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY", conn);
-        command.Parameters.AddWithValue("skip", (currentPage - 1) * DefaultPageSize);
+        command.Parameters.AddWithValue("skip", Pagination.Offset(currentPage, DefaultPageSize));
         command.Parameters.AddWithValue("take", DefaultPageSize);
 
         var (items, total) = await ReadSummaries(command, ct);

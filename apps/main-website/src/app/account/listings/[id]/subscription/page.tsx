@@ -13,10 +13,10 @@ export const metadata: Metadata = { title: "Plan and payment" };
 type Props = {
   params: Promise<{ id: string }>;
   /**
-   * `payment` is set when PayU has sent the owner back here, and it is **only ever displayed**.
-   * The API verified the payment with PayU server to server before redirecting, and the subscription
-   * state rendered on this page comes from the database — so a hand-typed `?payment=success` changes
-   * a sentence and nothing else.
+   * `payment` is set when the payment provider has sent the owner back here, and it is **only ever
+   * displayed**. The API verified the payment with the provider server to server before
+   * redirecting, and the subscription state rendered on this page comes from the database -- so a
+   * hand-typed `?payment=success` changes a sentence and nothing else.
    */
   searchParams: Promise<{ payment?: string }>;
 };
@@ -39,19 +39,19 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
 
   /*
    * The words for each outcome the API can redirect with. A value this map does not know shows
-   * nothing at all rather than a default -- an unrecognised status is most likely somebody typing in
-   * the address bar, and inventing reassuring text for it would be the one thing this notice must
-   * never do.
+   * nothing at all rather than a default -- an unrecognised status is most likely somebody typing
+   * in the address bar, and inventing reassuring text for it would be the one thing this notice
+   * must never do.
    *
    * "pending" is its own case and deliberately not optimistic: some methods settle later, and the
-   * server-to-server callback is what finishes them.
+   * server-to-server webhook is what finishes them.
    */
   const paymentNotice =
     {
       success: "Payment received. Your Verified plan is active — the details below are up to date.",
       already_applied: "This payment was already applied. Nothing has been charged twice.",
       pending:
-        "PayU has not confirmed this payment yet. Nothing more is needed from you: if it completes, this page will show the Verified plan. Do not pay again.",
+        "This payment has not been confirmed yet. Nothing more is needed from you: if it completes, this page will show the Verified plan. Do not pay again.",
       failed:
         "That payment did not go through, so nothing has been charged. You can try again whenever you like.",
       amount_mismatch:
@@ -213,9 +213,9 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
           </div>
 
           {/*
-            What PayU said, as a sentence. The badge, the allowances and the "paid until" date on
-            this page are all read from the database above, so this notice adds information for the
-            owner and authority for nothing.
+            What the provider said, as a sentence. The badge, the allowances and the "paid until"
+            date on this page are all read from the database above, so this notice adds information
+            for the owner and authority for nothing.
           */}
           {paymentNotice ? (
             <p
@@ -255,8 +255,8 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
           </div>
 
           <p className="mt-4 text-xs text-muted">
-            Payment is taken by PayU. Card and UPI details are entered on their page and never
-            reach HYDERABAD LINKS.
+            Payment is taken by Cashfree. Card and UPI details are entered on their checkout and
+            never reach HYDERABAD LINKS.
           </p>
         </section>
       ) : (

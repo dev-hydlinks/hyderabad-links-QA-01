@@ -5,6 +5,7 @@ import { ButtonLink } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { listEnquiries, type OwnerEnquiry } from "@/lib/owner-api";
 import { telHref, whatsappHref } from "@/lib/format";
+import { MAX_PAGE } from "@/lib/pagination";
 import { setStatusAction } from "./actions";
 
 export const metadata: Metadata = { title: "Enquiries" };
@@ -116,7 +117,7 @@ export default async function EnquiriesPage({ searchParams }: Props) {
   const pageNumber = Number(page);
   const result = await listEnquiries({
     status: status || undefined,
-    page: Number.isFinite(pageNumber) && pageNumber > 0 ? Math.floor(pageNumber) : 1,
+    page: Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(Math.floor(pageNumber), MAX_PAGE) : 1,
   });
 
   return (

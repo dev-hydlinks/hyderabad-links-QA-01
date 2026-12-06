@@ -4,6 +4,7 @@ using System.Net;
 using System.Security.Claims;
 using BusinessDirectory.Api.Auth;
 using BusinessDirectory.Api.Listings;
+using BusinessDirectory.Api.Notifications;
 using Microsoft.Data.SqlClient;
 
 namespace BusinessDirectory.Api.Endpoints;
@@ -39,6 +40,8 @@ public static class OwnerOnboardingEndpoints
         ClaimsPrincipal principal,
         HttpContext http,
         SqlDatabase db,
+        Notifier notifier,
+        ILogger<Program> logger,
         CancellationToken ct)
     {
         if (!MeEndpoints.TryGetUserId(principal, out var userId))
@@ -175,6 +178,14 @@ public static class OwnerOnboardingEndpoints
 
         await WriteAudit(conn, tx, userId, listingId, http, ct);
         await tx.CommitAsync(ct);
+
+        /* After the commit, and never allowed to fail this request. The account, the business and the
+           draft listing are the thing the person asked for; the welcome email is a courtesy, and
+           SendWelcomeAsync logs and swallows every failure inside it -- including the one that is
+           actually likely, a database that has not had S0039 applied and so does not recognise the
+           'owner_registered' notification kind. */
+        await RegistrationNotifications.SendWelcomeAsync(
+            conn, notifier, userId, validProfile.Name, validProfile.Email, validListing.Name, logger, ct);
 
         return Results.Created($"/api/v1/me/listings/{listingId}",
             new OnboardingResultDto(validProfile.Name, validProfile.Email, listingId, Created: true));

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getPageIndexable } from "@/lib/api";
+import { robotsFromVerdict } from "@/lib/robots-verdict";
 import type { Resolved } from "@/lib/types";
 
 /** Every listing page on this site shows twenty at a time. */
@@ -19,11 +20,13 @@ export const PAGE_SIZE = 20;
  */
 export const RADIUS_KM = 8;
 
-/** `?page=` as a positive integer. Anything else, including junk and negatives, means page 1. */
-export function pageNumber(raw: string | undefined): number {
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 1;
-}
+/**
+ * `?page=` as a positive integer. Anything else, including junk and negatives, means page 1.
+ *
+ * Re-exported rather than written out here: the upper bound belongs with the reason for it, and
+ * three routes need the same rule. See `@/lib/pagination`.
+ */
+export { pageNumber } from "@/lib/pagination";
 
 /** What a path that resolves to nothing says. */
 export const NOT_FOUND_METADATA: Metadata = { title: "Not found", robots: { index: false } };
@@ -38,11 +41,25 @@ export const NOT_FOUND_METADATA: Metadata = { title: "Not found", robots: { inde
  * whether its own search came back empty, and 139 of the 167 URLs in the QA sitemap pointed at a
  * page asking crawlers to stay away.
  *
- * <b>A missing verdict means "no", uniformly.</b> Two different things produce one: a
- * locality-plus-subcategory pair with no listings is deliberately absent from the list rather than
- * listed as ineligible, and an unreachable API yields an empty list. Both answer "no" here — and in
- * the second case the sitemap, reading the same failed call, also omits the page. So the two still
- * agree, which is the property worth more than either answer.
+ * <b>A missing verdict means "no". A missing <i>answer</i> does not.</b> This used to treat both
+ * the same, and that was a defect rather than a simplification. Two different things produce "no
+ * verdict for this page": the verdicts loaded and this page is genuinely not among them — a
+ * locality-plus-subcategory pair with no listings is deliberately absent rather than listed as
+ * ineligible — or they could not be loaded at all. The first is the API's answer and is honoured.
+ * The second is the API saying nothing, and the page keeps whatever its own template decided.
+ *
+ * <b>Why that asymmetry is right.</b> Treating an unreachable API as `noindex` made one failing
+ * endpoint de-index the entire site: on QA, `/api/v1/public/page-eligibility` answered 500 on every
+ * request and every city-first page served `noindex, follow` while rendering perfectly, so nothing
+ * looked wrong. The two directions are not equally expensive — a page left out of the sitemap is
+ * back in the index after one crawl, a page told to leave it is not — so the fail-safe direction is
+ * to say nothing, not to say "go away".
+ *
+ * <b>And the agreement the old rule was protecting still holds.</b> The property worth keeping is
+ * that no page is advertised in the sitemap *and* refused by its own robots directive. When the
+ * verdicts cannot be read the sitemap, reading the same failed call, omits the page — so the page is
+ * not advertised, and not refused either. Nothing contradicts anything; the site is simply quieter
+ * for as long as the API is unwell.
  *
  * `pageNo > 1` is `noindex` regardless: page three of a list is not a destination, and its content
  * is already reachable from page one.
@@ -52,11 +69,10 @@ export async function robotsFor(
   key: string,
   pageNo = 1,
 ): Promise<Metadata["robots"] | undefined> {
-  if (pageNo > 1) {
-    return { index: false, follow: true };
-  }
-  const verdict = await getPageIndexable(entityType, key);
-  return verdict?.indexable ? undefined : { index: false, follow: true };
+  /* The fetch is here; the rule is in `@/lib/robots-verdict`, so it can be tested on its own
+     without the API client or the Next.js module graph around it. `robots-verdict.test.mts` is
+     where the three cases are pinned. */
+  return robotsFromVerdict(await getPageIndexable(entityType, key), pageNo);
 }
 
 /**

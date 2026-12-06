@@ -7,6 +7,7 @@ import {
   customerRefreshCookieOptions,
 } from "@/lib/customer-session-cookies";
 import { API_BASE_URL } from "@/lib/api-base";
+import { REFRESH_TIMEOUT_MS, requestSignal } from "@/lib/request-timeout";
 
 /**
  * Runs before every signed-in page, on either side of the site. Access tokens last 15 minutes: when
@@ -80,15 +81,25 @@ export async function proxy(request: NextRequest) {
 
   let result: { accessToken: string; refreshToken: string; expiresInSeconds: number } | null = null;
   try {
+    /* Bounded, and bounded shorter than a page's own calls. This is middleware: it runs before the
+       page, so an unbounded call here is not a slow screen — it is a navigation that hangs with
+       nothing rendered, on every `/account/**` and `/my/**` page, until the hosting platform ends
+       it. See `REFRESH_TIMEOUT_MS` in `lib/request-timeout.ts`.
+
+       Expiring costs the visitor nothing but a retry: the `catch` below already treats an
+       unreachable API as "do not sign the person out for it", and a timeout lands there too. */
     const response = await fetch(`${API_BASE_URL}${realm.refreshPath}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken: refresh }),
       cache: "no-store",
+      signal: requestSignal(null, REFRESH_TIMEOUT_MS),
     });
     if (response.ok) result = await response.json();
     else if (response.status !== 401) return NextResponse.next(); // API trouble: do not sign the person out for it
   } catch {
+    /* A timeout, an unreachable API, or a 200 whose body would not parse. None of them is evidence
+       that this session is invalid, so none of them signs anybody out. */
     return NextResponse.next();
   }
   if (!result) return toLogin(request, realm);

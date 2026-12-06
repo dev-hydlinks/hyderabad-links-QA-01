@@ -2,6 +2,7 @@ using System.Data;
 using System.Security.Claims;
 using BusinessDirectory.Api.Auth;
 using BusinessDirectory.Api.Data;
+using BusinessDirectory.Api.Listings;
 using Microsoft.Data.SqlClient;
 
 namespace BusinessDirectory.Api.Endpoints;
@@ -232,7 +233,7 @@ public static class SuperAdminDirectoryEndpoints
               OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY");
         command.Parameters.Add(new SqlParameter("status", SqlDbType.VarChar) { Value = (object?)status ?? DBNull.Value });
         command.Parameters.Add(new SqlParameter("q", SqlDbType.NVarChar) { Value = (object?)search ?? DBNull.Value });
-        command.Parameters.AddWithValue("skip", (currentPage - 1) * size);
+        command.Parameters.AddWithValue("skip", Pagination.Offset(currentPage, size));
         command.Parameters.AddWithValue("take", size);
 
         var items = new List<AccountRowDto>();

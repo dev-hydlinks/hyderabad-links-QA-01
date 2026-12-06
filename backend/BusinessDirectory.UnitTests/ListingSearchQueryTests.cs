@@ -179,4 +179,71 @@ public class ListingSearchQueryTests
         Assert.Equal(ListingSortOrder.Name, query.Sort);
         Assert.Equal(3, query.Page);
     }
+
+    // ------------------------------------------------------------- the pagination overflow (QA)
+
+    /* Pages 1, 2 and 1,000 answered 200 against QA while 200,000,000 and int.MaxValue answered
+       500: `(Page - 1) * PageSize` was int arithmetic and wrapped to a negative number, and SQL
+       Server refuses a negative OFFSET. The query model is where the offset is decided, so this is
+       where the regression is pinned. `PaginationTests` covers the arithmetic itself. */
+
+    [Fact]
+    public void A_page_number_far_past_the_end_still_yields_a_usable_offset()
+    {
+        var query = Create(page: 200_000_000, pageSize: 20);
+
+        Assert.NotNull(query);
+        Assert.Equal(200_000_000, query.Page);
+        Assert.Equal(3_999_999_980L, query.Offset);
+        Assert.True(query.Offset > 0, "the int multiplication this replaced came out negative here");
+    }
+
+    [Fact]
+    public void The_largest_page_number_a_request_can_carry_yields_a_usable_offset()
+    {
+        // int.MaxValue is the ceiling of the query string itself: ASP.NET Core binds `page` as an
+        // int, so nothing larger can reach this method at all.
+        var query = Create(page: int.MaxValue, pageSize: ListingSearchQuery.MaxPageSize);
+
+        Assert.NotNull(query);
+        Assert.Equal(int.MaxValue, query.Page);
+        Assert.Equal(107_374_182_300L, query.Offset);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(1_000)]
+    [InlineData(200_000_000)]
+    [InlineData(int.MaxValue)]
+    public void No_page_number_at_all_can_make_the_offset_negative(int? page)
+    {
+        // Every page size, because the overflow depended on both. What goes to the SQL parameter is
+        // this value, so a negative here is the 500 and a non-negative here is not.
+        foreach (var size in new int?[] { null, 1, 20, ListingSearchQuery.MaxPageSize, 5_000 })
+        {
+            var query = Create(page: page, pageSize: size);
+
+            Assert.NotNull(query);
+            Assert.True(query.Page >= 1, $"page {page} normalised to {query.Page}");
+            Assert.True(query.Offset >= 0, $"page {page} at size {size} gave offset {query.Offset}");
+        }
+    }
+
+    [Fact]
+    public void A_large_page_is_not_clamped_into_another_pages_rows()
+    {
+        // The alternative fix -- capping the page so the int multiplication cannot overflow --
+        // would answer a request for page 200,000,000 with the rows of whatever page the cap
+        // landed on. Two distinct pages must never share an offset.
+        var first = Create(page: 200_000_000, pageSize: 20)!;
+        var second = Create(page: 200_000_001, pageSize: 20)!;
+
+        Assert.NotEqual(first.Offset, second.Offset);
+        Assert.Equal(20L, second.Offset - first.Offset);
+    }
 }

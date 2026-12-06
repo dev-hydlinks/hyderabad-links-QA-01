@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { getBlogPage, getSitemap } from "@/lib/api";
 import { absoluteUrl } from "@/lib/format";
+import { unstable_rethrow } from "next/navigation";
 
 /**
  * The XML sitemap, built from the database through the API.
@@ -60,6 +61,18 @@ async function blogUrls(): Promise<MetadataRoute.Sitemap> {
       if (page >= result.totalPages) break;
     }
   } catch (error) {
+    /* Next's own control-flow errors must go back up, and this catch was swallowing one.
+       `getBlogPage` reads with `revalidate: 0`, which during static generation throws
+       `DynamicServerError` -- not a failure, but Next's way of saying "this route has to be
+       dynamic". Catching it logged `Could not list blog posts for the sitemap` on every build,
+       which is a sentence that is simply untrue: the served sitemap does contain the posts,
+       because the route then renders per request. A log line that reports a problem that is not
+       happening is worse than no log line, because the next real blog failure looks identical.
+
+       `unstable_rethrow` is Next's documented way to let those through; it re-throws anything the
+       framework owns and returns for everything else, so a genuine API failure below still leaves
+       the sitemap standing. */
+    unstable_rethrow(error);
     console.error("Could not list blog posts for the sitemap; continuing without them", error);
   }
   return urls;

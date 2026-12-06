@@ -35,10 +35,11 @@ same day.
   (`listing_entitlements`), never from a flag on the listing, so a lapsed plan loses its allowance
   on the next request with no job to run.
 - **Verification is what the paid tier buys** (D48, superseding the earlier rule that a paid plan
-  must never grant it automatically). It is granted only by a payment whose signature verified, and
+  must never grant it automatically). It is granted only by a payment the provider confirmed to the
+  backend server to server, and
   it lasts exactly as long as the period paid for.
 - Downgrades never silently delete media.
-- Paid features activate only after the backend confirms payment with PayU server to server (hashed, idempotent callbacks; a browser redirect never activates anything).
+- Paid features activate only after the backend confirms the payment with the payment provider (Cashfree) server to server. The webhook's signature is verified and settlement is idempotent; a browser redirect never activates anything.
 
 ## Public URL structure
 `/`, `/{city}`, `/{city}/{locality}`, `/{city}/{locality}/{category}`, `/{city}/{locality}/{category}/{business-slug}`

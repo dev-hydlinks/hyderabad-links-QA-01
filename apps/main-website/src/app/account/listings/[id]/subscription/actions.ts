@@ -1,5 +1,6 @@
 "use server";
 
+import type { CashfreeMode } from "@cashfreepayments/cashfree-js";
 import { startSubscriptionPayment } from "@/lib/owner-api";
 
 export type StartPaymentState =
@@ -8,36 +9,26 @@ export type StartPaymentState =
       orderId: string;
       amountPaise: number;
       currency: string;
-      /** Where the browser posts the fields below. PayU's own page, chosen by the API. */
-      checkoutUrl: string;
-      /**
-       * The signed form fields. Posted unchanged: PayU's hash covers them, so editing any value
-       * here would only produce a payment PayU refuses.
-       */
-      fields: Record<string, string>;
+      paymentSessionId: string;
       planName: string;
       businessName: string;
+      mode: CashfreeMode;
     }
   | { ok: false; message: string };
 
 /**
- * Prepares a payment for this listing.
+ * Creates a Cashfree payment session through our API.
  *
- * It goes through the API rather than being done in the browser, because signing the request needs
- * the merchant salt and the browser must never hold it. What comes back is only what PayU's own page
- * needs — including the merchant key, which is a form field by design and authorises nothing without
- * the salt.
+ * The Cashfree client secret never reaches the browser.
+ * The browser receives only the payment session ID needed to open checkout.
  *
- * <b>There is deliberately no counterpart to this action that confirms a payment.</b> PayU returns
- * the result to the API, which verifies it with PayU server to server before granting anything. A
- * browser cannot be the messenger for "this payment succeeded", so it is not given a route to be
- * one.
+ * Payment success is never determined by this action or by the browser.
+ * The API verifies the payment directly with Cashfree before activating a subscription.
  */
 export async function startPaymentAction(listingId: number): Promise<StartPaymentState> {
   const result = await startSubscriptionPayment(listingId);
+
   if (!result.ok) {
-    // The API's own wording: it is the side that knows whether payments are configured at all, and
-    // its 503 already says "nothing has been charged", which is the part an owner needs to read.
     return { ok: false, message: result.message };
   }
 

@@ -36,6 +36,20 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 export const UPLOAD_TIMEOUT_MS = 30_000;
 
 /**
+ * The allowance for the session refresh in `proxy.ts`, which is shorter than the rest.
+ *
+ * That call runs in middleware, ahead of the page, so its budget is spent before anything can be
+ * drawn — and it is a single token exchange with no payload to speak of. Ten seconds of blank
+ * screen before a page even starts rendering is worse than being asked to sign in again, and
+ * `proxy.ts` already treats an unreachable API as "do not sign the person out for it", so expiring
+ * early costs the visitor nothing but a retry.
+ *
+ * The staff website's copy of this file carries the same constant for the same reason; its
+ * middleware guards `/admin/**` and `/super-admin/**`.
+ */
+export const REFRESH_TIMEOUT_MS = 5_000;
+
+/**
  * The signal to hand to `fetch`: a timeout, combined with the caller's own signal when there is one.
  *
  * Combining rather than replacing matters. A caller that passes a signal is asking to be able to

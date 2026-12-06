@@ -91,8 +91,8 @@ Auth/             OTP, tokens, sessions, passwords, MFA, permissions, SMS
 Listings/         the business rules: validation, slugs, search, opening hours, attributes
 Data/             SQL connections, migrations, schema contract, local-only commands
 Media/            photo and video storage
-Notifications/    email templates and sending
-Payments/         PayU, hashes, subscriptions
+Notifications/    email templates, the branded layout, sending and the recipient allow-list
+Payments/         Cashfree gateway, payment settings, subscriptions
 ```
 
 Route groups follow the audience, and each has its own token audience:
@@ -188,7 +188,7 @@ Names only below. **No secret belongs in any file in this repository.**
 | Deployed API settings | Azure App Service application settings | set in Azure |
 
 `appsettings.Development.json.example` is the list of keys worth knowing: `Sms:Provider`,
-`Email:Provider`, `Payments:Environment`, `Hyonweb:*`, `OpenApi:Enabled`.
+`Email:Provider`, `Payments:Provider`, `Payments:Environment`, `Hyonweb:*`, `OpenApi:Enabled`.
 
 In QA the providers stay on `console`, which prints the login code to the API window instead of
 sending anything. Changing one sends a real message to a real person.
@@ -233,9 +233,9 @@ Paths are real. Where a feature spans several files, the most useful entry point
 | **Enquiries** | `components/EnquiryForm.tsx` · `app/account/enquiries/` | `Endpoints/EnquiryEndpoints.cs` | `Listings/EnquiryValidator.cs` | `S0004` | `EnquiryValidatorTests.cs` · `checks/enquiry_smoke.sql` |
 | **Reviews** | `components/ReviewForm.tsx` · `Reviews.tsx` · `app/my/` | `Endpoints/ReviewEndpoints.cs` | `Listings/ReviewValidator.cs` | `S0004` | `ReviewValidatorTests.cs` · `checks/review_smoke.sql` |
 | **Search** | `app/search/` · `components/SearchBox.tsx` · `SearchFilters.tsx` | `Endpoints/PublicSearchEndpoints.cs` · `SearchTuningEndpoints.cs` | `Listings/ListingSearchQuery.cs` · `LocalityLookupQuery.cs` | `S0008__search.notx`, `S0022` | `ListingSearchQueryTests.cs` · `checks/search_smoke.sql` |
-| **Notifications & alerts** | `app/account/listings/[id]/alerts/` | `Endpoints/ListingAlertEndpoints.cs` · `OwnerAlertEndpoints.cs` | `Listings/ListingAlerts.cs` · `Notifications/` | `S0007`, `S0017` | `ListingAlertsTests.cs` · `EmailTemplatesTests.cs` · `checks/notification_smoke.sql` |
+| **Notifications & alerts** | `app/account/listings/[id]/alerts/` | `Endpoints/ListingAlertEndpoints.cs` · `OwnerAlertEndpoints.cs` | `Listings/ListingAlerts.cs` · `Notifications/` | `S0007`, `S0017`, `S0039` | `ListingAlertsTests.cs` · `EmailTemplatesTests.cs` · `EmailLayoutTests.cs` · `WelcomeEmailTests.cs` · `SubmissionEmailTests.cs` · `AllowListedEmailSenderTests.cs` · `RecipientAllowListTests.cs` · `checks/notification_smoke.sql` · `checks/notification_kinds_s0039.sql` |
 | **Subscriptions** | `app/account/listings/[id]/subscription/` · `app/pricing/` | `Endpoints/OwnerSubscriptionEndpoints.cs` · `SuperAdminSubscriptionWriteEndpoints.cs` | `Payments/Subscriptions.cs` | `S0009`, `S0033` | `SubscriptionEmailTests.cs` · `checks/subscription_smoke.sql` |
-| **Payments (PayU)** | `app/account/listings/[id]/subscription/` | `Endpoints/PayUPaymentEndpoints.cs` | `Payments/PayUHash.cs` · `PaymentGateway.cs` · `PaymentSettings.cs` | `S0009`, `S0035` | `PayUHashTests.cs` · `PayUGatewayTests.cs` · `checks/payu_payment_verify.sql` |
+| **Payments (Cashfree)** | `app/account/listings/[id]/subscription/` · `components/account/UpgradeButton.tsx` | `Endpoints/CashfreePaymentEndpoints.cs` | `Payments/PaymentGateway.cs` · `PaymentSettings.cs` | `S0009`, `S0035` | `PaymentSettingsTests.cs` · `SubscriptionAccessTests.cs` · `checks/subscription_smoke.sql` |
 | **Advertising & promotion** | `app/account/listings/[id]/ads/` · `[id]/promote/` | `Endpoints/SuperAdminFeaturedEndpoints.cs` | — | `S0017` | `checks/homepage_curation_smoke.sql` |
 | **SEO & metadata** | `apps/staff-website/src/app/admin/seo/` · `main-website/src/lib/api.ts` (`PAGE_META_TAG`) | `Endpoints/AdminSeoEndpoints.cs` · `PublicPageMetaEndpoints.cs` | — | `S0021`, `S0036` | `PageMetaAddressingTests.cs` · `scripts/check-seo-active-rule.test.mjs` |
 | **Staff: moderation** | `apps/staff-website/src/app/admin/` | `Endpoints/AdminEndpoints.cs` · `AdminListingEndpoints.cs` · `AdminPendingChangeEndpoints.cs` | `Listings/ModerationQueueQuery.cs` | `S0003`, `S0031` | `ModerationQueueQueryTests.cs` · `checks/admin_moderation_smoke.sql` |

@@ -1,33 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { load } from "@cashfreepayments/cashfree-js";
 import { startPaymentAction } from "@/app/account/listings/[id]/subscription/actions";
 
-/**
- * Pays for the Verified plan.
- *
- * <b>The sequence is deliberate, and this component cannot grant anything.</b>
- *
- * 1. Our own API prepares the payment and records the attempt, so a payment can only ever be made
- *    against a transaction this database already knows about, for a listing it knows, for an amount
- *    it set from the `plans` table.
- * 2. The browser posts PayU's signed form to PayU, who take the card or UPI details on their own
- *    page. No payment detail touches this site.
- * 3. PayU returns the result **to the API**, not here. The API asks PayU server to server what
- *    actually happened before any subscription is granted, and only then redirects back to this
- *    screen with a word saying how it went.
- *
- * That third step is why there is nothing in this file that reports a payment as successful: a
- * browser arriving anywhere, with anything in the URL, proves nothing. The `?payment=` parameter
- * this screen reads afterwards is only ever displayed.
- *
- * A customer who closes the tab mid-payment is not lost either: PayU's server-to-server callback
- * reaches the API without a browser, and that path grants the same subscription.
- *
- * <b>Why a real form submit and not fetch().</b> PayU's checkout is a page, not an API: it expects a
- * top-level form POST and answers with HTML. A hidden auto-submitted form is the whole mechanism,
- * and it works with no JavaScript beyond the click that builds it.
- */
 export function UpgradeButton({
   listingId,
   priceLabel,
@@ -37,35 +13,60 @@ export function UpgradeButton({
   priceLabel: string;
   renewal: boolean;
 }) {
-  const form = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [checkout, setCheckout] = useState<{
-    url: string;
-    fields: Record<string, string>;
-  } | null>(null);
 
   async function pay() {
+    if (busy) return;
+
     setBusy(true);
     setMessage(null);
 
-    const started = await startPaymentAction(listingId);
-    if (!started.ok) {
+    try {
+      // Create the order on our backend first.
+      const started = await startPaymentAction(listingId);
+
+      if (!started.ok) {
+        setMessage(started.message);
+        setBusy(false);
+        return;
+      }
+
+      if (!started.paymentSessionId) {
+        throw new Error("Cashfree did not return a payment session. Please try again.");
+      }
+
+      /* The environment comes from the API with the session, not from this component: a payment
+         session is only valid on the host that created it, and the API is the thing that chose that
+         host (Payments:Environment). QA sends "sandbox". */
+      const cashfree = await load({ mode: started.mode });
+
+      if (!cashfree) {
+        throw new Error("Unable to load Cashfree checkout. Please try again.");
+      }
+
+      // Open Cashfree's hosted checkout in the current tab.
+      const result = await cashfree.checkout({
+        paymentSessionId: started.paymentSessionId,
+        redirectTarget: "_self",
+      });
+
+      if (result?.error) {
+        throw new Error(
+          result.error.message || "Cashfree checkout could not be opened.",
+        );
+      }
+
+      // Do not mark the payment successful here.
+      // The backend verifies the payment with Cashfree.
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to start payment. Please try again.",
+      );
       setBusy(false);
-      // The API's own wording: it is the side that knows whether payments are configured at all,
-      // and its messages already say "nothing has been charged", which is what an owner needs.
-      setMessage(started.message);
-      return;
     }
-
-    /* The fields are rendered exactly as the API supplied them and submitted unchanged. PayU's hash
-       covers them, so editing any value here would only produce a payment PayU refuses. */
-    setCheckout({ url: started.checkoutUrl, fields: started.fields });
-
-    /* Submitted after React has rendered the inputs. requestAnimationFrame rather than an effect
-       because this is a one-shot handover, not state to keep in sync: the page is about to be
-       replaced by PayU's. */
-    requestAnimationFrame(() => form.current?.submit());
   }
 
   return (
@@ -76,26 +77,17 @@ export function UpgradeButton({
         disabled={busy}
         className="cursor-pointer rounded-full bg-brand-700 px-7 py-3 text-sm font-extrabold text-white hover:bg-brand-800 disabled:cursor-default disabled:opacity-60"
       >
-        {busy ? "Taking you to PayU..." : renewal ? `Renew for ${priceLabel}` : `Get Verified for ${priceLabel}`}
+        {busy
+          ? "Opening secure checkout..."
+          : renewal
+            ? `Renew for ${priceLabel}`
+            : `Get Verified for ${priceLabel}`}
       </button>
 
       {message ? (
         <p role="alert" className="mt-3 text-sm font-bold text-red-700">
           {message}
         </p>
-      ) : null}
-
-      {/*
-        The handover to PayU. Rendered only once a payment has been prepared, and never visible: it
-        exists for the one submit above. `hidden` rather than CSS, so it is out of the accessibility
-        tree as well as off the screen.
-      */}
-      {checkout ? (
-        <form ref={form} action={checkout.url} method="post" hidden aria-hidden="true">
-          {Object.entries(checkout.fields).map(([name, value]) => (
-            <input key={name} type="hidden" name={name} value={value} readOnly />
-          ))}
-        </form>
       ) : null}
     </div>
   );

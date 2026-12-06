@@ -17,6 +17,7 @@ import {
 } from "@/lib/api";
 import { DEFAULT_CITY, DEFAULT_CITY_NAME } from "@/lib/brand";
 import { findCategory } from "@/lib/categories";
+import { MAX_PAGE } from "@/lib/pagination";
 import type { SearchCriteria, SearchResults } from "@/lib/types";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -61,7 +62,7 @@ function toCriteria(raw: RawParams): SearchCriteria {
       : raw.sort === "name" ? "name"
       : raw.sort === "relevance" ? "relevance"
       : undefined,
-    page: Number.isFinite(page) && page > 0 ? Math.floor(page) : undefined,
+    page: Number.isFinite(page) && page > 0 ? Math.min(Math.floor(page), MAX_PAGE) : undefined,
   };
 }
 

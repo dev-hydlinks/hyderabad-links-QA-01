@@ -60,25 +60,25 @@ SELECT id, @category, 2, 1 FROM dbo.listings WHERE slug LIKE 'smoke-sub-%';
 -- 1. An order is recorded before anybody pays, with no payment id and no paid_at. That is what the
 --    API writes when it opens a checkout, and it must be possible to store it in exactly that state.
 INSERT INTO dbo.subscription_payments (listing_id, provider, provider_order_id, amount_paise, status)
-VALUES (@listing, 'payu', 'order_smokesub0001', 39900, 'created');
+VALUES (@listing, 'cashfree', 'order_smokesub0001', 39900, 'created');
 SET @attempt = SCOPE_IDENTITY();
 
 SELECT @status = status, @currency = currency, @provider = provider
 FROM dbo.subscription_payments WHERE id = @attempt;
 
-IF @status <> 'created' OR @currency <> 'INR' OR @provider <> 'payu'
+IF @status <> 'created' OR @currency <> 'INR' OR @provider <> 'cashfree'
    OR EXISTS (SELECT 1 FROM dbo.subscription_payments
               WHERE id = @attempt AND (paid_at IS NOT NULL OR signature_verified_at IS NOT NULL))
 BEGIN
     SET @failed = @failed + 1;
-    PRINT 'FAIL: a fresh attempt did not store as created/INR/payu with nothing paid';
+    PRINT 'FAIL: a fresh attempt did not store as created/INR/cashfree with nothing paid';
 END
 ELSE PRINT 'ok: an opened order is stored as an attempt, with no payment and no signature yet';
 
 -- 2. A free order is not a thing. An amount of zero would let a payment of nothing buy a year.
 BEGIN TRY
     INSERT INTO dbo.subscription_payments (listing_id, provider, provider_order_id, amount_paise, status)
-    VALUES (@listing, 'payu', 'order_smokesub0002', 0, 'created');
+    VALUES (@listing, 'cashfree', 'order_smokesub0002', 0, 'created');
     SET @failed = @failed + 1;
     PRINT 'FAIL: an amount of zero was accepted';
 END TRY
@@ -89,7 +89,7 @@ END CATCH
 -- 3. Only the five states the API uses.
 BEGIN TRY
     INSERT INTO dbo.subscription_payments (listing_id, provider, provider_order_id, amount_paise, status)
-    VALUES (@listing, 'payu', 'order_smokesub0003', 39900, 'settled');
+    VALUES (@listing, 'cashfree', 'order_smokesub0003', 39900, 'settled');
     SET @failed = @failed + 1;
     PRINT 'FAIL: an unknown payment status was accepted';
 END TRY
@@ -102,7 +102,7 @@ END CATCH
 --    on top of the first.
 BEGIN TRY
     INSERT INTO dbo.subscription_payments (listing_id, provider, provider_order_id, amount_paise, status)
-    VALUES (@listing, 'payu', 'order_smokesub0001', 39900, 'created');
+    VALUES (@listing, 'cashfree', 'order_smokesub0001', 39900, 'created');
     SET @failed = @failed + 1;
     PRINT 'FAIL: the same provider order id was accepted twice';
 END TRY
@@ -118,7 +118,7 @@ WHERE id = @attempt;
 
 BEGIN TRY
     INSERT INTO dbo.subscription_payments (listing_id, provider, provider_order_id, provider_payment_id, amount_paise, status)
-    VALUES (@listing, 'payu', 'order_smokesub0004', 'pay_smokesub0001', 39900, 'paid');
+    VALUES (@listing, 'cashfree', 'order_smokesub0004', 'pay_smokesub0001', 39900, 'paid');
     SET @failed = @failed + 1;
     PRINT 'FAIL: the same provider payment id was accepted twice';
 END TRY
@@ -126,13 +126,13 @@ BEGIN CATCH
     PRINT 'ok: one row per provider payment id';
 END CATCH
 
--- 6. And for the callback event id, which is what makes PayU's redeliveries harmless. PayU
---    redelivers whenever it does not get a 2xx, so this is an everyday case and not an edge one.
+-- 6. And for the webhook event id, which makes provider redeliveries harmless.
+--    Providers may redeliver whenever they do not receive a successful response.
 UPDATE dbo.subscription_payments SET webhook_event_id = 'evt_smokesub0001' WHERE id = @attempt;
 
 BEGIN TRY
     INSERT INTO dbo.subscription_payments (listing_id, provider, provider_order_id, webhook_event_id, amount_paise, status)
-    VALUES (@listing, 'payu', 'order_smokesub0005', 'evt_smokesub0001', 39900, 'paid');
+    VALUES (@listing, 'cashfree', 'order_smokesub0005', 'evt_smokesub0001', 39900, 'paid');
     SET @failed = @failed + 1;
     PRINT 'FAIL: the same webhook event id was accepted twice';
 END TRY
@@ -144,8 +144,8 @@ END CATCH
 --    yet do not collide with each other. A plain unique index would have allowed exactly one
 --    unpaid attempt in the whole table.
 INSERT INTO dbo.subscription_payments (listing_id, provider, provider_order_id, amount_paise, status)
-VALUES (@listing, 'payu', 'order_smokesub0006', 39900, 'created'),
-       (@listing, 'payu', 'order_smokesub0007', 39900, 'created');
+VALUES (@listing, 'cashfree', 'order_smokesub0006', 39900, 'created'),
+       (@listing, 'cashfree', 'order_smokesub0007', 39900, 'created');
 
 SET @n = (SELECT COUNT(*) FROM dbo.subscription_payments
           WHERE listing_id = @listing AND provider_payment_id IS NULL);

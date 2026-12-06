@@ -17,8 +17,11 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: "/",
+        /* No "/dashboard": there is no such route on this site, and never has been. A disallow
+           for a path that does not exist is not harmless -- it is a standing instruction a reader
+           has to check against the route tree before trusting the rest of the list, and the next
+           person adding a real private area has no way to tell which of these entries are live. */
         disallow: [
-          "/dashboard",
           "/account",
           "/my",
           "/login",

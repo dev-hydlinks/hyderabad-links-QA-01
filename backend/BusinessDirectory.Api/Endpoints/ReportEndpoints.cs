@@ -1,4 +1,5 @@
 using BusinessDirectory.Api.Data;
+using BusinessDirectory.Api.Listings;
 using System.Data;
 using System.Security.Claims;
 using BusinessDirectory.Api.Auth;
@@ -263,7 +264,7 @@ public static class ReportEndpoints
               ORDER BY p.created_at");
         command.Parameters.AddWithValue("status", wanted);
         command.Parameters.AddWithValue("size", PageSize);
-        command.Parameters.AddWithValue("offset", (currentPage - 1) * PageSize);
+        command.Parameters.AddWithValue("offset", Pagination.Offset(currentPage, PageSize));
 
         await using var reader = await command.ExecuteReaderAsync(ct);
         var items = new List<ReportDto>();

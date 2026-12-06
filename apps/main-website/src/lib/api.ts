@@ -342,44 +342,80 @@ export async function getSitemap(): Promise<Sitemap | null> {
 }
 
 /**
+ * Either the indexing verdicts, or the fact that they could not be read.
+ *
+ * **The distinction is the whole point of this type, and leaving it out cost the site its index.**
+ * A successful read with no entry for a page and a failed read are different answers: the first is
+ * the API saying "that page is not worth indexing", the second is the API saying nothing at all.
+ * Collapsed into one empty list, as they were, `robotsFor` could not tell them apart and treated
+ * both as "do not index" — so a single failing endpoint put `noindex` on every city, locality,
+ * category and subcategory page the site serves. That is exactly what happened on QA:
+ * `PageEligibilityReader` threw on an `InvalidCastException`, the endpoint answered 500 on every
+ * request, and the deployed site de-indexed itself in full while every page still rendered
+ * perfectly and nothing visible was wrong.
+ *
+ * `noindex` is the expensive direction to be wrong in. Omitting a page from the sitemap is
+ * recoverable in one crawl; telling a crawler to drop a page is not.
+ */
+export type PageEligibilityVerdicts =
+  | { available: true; verdicts: PageEligibility[] }
+  | { available: false };
+
+/**
  * The indexing verdict for every public page built out of listings or taxonomy.
  *
  * Fetched whole and cached, then looked up per page, for the same reason `getPageMetaOverrides`
  * is: Next.js builds metadata one page at a time, so a request per page would be a request per
  * render.
  *
- * Swallows failures and returns an empty list, which every caller reads as "no opinion" and
- * falls back to the page's own judgement. That matters more than it looks: this is read from
- * `generateMetadata`, which Next.js runs *before* the page renders, so a throw here would fail the
- * request before any error boundary could show the visitor anything at all.
+ * Never throws. That matters more than it looks: this is read from `generateMetadata`, which
+ * Next.js runs *before* the page renders, so a throw here would fail the request before any error
+ * boundary could show the visitor anything at all. A failure is reported as
+ * `{ available: false }` instead, which is a statement the caller can act on rather than an empty
+ * list indistinguishable from a real answer.
  */
-export async function getPageEligibility(): Promise<PageEligibility[]> {
+export async function getPageEligibility(): Promise<PageEligibilityVerdicts> {
   try {
-    return (
-      (await getJson<PageEligibility[]>(
-        "/api/v1/public/page-eligibility",
-        300,
-        [PAGE_ELIGIBILITY_TAG],
-      )) ?? []
+    const verdicts = await getJson<PageEligibility[]>(
+      "/api/v1/public/page-eligibility",
+      300,
+      [PAGE_ELIGIBILITY_TAG],
     );
+    /* A 404 from `getJson` is null, and that is not an answer either: the route is missing, which
+       is a deployment out of step rather than a directory with no indexable pages in it. */
+    return verdicts === null ? { available: false } : { available: true, verdicts };
   } catch (error) {
-    console.error("Could not load indexing verdicts; each page will decide for itself", error);
-    return [];
+    console.error(
+      "Could not load indexing verdicts; pages will keep their own robots directive",
+      error,
+    );
+    return { available: false };
   }
 }
 
 /**
  * Whether one page may be indexed.
  *
- * Null means the API has no opinion about this page — either it is a kind the verdicts do not
- * cover, or they could not be loaded. The caller keeps whatever its own template decided.
+ * Three answers, and each caller has to handle all three:
+ *
+ *   - a verdict — the API has an opinion about this page, and it is in it;
+ *   - `{ available: true, verdict: null }` — the verdicts loaded and this page is not among them.
+ *     That is a real "no": a locality-plus-subcategory pair with no listings is deliberately absent
+ *     from the list rather than listed as ineligible;
+ *   - `{ available: false }` — the verdicts could not be read, so the API has said nothing.
  */
 export async function getPageIndexable(
   entityType: string,
   key: string,
-): Promise<PageEligibility | null> {
-  const verdicts = await getPageEligibility();
-  return verdicts.find((v) => v.entityType === entityType && v.key === key) ?? null;
+): Promise<{ available: true; verdict: PageEligibility | null } | { available: false }> {
+  const result = await getPageEligibility();
+  if (!result.available) {
+    return { available: false };
+  }
+  return {
+    available: true,
+    verdict: result.verdicts.find((v) => v.entityType === entityType && v.key === key) ?? null,
+  };
 }
 
 /**

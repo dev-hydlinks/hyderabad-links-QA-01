@@ -1,6 +1,13 @@
 import { redirect } from "next/navigation";
 import { readTokens } from "./session";
 import type { SessionTokens } from "./session-cookies";
+import {
+  INCOMPLETE_BODY_MESSAGE,
+  TIMEOUT_MESSAGE,
+  failureMessage,
+  isTimeout,
+  requestSignal,
+} from "./request-timeout";
 
 // Server-side only. The browser never calls the API: server components and server actions do,
 // attaching the super-admin token from the httpOnly cookie.
@@ -84,6 +91,26 @@ async function toFailure(response: Response): Promise<ApiFailure> {
   return { ok: false, status: response.status, message, fieldErrors };
 }
 
+/**
+ * Reads a successful response's body, as a result rather than a throw.
+ *
+ * The same reasoning as `readJson` in `admin-api.ts`: a 200 with an empty or truncated body threw
+ * out of `send`, past every caller's `result.ok` check, and took the screen down as a
+ * `SyntaxError`. It is a failed call, and every caller already knows how to show one.
+ */
+async function readJson<T>(response: Response): Promise<ApiResult<T>> {
+  try {
+    return { ok: true, data: (await response.json()) as T };
+  } catch (error) {
+    return {
+      ok: false,
+      status: response.status,
+      message: isTimeout(error) ? TIMEOUT_MESSAGE : INCOMPLETE_BODY_MESSAGE,
+      fieldErrors: {},
+    };
+  }
+}
+
 async function send<T>(path: string, init: RequestInit, accessToken?: string): Promise<ApiResult<T>> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
@@ -91,13 +118,20 @@ async function send<T>(path: string, init: RequestInit, accessToken?: string): P
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, cache: "no-store" });
-  } catch {
-    return { ok: false, status: 0, message: "We could not reach the API. Please try again in a moment.", fieldErrors: {} };
+    /* `signal` after the spread so it takes effect, and built from `init.signal` rather than
+       instead of it, so a caller that passed one keeps being able to cancel. */
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers,
+      cache: "no-store",
+      signal: requestSignal(init.signal),
+    });
+  } catch (error) {
+    return { ok: false, status: 0, message: failureMessage(error), fieldErrors: {} };
   }
   if (!response.ok) return toFailure(response);
   if (response.status === 204) return { ok: true, data: undefined as T };
-  return { ok: true, data: (await response.json()) as T };
+  return readJson<T>(response);
 }
 
 /** Calls a super-admin endpoint with the stored token. No token, or a rejected one, means sign in again. */

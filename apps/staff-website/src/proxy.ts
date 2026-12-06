@@ -6,6 +6,7 @@ import {
   surfaceForPath,
   type StaffSurface,
 } from "@/lib/session-cookies";
+import { REFRESH_TIMEOUT_MS, requestSignal } from "@/lib/request-timeout";
 
 /**
  * Runs before every signed-in staff page, on both surfaces. Access tokens last 15 minutes: when the
@@ -60,15 +61,26 @@ export async function proxy(request: NextRequest) {
 
   let result: RefreshResult | null = null;
   try {
+    /* Bounded, and bounded *shorter* than the rest of this app's calls. This runs in middleware,
+       ahead of the page, so an unbounded call here is not a slow screen — it is a navigation that
+       hangs with nothing rendered at all, on every `/admin/**` and `/super-admin/**` page, until
+       the hosting platform ends it. See `REFRESH_TIMEOUT_MS` in `lib/request-timeout.ts`.
+
+       Expiring costs the staff member nothing but a retry, because the `catch` below already treats
+       an unreachable API as "do not sign anyone out for it" and a timeout lands there too. */
     const response = await fetch(`${API_BASE_URL}/api/v1/auth/admin/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken: refresh }),
       cache: "no-store",
+      signal: requestSignal(null, REFRESH_TIMEOUT_MS),
     });
     if (response.ok) result = await response.json();
     else if (response.status !== 401) return NextResponse.next(); // API trouble: do not sign anyone out for it
   } catch {
+    /* A timeout, an unreachable API, or a 200 whose body would not parse. None of them is evidence
+       that this session is invalid, so none of them signs anybody out: the request proceeds with
+       the cookies it already has and the page's own API calls decide. */
     return NextResponse.next();
   }
   if (!result) return toLogin(request, surface);

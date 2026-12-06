@@ -36,7 +36,11 @@ public sealed record ModerationQueueQuery(string Status, string? Plan, int Page,
     public const string VerifiedPlan = "verified";
     public static readonly string[] AllowedPlans = [FreePlan, VerifiedPlan];
 
-    public int Offset => (Page - 1) * PageSize;
+    /// <summary>
+    /// Rows to skip. A <c>long</c>, worked out by <see cref="Pagination.Offset"/>, because the
+    /// <c>int</c> multiplication this replaced overflowed to a negative OFFSET for a large page.
+    /// </summary>
+    public long Offset => Pagination.Offset(Page, PageSize);
 
     /// <summary>
     /// The review queue is first-come-first-served, so waiting submissions are shown oldest first.

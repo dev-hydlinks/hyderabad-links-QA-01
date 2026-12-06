@@ -49,7 +49,7 @@ public static class ApiDescription
         ("Business owner", "A business owner's token, and only for the listings that token is authorised for. A matching phone number is not proof of ownership."),
         ("Admin", "A staff token for the moderation surface."),
         ("Super admin", "A staff token for the platform surface: staff accounts, roles, the audit log. A separate audience from Admin, not a stronger claim on the same one."),
-        ("Payments", "No token: where the paying customer's browser is returned to by the payment provider. The hash is the authentication, and the result is then verified with the provider server to server before anything is granted."),
+        ("Payments", "No token: where the paying customer's browser is returned to by the payment provider. It carries nothing but an order id and authenticates nothing; the result is verified with the provider server to server before anything is granted."),
         ("Webhooks", "No token: a signed server-to-server callback. The signature is the authentication."),
         ("Health", "No token. Platform probes."),
         ("Other", "Not matched to an audience. A path here means a new route group that TagFor has not been told about."),

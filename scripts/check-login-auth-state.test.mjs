@@ -83,13 +83,39 @@ test("holding both sessions leaves nothing to do on this screen", () => {
   );
 });
 
-test("LoginTabs renders nothing when fewer than two options remain", () => {
+test("one remaining option is named, not silently dropped", () => {
+  /* It used to render nothing here, on the reasoning that a single tab is not a choice and a
+     `tablist` of one lies to a screen reader. Both still true, and the conclusion was still wrong:
+     a signed-in customer pressing Register Your Business arrived at an unlabelled mobile-number
+     form with the two familiar options gone, which reads as the page having lost them. It was
+     reported as the login options having been removed.
+
+     So the choice goes and the label stays. */
   assert.match(
     tabs,
-    /shown\.length\s*<\s*2/,
-    "LoginTabs must drop the tablist below two options: one tab is not a choice",
+    /shown\.length === 1 \? shown\[0\] : undefined/,
+    "LoginTabs must single out the one remaining option so it can be named",
   );
-  assert.match(tabs, /return null/, "LoginTabs must return null in that case");
+  assert.match(
+    tabs,
+    /\{only\.label\}/,
+    "the remaining sign-in must be labelled, or the screen says nothing about which one it is",
+  );
+});
+
+test("the lone label is a heading, not a tab", () => {
+  // Nothing to press and nothing announced as selectable: the tablist is only for a real choice.
+  const lone = tabs.slice(tabs.indexOf("if (only)"), tabs.indexOf("role=\"tablist\""));
+  assert.doesNotMatch(lone, /role="tab"/, "a single option must not be announced as a tab");
+  assert.doesNotMatch(lone, /<Link/, "a single option must not be a link to the page it is on");
+});
+
+test("the tablist is still used when there is a real choice", () => {
+  assert.match(
+    tabs,
+    /role="tablist"/,
+    "two options must still be presented as a choice",
+  );
 });
 
 test("LoginTabs still shows both tabs by default, for a logged-out visitor", () => {

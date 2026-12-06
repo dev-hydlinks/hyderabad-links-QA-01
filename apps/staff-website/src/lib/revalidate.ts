@@ -4,6 +4,8 @@
 //
 // Both settings are read at runtime. When either is missing the call is skipped silently: the public
 // site still picks the change up on its own, so a misconfigured deployment is slower, never broken.
+import { requestSignal } from "./request-timeout";
+
 const MAIN_SITE_URL = process.env.MAIN_SITE_URL;
 const REVALIDATE_TOKEN = process.env.REVALIDATE_TOKEN;
 
@@ -96,11 +98,15 @@ export async function revalidatePublicPages(paths: string[], tags: string[] = []
   }
 
   try {
+    /* Bounded, because this call sits in the staff member's own request. It is a courtesy — the
+       public site catches up on its own timing regardless, which the `catch` below says out loud —
+       so it must never be the thing that makes Save appear to hang. */
     const response = await fetch(`${MAIN_SITE_URL.replace(/\/$/, "")}/api/revalidate`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-revalidate-token": REVALIDATE_TOKEN },
       body: JSON.stringify({ paths, tags }),
       cache: "no-store",
+      signal: requestSignal(),
     });
 
     if (!response.ok) {

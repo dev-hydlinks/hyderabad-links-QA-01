@@ -5,17 +5,20 @@ namespace BusinessDirectory.Api.Payments;
 /// <summary>
 /// The one place a listing becomes Verified.
 ///
-/// Both ways in — the owner's browser returning from the checkout, and PayU's server-to-server
-/// callback — call <see cref="RecordVerifiedPaymentAsync"/>, and neither reaches it until the
-/// provider has been asked directly what happened. There is no method here that marks a subscription
-/// paid without that, deliberately: it is the whole protection against a listing being verified for
-/// nothing.
+/// Both the owner's browser returning from checkout and the payment provider's
+/// server-to-server webhook reach <see cref="RecordVerifiedPaymentAsync"/> only
+/// after the backend independently verifies the payment with the provider.
 ///
-/// Everything happens in one transaction with the payment row locked, because the two callers can
-/// arrive at the same moment — the server-to-server callback routinely beats the browser back — and
-/// the second one must find the work done rather than do it again. A replayed callback, a refreshed
-/// success page and a double-clicked "Pay" button all end at
-/// <see cref="PaymentOutcome.AlreadyApplied"/>, so none of them grants a second year.
+/// There is no method here that marks a subscription paid without verification.
+/// This protects against a listing being verified without payment.
+///
+/// Everything happens in one transaction with the payment row locked, because
+/// the two callers can arrive at the same moment. The second caller must find
+/// the work already completed rather than apply it again.
+///
+/// A replayed webhook, refreshed success page and double-clicked Pay button
+/// all end at <see cref="PaymentOutcome.AlreadyApplied"/>, so none grants
+/// a second subscription period.
 /// </summary>
 public static class Subscriptions
 {
@@ -228,24 +231,17 @@ public static class Subscriptions
     }
 
     /// <summary>
-    /// Records that an attempt did not result in a payment: PayU reported a failure, the customer
-    /// abandoned the page, or the transaction was cancelled.
+    /// Records that an attempt did not result in a payment: the provider reported a failure,
+    /// the customer abandoned the page, or the transaction was cancelled.
     ///
     /// <para>
     /// <b>It can only move an attempt that is still an attempt.</b> The UPDATE matches on
     /// <c>status = 'created'</c>, so a transaction that has already been paid for cannot be marked
-    /// failed afterwards — which matters because the browser and the server-to-server callback race,
-    /// and a stale "failure" arriving after a genuine success must not take a paid year away. That
-    /// condition is the whole method.
-    /// </para>
-    ///
-    /// <para>
-    /// A pending payment is deliberately left as <c>created</c> rather than written as a third
-    /// state: it is still an attempt, it may yet succeed, and the next verification is what settles
-    /// it. Nothing in the schema needs to remember "we asked once".
+    /// failed afterwards — which matters because the browser and the server-to-server webhook race,
+    /// and a stale "failure" arriving after a genuine success must not take a paid year away.
+    /// That condition is the whole method.
     /// </para>
     /// </summary>
-    /// <returns>True when this call was the one that marked it failed.</returns>
     public static async Task<bool> MarkAttemptFailedAsync(
         SqlConnection conn,
         string provider,

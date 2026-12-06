@@ -132,9 +132,33 @@ public static class PageEligibilityReader
                     // non-null; ReadAsync below rewrites it once the city slug is known.
                     slug,
                     kind,
+                    /* `COUNT` and `COUNT_BIG` are read differently, and mixing them up is how this
+                       whole read used to end in a 500.
+
+                       SQL Server's `COUNT` returns `int` -- with or without `DISTINCT` -- while
+                       `COUNT_BIG` returns `bigint`. SqlClient does not widen on request (Npgsql
+                       did), so `GetInt64` on an `int` column throws
+                       `InvalidCastException: Unable to cast object of type 'System.Int32' to type
+                       'System.Int64'` on the first row. `child_count` is `COUNT_BIG(*)` and so is
+                       `GetInt64`; `listing_count` and `complete_count` are `COUNT(DISTINCT ...)`
+                       and so are `GetInt32`. The two sibling queries further down this file read
+                       their `COUNT(DISTINCT ...)` columns with `GetInt32` already -- these two were
+                       the odd ones out.
+
+                       What it cost, because it is worth knowing why the ordinals matter: both
+                       callers of this method are the whole of the site's indexing decision, so
+                       every request to `/api/v1/public/sitemap` and
+                       `/api/v1/public/page-eligibility` answered 500. The website degrades rather
+                       than erroring on both -- the sitemap falls back to its fixed pages and
+                       `robotsFor` treats a missing verdict as "do not index" -- so the deployed QA
+                       site served an 11-URL sitemap with no listing, locality or category page in
+                       it, and `noindex` on every city-first page, with no error anywhere a visitor
+                       could see. Pinned by `scripts/check-sql-count-types.test.mjs`,
+                       which reads every counted column in the API back against how it is read, and
+                       was mutation-checked against this exact defect. */
                     new IndexEligibility.Facts(
-                        Listings: (int)reader.GetInt64(3),
-                        CompleteListings: (int)reader.GetInt64(4),
+                        Listings: reader.GetInt32(3),
+                        CompleteListings: reader.GetInt32(4),
                         Children: (int)reader.GetInt64(2))));
             }
         }

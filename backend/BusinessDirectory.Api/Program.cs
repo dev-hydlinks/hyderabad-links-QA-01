@@ -175,6 +175,12 @@ if (!builder.Environment.IsDevelopment() && allowedOrigins.Any(o => o.Trim() == 
 // ---- Services ------------------------------------------------------------------------
 builder.Services.AddProblemDetails();
 
+/* A database that is briefly unreachable answers 503 with a Retry-After, rather than the generic
+   500 every other unhandled exception gets. Registered before `UseExceptionHandler()` runs it, and
+   it declines anything that is not a transient SQL fault, so nothing else changes. See
+   Data/TransientSqlExceptionHandler.cs for what this cost QA before it existed. */
+builder.Services.AddExceptionHandler<TransientSqlExceptionHandler>();
+
 // Missing or unparseable request parameters must answer 400 in every environment.
 // (Development otherwise throws, and the global error handler would turn that into a 500.)
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = false);
@@ -195,6 +201,24 @@ builder.Services.AddOpenApi("v1", options =>
 {
     options.AddDocumentTransformer<ApiDescription.Describe>();
     options.AddOperationTransformer<ApiDescription.AudienceTags>();
+});
+
+/* HSTS: one year, subdomains included -- the same as both websites send.
+ *
+ * `UseHsts()` on its own sends ASP.NET Core's default of **30 days**, which is what this API was
+ * sending while `hyderabadlinks.com` and the staff site sent `max-age=31536000`. The weaker header
+ * is the one that decides: a browser that has only ever been promised 30 days by this host will
+ * stop enforcing HTTPS for it a month after its last visit, and the first request after that can
+ * be downgraded. Matching the websites costs nothing and removes the odd one out.
+ *
+ * `Preload` is deliberately not set. Submitting a host to the browsers' preload list is close to
+ * irreversible -- removal takes months to propagate -- and it commits every subdomain, so it is a
+ * decision to take on purpose and not inside a security pass.
+ */
+builder.Services.AddHsts(options =>
+{
+    options.MaxAge = TimeSpan.FromDays(365);
+    options.IncludeSubDomains = true;
 });
 
 // Deny-by-default CORS: with no configured origins, no cross-origin browser access is granted.
@@ -349,10 +373,13 @@ if (authSettings.DummyOtpEnabled)
 }
 
 // ---- Notifications (email) -------------------------------------------------------------
-// Configured under `Email:` only. There is no provider adapter yet: Resend is the candidate
-// (decision D14) but it has never been configured or tested, and nothing here pretends otherwise.
-// In Development the message is written to this console; everywhere else sending throws, and the
-// Notifier records that as a failed notification instead of losing it (see V0010).
+/* Configured under `Email:` only, with `Resend:ApiKey` and `Resend:FromEmail` accepted as aliases
+   for the two Resend-specific values -- see EmailSettings.Load for why. In Development the message
+   is written to this console; everywhere else, with no provider chosen, sending throws and the
+   Notifier records a failed notification instead of losing it (see V0010).
+
+   Choosing `resend` is what turns real email on, and nothing else does: a key appearing in
+   configuration must never be the thing that starts emailing real people. */
 var emailSettings = EmailSettings.Load(builder.Configuration);
 builder.Services.AddSingleton(emailSettings);
 builder.Services.AddSingleton<Notifier>();
@@ -364,7 +391,21 @@ if (builder.Environment.IsDevelopment() && !string.Equals(emailSettings.Provider
 }
 else if (string.Equals(emailSettings.Provider, "resend", StringComparison.OrdinalIgnoreCase))
 {
-    builder.Services.AddHttpClient<IEmailSender, ResendEmailSender>();
+    builder.Services.AddSingleton(ResendRetryPolicy.Default);
+
+    /* A timeout, because the default HttpClient timeout is 100 seconds and this call happens while
+       somebody is waiting for an enquiry to be accepted or a listing to be saved. Fifteen seconds is
+       long enough for a slow provider and short enough that a dead one is a failed notification
+       rather than a hung request. The retry above covers the case where the timeout was the fault. */
+    builder.Services.AddHttpClient<ResendEmailSender>(client => client.Timeout = TimeSpan.FromSeconds(15));
+
+    /* The provider is registered behind the allow-list, never in front of it, so there is no way to
+       resolve an IEmailSender that skips the check. Singleton to match Notifier, which holds the one
+       it is given for the life of the process either way. */
+    builder.Services.AddSingleton<IEmailSender>(services => new AllowListedEmailSender(
+        services.GetRequiredService<ResendEmailSender>(),
+        emailSettings,
+        services.GetRequiredService<ILogger<AllowListedEmailSender>>()));
 
     /* The same late-failure problem the SMS sender had: with Email:Provider set to resend but no key, every
        notification would fail one at a time with nothing said at deploy time. A warning, not a
@@ -374,7 +415,31 @@ else if (string.Equals(emailSettings.Provider, "resend", StringComparison.Ordina
     {
         Console.Error.WriteLine(
             "WARNING: Email:Provider is 'resend' but Email:ApiKey and/or Email:FromAddress are not "
-            + "configured. Every notification will be recorded as failed until both are set.");
+            + "configured (either Email:ApiKey or Resend:ApiKey, and Email:FromAddress or "
+            + "Resend:FromEmail). Every notification will be recorded as failed until both are set.");
+    }
+
+    /* Which addresses this deployment may actually write to, announced at start-up rather than
+       discovered one failed notification at a time. All three states are worth saying out loud,
+       because the difference between them is the difference between a safe environment and a live one. */
+    if (emailSettings.UnrestrictedSendApproved)
+    {
+        Console.Error.WriteLine(
+            "WARNING: Email:UnrestrictedSendApproved is true, so email may be sent to ANY address in "
+            + "the database. This is the live setting.");
+    }
+    else if (emailSettings.AllowedRecipientSet.Count == 0)
+    {
+        Console.Error.WriteLine(
+            "NOTE: Email:Provider is 'resend' but Email:AllowedRecipients is empty, so NO email will "
+            + "be delivered -- every attempt is recorded as a failed notification saying why. Set it "
+            + "to the address verified with the provider.");
+    }
+    else
+    {
+        Console.Error.WriteLine(
+            $"NOTE: email delivery is restricted to {emailSettings.AllowedRecipientSet.Count} allow-listed "
+            + "recipient(s); anything else is refused before a request leaves this process.");
     }
 }
 else
@@ -384,43 +449,38 @@ else
     builder.Services.AddSingleton<IEmailSender, UnconfiguredEmailSender>();
 }
 
-// ---- Payments (the Rs 399 Verified plan) ----------------------------------------------
+// ---- Payments (the Verified plan) -----------------------------------------------------
 // Configured under `Payments:` only. With no provider set there is no checkout at all: the
 // subscription endpoints answer 503 and write nothing, rather than opening a payment that could not
-// then be verified. PayU is the only adapter written, and nothing in this project has taken a real
-// payment yet.
+// then be verified. Cashfree is the only adapter written, and nothing in this project has taken a
+// real payment yet.
 var paymentSettings = PaymentSettings.Load(builder.Configuration);
 builder.Services.AddSingleton(paymentSettings);
+
 if (paymentSettings.ProviderSelected)
 {
-    builder.Services.AddHttpClient<IPaymentGateway, PayUGateway>();
+    builder.Services.AddHttpClient<IPaymentGateway, CashfreeGateway>();
 
-    /* Half a configuration is the one case worth warning about loudly: a merchant key with no salt
-       opens a checkout whose result nothing can verify, which ends with a customer charged and no
-       subscription. PaymentSettings.IsConfigured already refuses that at request time -- these lines
-       are so it is visible at deploy time instead of to the first paying customer. */
+    /* Half a configuration is the one case worth warning about loudly: credentials with no callback
+       base URL opens a checkout whose result nothing can verify, which ends with a customer charged
+       and no subscription. PaymentSettings.IsConfigured already refuses that at request time --
+       these lines are so it is visible at deploy time instead of to the first paying customer. */
     if (paymentSettings.LiveModeBlocked)
     {
-        /* Live, with no approval. Refused rather than used: PayU does not mark its keys as test or
-           live, so the environment is a setting, and it is the one setting that can charge a real
-           card by accident. Payments stay off until Payments:LiveModeApproved is set. */
+        /* Live, with no approval. Refused rather than used: `Payments:Environment=production` is
+           what selects api.cashfree.com and a real card, so it is the one setting that can take
+           real money by accident. Payments stay off until Payments:LiveModeApproved is set. */
         Console.Error.WriteLine(
-            "WARNING: Payments:Environment is 'live' but Payments:LiveModeApproved is not true. "
-            + "Payments are refused. Use Payments:Environment=test with PayU test credentials, or set "
-            + "Payments:LiveModeApproved=true to take real money.");
+            "WARNING: Payments:Environment is 'production' but Payments:LiveModeApproved is not "
+            + "true. Payments are refused. Use Payments:Environment=sandbox with Cashfree sandbox "
+            + "credentials, or set Payments:LiveModeApproved=true to take real money.");
     }
     else if (!paymentSettings.IsConfigured)
     {
         Console.Error.WriteLine(
-            "WARNING: Payments:Provider is 'payu' but Payments:MerchantKey, Payments:MerchantSalt "
-            + "and/or Payments:CallbackBaseUrl are not configured. The Verified plan cannot be bought "
-            + "until all three are set.");
-    }
-    else if (string.IsNullOrWhiteSpace(paymentSettings.ReturnBaseUrl))
-    {
-        Console.Error.WriteLine(
-            "WARNING: Payments:ReturnBaseUrl is not configured. Payments will still be verified and "
-            + "applied, but an owner returning from PayU cannot be redirected back to their listing.");
+            "WARNING: Payments:Provider is 'cashfree' but Payments:ClientId, "
+            + "Payments:ClientSecret, Payments:CallbackBaseUrl and/or Payments:ReturnBaseUrl are "
+            + "not configured. The Verified plan cannot be bought until all four are set.");
     }
 }
 else
@@ -608,7 +668,11 @@ if (trustForwardedHeaders && !hostAlreadyForwards)
     app.UseForwardedHeaders();
 }
 
-app.UseExceptionHandler();   // returns a generic problem response, never a stack trace
+/* A generic problem response, never a stack trace -- except that a database which is merely busy
+   gets a 503 and a Retry-After instead of a 500, which is a different statement about a different
+   thing. TransientSqlExceptionHandler is the whole rule and everything it does not recognise falls
+   through to the generic 500 below exactly as before. */
+app.UseExceptionHandler();
 if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
@@ -668,8 +732,7 @@ publicApi.MapPublicResolveEndpoints();    // what a public path means: a page, a
 publicApi.MapPublicPlanEndpoints();       // what a listing costs, for the pricing page
 publicApi.MapPublicHomepageEndpoints();   // staff-curated popular categories and the scrolling strip
 
-app.MapPayUPaymentEndpoints();      // the browser return and /api/v1/webhooks/payu, which needs no browser
-
+app.MapCashfreePaymentEndpoints(); // Cashfree browser return and webhook
 app.MapOwnerAuthEndpoints();   // /api/v1/auth/owner: request code, verify code, refresh, logout
 app.MapMeEndpoints();          // /api/v1/me: signed-in owner
 

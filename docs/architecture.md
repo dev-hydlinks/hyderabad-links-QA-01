@@ -10,7 +10,7 @@ main-website        admin-website        super-admin-website
                         │
        Microsoft SQL Server / Azure SQL Database
        · Blob Storage · Key Vault · Application Insights
-       External: HYONWEB (OTP SMS), PayU (payments), email provider, maps provider
+       External: HYONWEB (OTP SMS), Cashfree (payments), email provider, maps provider
 
 ## Principles
 

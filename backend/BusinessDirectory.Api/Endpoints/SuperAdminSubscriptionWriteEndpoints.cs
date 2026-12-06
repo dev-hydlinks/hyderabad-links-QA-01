@@ -533,8 +533,8 @@ public static class SuperAdminSubscriptionWriteEndpoints
         if (listing.Value.Source != ComplimentarySource)
         {
             return Results.Problem(
-                "This period was paid for, so it cannot be ended here. Refunds are handled in PayU, "
-                + "and this screen does not touch payments.",
+                "This period was paid for, so it cannot be ended here. Refunds are done in the "
+                + "payment provider's own dashboard, and this screen does not touch payments.",
                 statusCode: StatusCodes.Status409Conflict);
         }
 

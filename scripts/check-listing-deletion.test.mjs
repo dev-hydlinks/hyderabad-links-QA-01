@@ -165,3 +165,89 @@ test("the card labels a draft and a live listing differently", () => {
     "an unsaved placeholder counts as a draft: nobody has seen it",
   );
 });
+
+/* ------------------------------------------------------------------ the SEO overrides go too
+ *
+ * `dbo.page_meta` addresses a page by entity_type + entity_id (S0021). That polymorphic key is why
+ * one table serves listings, categories, localities and static pages -- and why it carries no
+ * foreign key to `dbo.listings` and the database cannot cascade it. So, exactly like
+ * `staged_for_listing_id` above, the relationship is maintained in the two places that delete a
+ * listing, and this is what fails when a third one is added without it.
+ *
+ * What it costs to forget: S0036 gave every override an `is_active` flag that backfills to 1, so an
+ * orphan goes on being reported by the admin SEO screen as a live configuration for a listing
+ * nobody can open, and `page_meta_not_empty` guarantees it holds a real title, description or
+ * `noindex` rather than nothing.
+ */
+
+const superAdminEndpoints = readFileSync(
+  join(root, "backend", "BusinessDirectory.Api", "Endpoints", "SuperAdminListingEndpoints.cs"),
+  "utf8",
+);
+const seoOverrides = readFileSync(
+  join(root, "backend", "BusinessDirectory.Api", "Listings", "ListingSeoOverrides.cs"),
+  "utf8",
+);
+
+test("the helper deletes a listing's overrides and its staged copies' overrides", () => {
+  assert.match(
+    seoOverrides,
+    /DELETE FROM dbo\.page_meta/,
+    "the helper must delete from page_meta",
+  );
+  assert.match(
+    seoOverrides,
+    /entity_type = 'listing'/,
+    "it must only touch listing rows -- a category or locality override shares the table",
+  );
+  assert.match(
+    seoOverrides,
+    /entity_id IN \(SELECT id FROM dbo\.listings\s+WHERE staged_for_listing_id = @id\)/,
+    "a staged copy's own overrides must go with it",
+  );
+  assert.match(
+    seoOverrides,
+    /SqlTransaction tx/,
+    "it must run in the caller's transaction, so a failed delete takes the cleanup with it",
+  );
+});
+
+test("both delete paths clean up the overrides, before the staged copies are gone", () => {
+  for (const [name, body] of [
+    ["the owner's delete", handler()],
+    ["the super admin's delete", superAdminEndpoints],
+  ]) {
+    const cleanup = body.indexOf("ListingSeoOverrides.DeleteForListingAsync");
+    assert.notEqual(
+      cleanup,
+      -1,
+      `${name} must take the listing's SEO overrides with it`,
+    );
+
+    /* Order matters, and not cosmetically: the helper finds the staged copies through
+       `staged_for_listing_id`, so run after the staged delete it would find none and leave their
+       overrides behind. */
+    const staged = body.indexOf("DELETE FROM dbo.listings WHERE staged_for_listing_id = @id");
+    assert.notEqual(staged, -1, `${name} must delete the staged copies`);
+    assert.ok(
+      cleanup < staged,
+      `in ${name} the override cleanup must run before the staged copies are deleted, or the ` +
+        "staged copies' own overrides can no longer be found",
+    );
+  }
+});
+
+test("archiving keeps the overrides, because it keeps the listing", () => {
+  /* The owner's records-kept path and the super admin's Archive both leave the row in place, so
+     its overrides are still about something that exists. Only the hard-delete branch cleans up --
+     this pins that the cleanup was not pasted next to the archive UPDATE by mistake. */
+  const body = handler();
+  const archive = body.indexOf("SET status = 'archived'");
+  const cleanup = body.indexOf("ListingSeoOverrides.DeleteForListingAsync");
+  assert.notEqual(archive, -1, "the archive branch must still exist");
+  assert.ok(
+    archive < cleanup,
+    "the override cleanup belongs on the delete branch, which comes after the archive branch " +
+      "returns",
+  );
+});

@@ -5,6 +5,7 @@ import { API_BASE_URL } from "./api-base";
 import { json, readJson, send, toFailure, type ApiResult } from "./api-call";
 import { UPLOAD_TIMEOUT_MS, failureMessage, requestSignal } from "./request-timeout";
 import type { SessionTokens } from "./session-cookies";
+import type { CashfreeMode } from "@cashfreepayments/cashfree-js";
 
 // Server-side only. The browser never calls the API: server components and server actions do,
 // attaching the owner's token from the httpOnly cookie.
@@ -677,29 +678,27 @@ export type Subscriptions = {
 export const getSubscriptions = () => authed<Subscriptions>("/api/v1/me/subscriptions");
 
 /**
- * What PayU's own checkout page needs.
- *
- * `fields` is posted to `checkoutUrl` exactly as it arrives. The merchant key is one of those
- * fields, which is what it is for: PayU accepts nothing without a hash, and the hash needs the salt,
- * which never leaves the API.
+ * Cashfree checkout session created by our API.
+ * The client secret stays on the server; the browser receives only the session ID.
  */
 export type PaymentOrder = {
   orderId: string;
   amountPaise: number;
   currency: string;
-  checkoutUrl: string;
-  fields: Record<string, string>;
+  paymentSessionId: string;
   planName: string;
   businessName: string;
+  /**
+   * Which Cashfree environment the session belongs to. Sent by the API, never chosen here: a
+   * payment session is only valid on the host that created it, so the website picking its own mode
+   * could open production checkout against a sandbox session and fail with nothing to show.
+   */
+  mode: CashfreeMode;
 };
 
 /**
- * Prepares the payment and records the attempt, so that the result PayU reports later can be matched
- * to a listing and an amount this API set itself.
- *
- * <b>There is deliberately no "confirm this payment" call next to it.</b> PayU returns the result to
- * the API, which asks PayU server to server what happened before granting anything — so there is no
- * request a browser could make to claim a payment succeeded, and nothing here to be tricked.
+ * Creates a Cashfree order and records the payment attempt on the API.
+ * Payment confirmation is handled server-side, never by trusting the browser.
  */
 export const startSubscriptionPayment = (id: number) =>
   authed<PaymentOrder>(`/api/v1/me/listings/${id}/subscription/order`, { method: "POST" });

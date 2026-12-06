@@ -112,29 +112,22 @@ public static class OwnerSuggestionEndpoints
         var normalised = TaxonomySuggestion.Normalise(name);
 
         /* Somebody has already asked for this and nobody has answered yet. That is the same request,
-           not a second one, so the answer is the same answer -- and the filtered unique index would
-           refuse the insert anyway. Returning the existing row keeps a double submit from looking
-           like a failure to the owner. */
-        await using (var waiting = new SqlCommand(
-            @"SELECT TOP (1) id FROM dbo.taxonomy_suggestions
-              WHERE kind = @kind AND normalised = @normalised AND status = 'pending'", conn, tx))
+           not a second one, so the answer is the same answer. Returning the existing row keeps a
+           double submit from looking like a failure to the owner. */
+        if (await FindPendingAsync(conn, tx, kind, normalised, ct) is { } already)
         {
-            waiting.Parameters.Add(new SqlParameter("kind", SqlDbType.VarChar) { Value = kind });
-            waiting.Parameters.AddWithValue("normalised", normalised);
-            if (await waiting.ExecuteScalarAsync(ct) is long already)
-            {
-                return Results.Ok(new SuggestionResultDto(
-                    already, kind, name, TaxonomySuggestion.Pending, null, AlreadyRequested: true));
-            }
+            return Results.Ok(new SuggestionResultDto(
+                already, kind, name, TaxonomySuggestion.Pending, null, AlreadyRequested: true));
         }
 
         long id;
-        await using (var insert = new SqlCommand(
-            @"INSERT INTO dbo.taxonomy_suggestions
-                  (kind, suggested_name, normalised, status, user_id, listing_id)
-              OUTPUT INSERTED.id
-              VALUES (@kind, @name, @normalised, 'pending', @user, @listing)", conn, tx))
+        try
         {
+            await using var insert = new SqlCommand(
+                @"INSERT INTO dbo.taxonomy_suggestions
+                      (kind, suggested_name, normalised, status, user_id, listing_id)
+                  OUTPUT INSERTED.id
+                  VALUES (@kind, @name, @normalised, 'pending', @user, @listing)", conn, tx);
             insert.Parameters.Add(new SqlParameter("kind", SqlDbType.VarChar) { Value = kind });
             insert.Parameters.Add(new SqlParameter("name", SqlDbType.NVarChar) { Value = name });
             insert.Parameters.Add(new SqlParameter("normalised", SqlDbType.NVarChar) { Value = normalised });
@@ -145,10 +138,63 @@ public static class OwnerSuggestionEndpoints
             });
             id = (long)(await insert.ExecuteScalarAsync(ct))!;
         }
+        catch (SqlException ex) when (SqlErrors.IsUniqueViolation(ex))
+        {
+            /* The read above said nothing was waiting and S0032's filtered unique index on
+               (kind, normalised) disagreed. That is not a contradiction, it is the race the index is
+               there for: two owners describing the same missing area in the same few milliseconds
+               both read "nothing there" and both try to write.
+
+               The loser's correct behaviour is to report the winner's row, which is the same answer
+               the read above would have given a moment later -- not a 500. Before this catch existed
+               the comment on that read claimed "the filtered unique index would refuse the insert
+               anyway" as though that were the protection; it was the exposure. Nothing handled the
+               refusal, so the second owner's request ended as an unhandled SqlException and an
+               apparently broken form, for asking a perfectly reasonable question at the wrong moment.
+
+               The row is readable here because the error proves the other transaction committed: an
+               uncommitted duplicate would have made this INSERT wait on its lock rather than fail. */
+            var winner = await FindPendingAsync(conn, tx, kind, normalised, ct);
+            if (winner is null)
+            {
+                /* The index refused us and no pending row is there to show -- the only way that
+                   happens is if staff answered the winning request in the gap, which also means the
+                   filter no longer covers it and a retry will now succeed. Say so, rather than
+                   inventing a row id. */
+                return Results.Problem(
+                    "That request was being dealt with as this one arrived. Please try again.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            return Results.Ok(new SuggestionResultDto(
+                winner, kind, name, TaxonomySuggestion.Pending, null, AlreadyRequested: true));
+        }
 
         await tx.CommitAsync(ct);
 
         return Results.Ok(new SuggestionResultDto(
             id, kind, name, TaxonomySuggestion.Pending, null, AlreadyRequested: false));
+    }
+
+    /// <summary>
+    /// The id of the request already waiting for this exact name, or null when there is none.
+    ///
+    /// One query, two callers: the check before the insert and the recovery after a uniqueness
+    /// refusal have to ask the same question the same way, or the second could answer differently
+    /// from the first for reasons that have nothing to do with the data.
+    /// </summary>
+    private static async Task<long?> FindPendingAsync(
+        SqlConnection conn,
+        SqlTransaction tx,
+        string kind,
+        string normalised,
+        CancellationToken ct)
+    {
+        await using var waiting = new SqlCommand(
+            @"SELECT TOP (1) id FROM dbo.taxonomy_suggestions
+              WHERE kind = @kind AND normalised = @normalised AND status = 'pending'", conn, tx);
+        waiting.Parameters.Add(new SqlParameter("kind", SqlDbType.VarChar) { Value = kind });
+        waiting.Parameters.Add(new SqlParameter("normalised", SqlDbType.NVarChar) { Value = normalised });
+        return await waiting.ExecuteScalarAsync(ct) is long id ? id : null;
     }
 }

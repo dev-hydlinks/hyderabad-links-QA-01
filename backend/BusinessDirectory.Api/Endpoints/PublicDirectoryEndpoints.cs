@@ -524,20 +524,11 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
             return Results.NotFound();
         }
 
-        // Read the media before the DTO is built, while this reader is still open: it runs on its own
-        // connection from the pool, so the two queries do not get in each other's way.
-        var media = await ReadPublicMedia(db, listingId, storage, ct);
-
-        /* Every listing shows its links now, paid up or not (S0029). They used to be gated on
-           `isVerified`, because they were a paid feature and a lapsed listing's links were not
-           supposed to leave the database at all. Links are free and unlimited now, and what the
-           paid plan buys is naming them — so the gate moves from the rows to the labels, which the
-           read below handles. */
-        var links = await ReadPublicLinks(db, listingId, isVerified, ct);
-        var (hours, openStatus) = await ReadOpeningHours(db, listingId, ct);
-        var faqs = await ReadPublicFaqs(db, listingId, ct);
-        var contentSections = await ReadPublicContent(db, listingId, ct);
-        var attributes = await ReadPublicAttributes(db, listingId, ct);
+        /* The six remaining reads, in one round trip, while this reader is still open: the batch
+           runs on its own connection from the pool, so the two do not get in each other's way --
+           the same arrangement the six separate reads used to have, minus five waits. See
+           `ReadListingExtras` for what is in it and what each query's view is protecting. */
+        var extras = await ReadListingExtras(db, listingId, isVerified, storage, ct);
 
         return Results.Ok(new ListingDetailDto(
             reader.GetString(0),
@@ -558,167 +549,128 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
             reader.GetString(15),
             PublicUrl.ForListing(
                 actualCitySlug, actualLocalitySlug, actualCategorySlug, reader.GetString(0))!,
-            media,
+            extras.Media,
             isVerified,
-            links,
-            hours,
-            openStatus,
-            faqs,
-            contentSections,
-            attributes));
+            extras.Links,
+            extras.Week,
+            extras.OpenStatus,
+            extras.Faqs,
+            extras.Content,
+            extras.Attributes));
     }
 
+    /// <summary>Everything a listing page needs beyond its own row, read in one round trip.</summary>
+    private sealed record ListingExtras(
+        List<PublicMediaDto> Media,
+        List<PublicLinkDto> Links,
+        List<OpeningHoursDto> Week,
+        OpenStatusDto? OpenStatus,
+        List<PublicFaqDto> Faqs,
+        List<PublicContentDto> Content,
+        List<PublicAttributeDto> Attributes);
+
     /// <summary>
-    /// The week's hours and whether the business is open right now.
+    /// The six per-listing reads a detail page needs, as one command with six result sets.
     ///
-    /// The status is worked out here rather than in the browser so every visitor gets Hyderabad's
-    /// answer: these are wall-clock times, and a phone in another timezone would otherwise decide
-    /// a shop was shut because of where its owner is standing.
+    /// <para>
+    /// <b>Why they are together.</b> These were six separate methods, each calling
+    /// <c>db.CreateCommand</c>, and each of those opens its own pooled connection and waits for its
+    /// own answer — so the listing page cost seven sequential round trips: one for the listing row
+    /// and six for these. Measured against the deployed QA API on 2026-12-06, warm, five samples:
+    /// a request that touches no database answered in 0.095s, a single-query endpoint in 0.256s
+    /// (so one round trip to the database ≈ 0.161s), and this endpoint in <b>1.199s</b> — which is
+    /// 0.095 + 7 × 0.161 = 1.22s, the arithmetic of seven waits and nothing else.
+    /// </para>
+    /// <para>
+    /// All six are keyed by the same <c>listing_id</c> and none depends on another's result, so
+    /// there was never a reason to wait for one before asking the next. Batched, the page is two
+    /// round trips: the listing row, then these.
+    /// </para>
+    /// <para>
+    /// <b>What is deliberately unchanged.</b> Same six queries, same columns, same ORDER BY, same
+    /// row mapping. The rules each one encodes are unchanged and are worth restating, because they
+    /// are the reason these read from views rather than tables:
+    /// </para>
+    /// <list type="bullet">
+    ///   <item><c>listing_visible_media</c> caps each kind at what the plan allows <i>now</i>
+    ///   (S0012). Reading <c>listing_media</c> directly is the bug that view exists to prevent: a
+    ///   lapsed listing kept showing all ten photos, because <c>is_hidden</c> was the only filter
+    ///   and nothing has ever set it. Hidden, never deleted (D10).</item>
+    ///   <item>Links are free and unlimited (S0029); what the paid plan buys is <i>naming</i> them.
+    ///   So the gate is on the label, not the row, and the number comes from <c>ROW_NUMBER()</c>
+    ///   over the display order rather than from <c>sort_order</c>, which has gaps once a link has
+    ///   been deleted — a visitor must read `Link 1, Link 2, Link 3` with nothing missing.</item>
+    ///   <item>FAQs and content sections come from <c>listing_visible_faqs</c> and
+    ///   <c>listing_visible_content</c>, so a lapsed plan hides them without anything being deleted
+    ///   and a renewal brings them straight back.</item>
+    ///   <item>Attributes are <i>not</i> gated on the plan: they describe the business to somebody
+    ///   deciding whether to call, and a free listing that cannot say it speaks Telugu is a worse
+    ///   result for the person searching.</item>
+    /// </list>
+    /// <para>
+    /// The result sets are read in the order they are sent and <c>NextResultAsync</c> moves between
+    /// them. Getting that order wrong would be quiet — several of these are two strings — so the
+    /// count is pinned by <c>scripts/check-batched-result-sets.test.mjs</c>, which fails if a
+    /// seventh SELECT is ever added without a reader for it.
+    /// </para>
     /// </summary>
-    private static async Task<(List<OpeningHoursDto> Week, OpenStatusDto? Status)> ReadOpeningHours(
-        SqlDatabase db, long listingId, CancellationToken ct)
+    private static async Task<ListingExtras> ReadListingExtras(
+        SqlDatabase db, long listingId, bool isVerified, IMediaStorage storage, CancellationToken ct)
     {
         await using var command = db.CreateCommand(
-            @"SELECT day_of_week, opens_at, closes_at
-              FROM dbo.listing_opening_hours
+            @"-- 1. media, logo first, then photos, then video, each in its display order
+              SELECT kind, storage_key, width, height
+              FROM dbo.listing_visible_media
               WHERE listing_id = @listing
-              ORDER BY day_of_week, opens_at");
-        command.Parameters.AddWithValue("listing", listingId);
+              ORDER BY CASE kind WHEN 'logo' THEN 0 WHEN 'photo' THEN 1 ELSE 2 END, sort_order, id;
 
-        var week = new List<OpeningHoursDto>();
-        var intervals = new List<Listings.OpeningHours.Interval>();
-
-        await using (var reader = await command.ExecuteReaderAsync(ct))
-        {
-            while (await reader.ReadAsync(ct))
-            {
-                var day = reader.GetByte(0);
-                var opens = TimeOnly.FromTimeSpan(reader.GetTimeSpan(1));
-                var closes = TimeOnly.FromTimeSpan(reader.GetTimeSpan(2));
-
-                week.Add(new OpeningHoursDto(
-                    day, Listings.OpeningHours.DayNames[day], opens.ToString("HH:mm"), closes.ToString("HH:mm")));
-                intervals.Add(new Listings.OpeningHours.Interval(day, opens, closes));
-            }
-        }
-
-        if (intervals.Count == 0)
-        {
-            // No hours set is not the same as closed, so no status is reported at all and the page
-            // simply says nothing rather than claiming the business is shut.
-            return (week, null);
-        }
-
-        var status = Listings.OpeningHours.StatusAt(intervals, DateTimeOffset.UtcNow);
-        return (week, new OpenStatusDto(
-            status.IsOpenNow,
-            status.ClosesAt?.ToString("HH:mm"),
-            status.OpensAt?.ToString("HH:mm"),
-            status.OpensDayName));
-    }
-
-    /// <summary>
-    /// FAQs within the plan's current allowance. Read from listing_visible_faqs, so a lapsed plan
-    /// hides them without anything being deleted and a renewal brings them straight back.
-    /// </summary>
-    private static async Task<List<PublicFaqDto>> ReadPublicFaqs(
-        SqlDatabase db, long listingId, CancellationToken ct)
-    {
-        await using var command = db.CreateCommand(
-            @"SELECT question, answer FROM dbo.listing_visible_faqs
-              WHERE listing_id = @listing ORDER BY sort_order, id");
-        command.Parameters.AddWithValue("listing", listingId);
-
-        var faqs = new List<PublicFaqDto>();
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            faqs.Add(new PublicFaqDto(reader.GetString(0), reader.GetString(1)));
-        }
-
-        return faqs;
-    }
-
-    /// <summary>Content sections within the plan's current allowance. Same rule as the FAQs.</summary>
-    private static async Task<List<PublicContentDto>> ReadPublicContent(
-        SqlDatabase db, long listingId, CancellationToken ct)
-    {
-        await using var command = db.CreateCommand(
-            @"SELECT heading, body FROM dbo.listing_visible_content
-              WHERE listing_id = @listing ORDER BY sort_order, id");
-        command.Parameters.AddWithValue("listing", listingId);
-
-        var sections = new List<PublicContentDto>();
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            sections.Add(new PublicContentDto(reader.GetString(0), reader.GetString(1)));
-        }
-
-        return sections;
-    }
-
-    /// <summary>
-    /// The listing's website and social links, in the owner's chosen order.
-    ///
-    /// <para>
-    /// <b>The label depends on the plan, the rows do not.</b> A paid listing publishes the names its
-    /// owner chose; an unpaid one publishes `Link 1`, `Link 2`, ... because naming is the part of
-    /// this that was bought. The stored name is left exactly where it is, so renewing brings it
-    /// back — the same bargain `listing_visible_media` strikes with over-allowance photos (D10):
-    /// hidden, never deleted.
-    /// </para>
-    /// <para>
-    /// The number comes from `ROW_NUMBER()` over the display order rather than from `sort_order`,
-    /// which has gaps once a link has been deleted. A visitor must read `Link 1, Link 2, Link 3`
-    /// with nothing missing, whatever slots the rows happen to occupy.
-    /// </para>
-    /// </summary>
-    private static async Task<List<PublicLinkDto>> ReadPublicLinks(
-        SqlDatabase db, long listingId, bool isVerified, CancellationToken ct)
-    {
-        await using var command = db.CreateCommand(
-            @"SELECT link_type,
+              -- 2. links, in the owner's chosen order; the label is what the plan gates
+              SELECT link_type,
                      CASE WHEN @verified = 1 THEN label
                           ELSE 'Link ' + CAST(ROW_NUMBER() OVER (ORDER BY sort_order, id) AS varchar(11))
                      END AS label,
                      url
               FROM dbo.listing_links
               WHERE listing_id = @listing
-              ORDER BY sort_order, id");
+              ORDER BY sort_order, id;
+
+              -- 3. opening hours for the week
+              SELECT day_of_week, opens_at, closes_at
+              FROM dbo.listing_opening_hours
+              WHERE listing_id = @listing
+              ORDER BY day_of_week, opens_at;
+
+              -- 4. FAQs within the plan's current allowance
+              SELECT question, answer
+              FROM dbo.listing_visible_faqs
+              WHERE listing_id = @listing
+              ORDER BY sort_order, id;
+
+              -- 5. content sections, same rule as the FAQs
+              SELECT heading, body
+              FROM dbo.listing_visible_content
+              WHERE listing_id = @listing
+              ORDER BY sort_order, id;
+
+              -- 6. offerings, languages and amenities, in display order
+              SELECT kind, label
+              FROM dbo.listing_attributes
+              WHERE listing_id = @listing
+              ORDER BY kind, sort_order, id;");
         command.Parameters.AddWithValue("listing", listingId);
         command.Parameters.AddWithValue("verified", isVerified);
 
-        var links = new List<PublicLinkDto>();
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            links.Add(new PublicLinkDto(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
-        }
-
-        return links;
-    }
-
-    /// <summary>
-    /// The listing's visible media, logo first, then photos, then video, each in its display order.
-    ///
-    /// From <c>dbo.listing_visible_media</c>, which caps each kind at what the plan allows *now*
-    /// (S0012). Reading <c>listing_media</c> directly is the bug that view exists to prevent: a
-    /// lapsed listing kept showing all ten photos, because `is_hidden` was the only filter and
-    /// nothing has ever set it.
-    /// </summary>
-    private static async Task<List<PublicMediaDto>> ReadPublicMedia(
-        SqlDatabase db, long listingId, IMediaStorage storage, CancellationToken ct)
-    {
-        await using var command = db.CreateCommand(
-            @"SELECT kind, storage_key, width, height
-              FROM dbo.listing_visible_media
-              WHERE listing_id = @listing
-              ORDER BY CASE kind WHEN 'logo' THEN 0 WHEN 'photo' THEN 1 ELSE 2 END, sort_order, id");
-        command.Parameters.AddWithValue("listing", listingId);
-
-        await using var reader = await command.ExecuteReaderAsync(ct);
         var media = new List<PublicMediaDto>();
+        var links = new List<PublicLinkDto>();
+        var week = new List<OpeningHoursDto>();
+        var intervals = new List<Listings.OpeningHours.Interval>();
+        var faqs = new List<PublicFaqDto>();
+        var content = new List<PublicContentDto>();
+        var attributes = new List<PublicAttributeDto>();
+
+        await using var reader = await command.ExecuteReaderAsync(ct);
+
+        // 1. media
         while (await reader.ReadAsync(ct))
         {
             media.Add(new PublicMediaDto(
@@ -727,32 +679,95 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
                 reader.IsDBNull(2) ? null : reader.GetInt32(2),
                 reader.IsDBNull(3) ? null : reader.GetInt32(3)));
         }
-        return media;
+
+        // 2. links
+        if (!await reader.NextResultAsync(ct))
+        {
+            throw Missing("links");
+        }
+        while (await reader.ReadAsync(ct))
+        {
+            links.Add(new PublicLinkDto(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+        }
+
+        // 3. opening hours
+        if (!await reader.NextResultAsync(ct))
+        {
+            throw Missing("opening hours");
+        }
+        while (await reader.ReadAsync(ct))
+        {
+            var day = reader.GetByte(0);
+            var opens = TimeOnly.FromTimeSpan(reader.GetTimeSpan(1));
+            var closes = TimeOnly.FromTimeSpan(reader.GetTimeSpan(2));
+
+            week.Add(new OpeningHoursDto(
+                day, Listings.OpeningHours.DayNames[day], opens.ToString("HH:mm"), closes.ToString("HH:mm")));
+            intervals.Add(new Listings.OpeningHours.Interval(day, opens, closes));
+        }
+
+        // 4. FAQs
+        if (!await reader.NextResultAsync(ct))
+        {
+            throw Missing("FAQs");
+        }
+        while (await reader.ReadAsync(ct))
+        {
+            faqs.Add(new PublicFaqDto(reader.GetString(0), reader.GetString(1)));
+        }
+
+        // 5. content sections
+        if (!await reader.NextResultAsync(ct))
+        {
+            throw Missing("content sections");
+        }
+        while (await reader.ReadAsync(ct))
+        {
+            content.Add(new PublicContentDto(reader.GetString(0), reader.GetString(1)));
+        }
+
+        // 6. attributes
+        if (!await reader.NextResultAsync(ct))
+        {
+            throw Missing("attributes");
+        }
+        while (await reader.ReadAsync(ct))
+        {
+            attributes.Add(new PublicAttributeDto(reader.GetString(0), reader.GetString(1)));
+        }
+
+        /* The status is worked out here rather than in the browser so every visitor gets
+           Hyderabad's answer: these are wall-clock times, and a phone in another timezone would
+           otherwise decide a shop was shut because of where its owner is standing.
+
+           No hours set is not the same as closed, so no status is reported at all and the page
+           simply says nothing rather than claiming the business is shut. */
+        OpenStatusDto? openStatus = null;
+        if (intervals.Count > 0)
+        {
+            var status = Listings.OpeningHours.StatusAt(intervals, DateTimeOffset.UtcNow);
+            openStatus = new OpenStatusDto(
+                status.IsOpenNow,
+                status.ClosesAt?.ToString("HH:mm"),
+                status.OpensAt?.ToString("HH:mm"),
+                status.OpensDayName);
+        }
+
+        return new ListingExtras(media, links, week, openStatus, faqs, content, attributes);
     }
 
     /// <summary>
-    /// The business's offerings, languages and amenities, in display order.
+    /// The exception for a batch that came back short, naming the result set that was missing.
     ///
-    /// Not gated on the plan, unlike links and FAQs: these describe the business to somebody
-    /// deciding whether to call, and a free listing that cannot say it speaks Telugu is a worse
-    /// result for the person searching.
+    /// A short batch is a programming error, not a data condition, and what makes it hard to find
+    /// is that an absent result set raises nothing by itself. Naming the set turns "a reader
+    /// returned no rows" into a sentence that points at the SQL.
+    ///
+    /// The <c>NextResultAsync</c> calls are written out at each step rather than wrapped in a
+    /// helper that does both: `scripts/check-batched-result-sets.test.mjs` counts the advances in
+    /// the method that runs the batch, and it cannot see through a helper — hiding them there made
+    /// it report six result sets and no advances, which is exactly the defect it exists to catch.
     /// </summary>
-    private static async Task<List<PublicAttributeDto>> ReadPublicAttributes(
-        SqlDatabase db, long listingId, CancellationToken ct)
-    {
-        await using var command = db.CreateCommand(
-            @"SELECT kind, label FROM dbo.listing_attributes
-              WHERE listing_id = @listing
-              ORDER BY kind, sort_order, id");
-        command.Parameters.AddWithValue("listing", listingId);
-
-        var items = new List<PublicAttributeDto>();
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            items.Add(new PublicAttributeDto(reader.GetString(0), reader.GetString(1)));
-        }
-
-        return items;
-    }
+    private static InvalidOperationException Missing(string what) =>
+        new($"The listing detail batch returned no result set for {what}.");
 }

@@ -79,8 +79,25 @@ public class ModerationQueueQueryTests
     [Fact]
     public void Offset_follows_the_page_and_page_size()
     {
-        Assert.Equal(40, Create(page: 3, pageSize: 20)!.Offset);
-        Assert.Equal(0, Create(page: 1, pageSize: 50)!.Offset);
+        Assert.Equal(40L, Create(page: 3, pageSize: 20)!.Offset);
+        Assert.Equal(0L, Create(page: 1, pageSize: 50)!.Offset);
+    }
+
+    [Fact]
+    public void A_huge_page_number_does_not_overflow_the_offset()
+    {
+        /* The same fault the public search had: `(Page - 1) * PageSize` in int arithmetic wrapped
+           to a negative number, and SQL Server refuses a negative OFFSET -- so a moderator who
+           typed a large page into the queue's URL would have got a 500 rather than an empty page.
+           Nothing refuses a page number here, by design, so the arithmetic has to hold for every
+           one of them. */
+        Assert.Equal(3_999_999_980L, Create(page: 200_000_000, pageSize: 20)!.Offset);
+        Assert.Equal(107_374_182_300L, Create(page: int.MaxValue, pageSize: ModerationQueueQuery.MaxPageSize)!.Offset);
+
+        foreach (var page in new int?[] { null, 0, -1, int.MinValue, 1, 1_000, 200_000_000, int.MaxValue })
+        {
+            Assert.True(Create(page: page, pageSize: 20)!.Offset >= 0, $"page {page} gave a negative offset");
+        }
     }
 
     // ---------------------------------------------------------------- the three Listings views

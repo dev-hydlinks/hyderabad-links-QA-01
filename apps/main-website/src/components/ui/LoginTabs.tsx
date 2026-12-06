@@ -52,7 +52,28 @@ export function LoginTabs({
   options?: LoginTab[];
 }) {
   const shown = LOGIN_TABS.filter((tab) => options.includes(tab.id));
-  if (shown.length < 2) return null;
+  if (shown.length === 0) return null;
+
+  /* One option left: say which one, rather than drawing nothing.
+   *
+   * This used to `return null` on the reasoning that a single tab is not a choice and a `tablist`
+   * holding one item lies to a screen reader. Both of those are still true, and the conclusion was
+   * still wrong -- it was right about interaction and wrong about communication. A signed-in
+   * customer who pressed Register Your Business arrived at an unlabelled mobile-number form with
+   * the two familiar options simply gone, which reads as the page having lost them rather than as
+   * the site knowing who you are.
+   *
+   * So the choice is removed and the label is not. It is a heading, not a tab: nothing to press,
+   * nothing announced as selectable, and no second item implied.
+   */
+  const only = shown.length === 1 ? shown[0] : undefined;
+  if (only) {
+    return (
+      <p className="rounded-xl border border-line bg-brand-50 px-4 py-3 text-center text-base font-extrabold text-brand-800">
+        {only.label}
+      </p>
+    );
+  }
 
   return (
     <div role="tablist" aria-label="Choose how to sign in" className="grid grid-cols-2 gap-3">

@@ -35,8 +35,12 @@ public sealed record ListingSearchQuery(
     /// <summary>Longer text is cut rather than rejected: it is almost always a stray paste.</summary>
     public const int MaxTextLength = 100;
 
-    /// <summary>Rows to skip. Safe for any <see cref="Page"/> because Page is never below 1.</summary>
-    public int Offset => (Page - 1) * PageSize;
+    /// <summary>
+    /// Rows to skip. A <c>long</c>, worked out by <see cref="Pagination.Offset"/>: this was
+    /// <c>(Page - 1) * PageSize</c> in <c>int</c> arithmetic, which overflowed to a negative number
+    /// for a large page and made SQL Server refuse the query. See <see cref="Pagination"/>.
+    /// </summary>
+    public long Offset => Pagination.Offset(Page, PageSize);
 
     public bool HasCoordinates => Latitude.HasValue && Longitude.HasValue;
 

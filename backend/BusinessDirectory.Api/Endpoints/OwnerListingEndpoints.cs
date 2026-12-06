@@ -4,6 +4,7 @@ using System.Net;
 using System.Security.Claims;
 using BusinessDirectory.Api.Listings;
 using BusinessDirectory.Api.Media;
+using BusinessDirectory.Api.Notifications;
 using Microsoft.Data.SqlClient;
 
 namespace BusinessDirectory.Api.Endpoints;
@@ -337,6 +338,9 @@ public static class OwnerListingEndpoints
         ClaimsPrincipal principal,
         HttpContext http,
         SqlDatabase db,
+        Notifier notifier,
+        EmailSettings emailSettings,
+        ILogger<Program> logger,
         CancellationToken ct)
     {
         if (!MeEndpoints.TryGetUserId(principal, out var userId))
@@ -472,6 +476,26 @@ public static class OwnerListingEndpoints
         var newStatus = ListingReadiness.StatusAfterOwnerSave(currentStatus, input.SubmitForReview);
         var entersQueue = newStatus == "pending_review";
 
+        /* The first real save turns an unsaved new listing into an ordinary draft. A no-op for
+           anything else, which is why it is called without asking.
+
+           **This has to happen before the status is written, not after.** `S0034`'s CHECK
+           constraint `listings_placeholder_is_a_draft` says a placeholder row must still be a
+           draft (`is_placeholder = 0 OR (status = 'draft' AND staged_for_listing_id IS NULL)`).
+           Clearing the flag afterwards meant that an owner who filled in a brand-new business and
+           pressed *Submit for review* in the same save had `status = 'pending_review'` written
+           while the row was still flagged a placeholder, so SQL Server refused the UPDATE and the
+           request became a 500 -- and the statement that would have made it legal was the next one
+           along, which never ran. Reproduced against QA on 2026-12-04 three times in forty seconds,
+           which is what an owner retrying looks like.
+
+           Written in this order the row stops being a placeholder before it stops being a draft, so
+           the constraint is satisfied at every point and the transaction never sees an illegal
+           state. Pinned by `scripts/check-placeholder-status-order.test.mjs`, which asserts the ordering
+           in every listing-status method in this file; the .NET integration tests run without a
+           database, so nothing there can execute the statement pair that was wrong. */
+        await StagedListings.ClearPlaceholderAsync(conn, tx, id, ct);
+
         await using (var requeue = new SqlCommand(
             @"UPDATE dbo.listings
               SET status = @status,
@@ -485,13 +509,31 @@ public static class OwnerListingEndpoints
             await requeue.ExecuteNonQueryAsync(ct);
         }
 
-        /* The first real save turns an unsaved new listing into an ordinary draft. A no-op for
-           anything else, which is why it is called without asking. */
-        await StagedListings.ClearPlaceholderAsync(conn, tx, id, ct);
-
         await WriteAudit(conn, tx, userId, "listing.updated", id, http, ct);
         var dto = await LoadOwned(conn, tx, userId, id, ct);
         await tx.CommitAsync(ct);
+
+        /* A save is the usual way a listing reaches the queue -- it queues itself the moment the
+           address and the description are both there, and the owner never presses a submit button
+           (see StatusAfterOwnerSave). So the acknowledgement belongs here as well as on the explicit
+           route, or the common path would be the silent one.
+
+           `entersQueue` alone is not the condition, though: StatusAfterOwnerSave returns
+           'pending_review' for a listing that was already 'pending_review', so every save made while
+           a listing sits in the queue would otherwise send another "it is waiting to be reviewed"
+           email. Entering the queue is a change of status, and an owner tidying their description an
+           hour later has not submitted anything again. The fifteen-minute window in
+           ListingSubmissionNotifications absorbs an accidental repeat; it is not a substitute for
+           asking the right question here.
+
+           After the commit, and incapable of failing the save: SendSubmittedAsync logs and swallows
+           everything, including a database without S0039. */
+        if (entersQueue && currentStatus != "pending_review")
+        {
+            await ListingSubmissionNotifications.SendSubmittedAsync(
+                conn, notifier, emailSettings, id, wasRejected: currentStatus == "rejected", logger, ct);
+        }
+
         return Results.Ok(dto);
     }
 
@@ -501,6 +543,9 @@ public static class OwnerListingEndpoints
         ClaimsPrincipal principal,
         HttpContext http,
         SqlDatabase db,
+        Notifier notifier,
+        EmailSettings emailSettings,
+        ILogger<Program> logger,
         CancellationToken ct)
     {
         if (!MeEndpoints.TryGetUserId(principal, out var userId))
@@ -535,6 +580,13 @@ public static class OwnerListingEndpoints
             return Results.ValidationProblem(missing);
         }
 
+        /* Before the status moves, for the same reason `Update` does it in that order: a placeholder
+           row must still be a draft (`listings_placeholder_is_a_draft`, S0034), so queueing one
+           without clearing the flag first is an UPDATE the database refuses and a 500 for the
+           owner. This route is reachable on a placeholder -- the gate above admits any `draft` --
+           so it carries the same hazard as the save path and the same fix. */
+        await StagedListings.ClearPlaceholderAsync(conn, tx, id, ct);
+
         // The old rejection reason goes with the old version: the owner has just changed the listing.
         await using (var submit = new SqlCommand(
             "UPDATE dbo.listings SET status = 'pending_review', review_note = NULL, updated_at = SYSDATETIMEOFFSET() WHERE id = @id", conn, tx))
@@ -546,6 +598,12 @@ public static class OwnerListingEndpoints
         await WriteAudit(conn, tx, userId, "listing.submitted", id, http, ct);
         var dto = await LoadOwned(conn, tx, userId, id, ct);
         await tx.CommitAsync(ct);
+
+        // The gate above admitted only 'draft' or 'rejected', so the status read under the lock is
+        // what says whether a moderator has seen this listing before.
+        await ListingSubmissionNotifications.SendSubmittedAsync(
+            conn, notifier, emailSettings, id, wasRejected: lockResult.Value.Status == "rejected", logger, ct);
+
         return Results.Ok(dto);
     }
 
@@ -959,6 +1017,15 @@ public static class OwnerListingEndpoints
                 "archived",
                 "This listing is no longer on Hyderabad Links. Its payment history has been kept."));
         }
+
+        /* The SEO overrides go first, while the staged copies are still findable through
+           `staged_for_listing_id`. `page_meta.entity_id` is polymorphic, so nothing can cascade it;
+           left behind, a row stays `is_active` and the admin SEO screen keeps reporting a live
+           configuration for a listing nobody can open. See Listings/ListingSeoOverrides.cs.
+
+           Only on this branch. The archive branch above keeps the listing row, so its overrides are
+           still about something that exists and are the owner's to keep. */
+        await Listings.ListingSeoOverrides.DeleteForListingAsync(conn, tx, id, ct);
 
         /* The staged copy goes too (S0034). `staged_for_listing_id` carries no foreign key -- SQL
            Server cannot cascade a self-reference -- so the relationship is maintained here, as it

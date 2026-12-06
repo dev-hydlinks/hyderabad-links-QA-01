@@ -3,40 +3,56 @@ import type { NextConfig } from "next";
 
 const monorepoRoot = path.join(__dirname, "../../");
 
-/* Content-Security-Policy. The one notable header this project was missing.
+/* Content-Security-Policy.
  *
  * `script-src` keeps 'unsafe-inline' because Next.js's App Router inlines the scripts that hydrate
- * a page, and removing it needs a per-request nonce threaded through middleware — a change worth
+ * a page, and removing it needs a per-request nonce threaded through middleware -- a change worth
  * making deliberately rather than as part of a security pass, since getting it wrong means a blank
  * page. What this policy does buy, even with that allowance, is real: no plugins (`object-src`), no
- * base-tag hijack (`base-uri`), nobody framing the site (`frame-ancestors`), no form posting to
- * another origin (`form-action`), and no connections, images, fonts or frames from anywhere this
- * list does not name.
- *
- * PayU's checkout is named in **form-action**, and that is the one that matters: paying is a
- * top-level form POST from this origin to PayU's hosted page, and `form-action 'self'` alone blocks
- * it — silently, with the payment simply never starting. Both hosts are listed because the test and
- * live environments are different origins and a deployment uses one or the other.
- *
- * Nothing else is granted to PayU, deliberately. Their page replaces this one rather than opening in
- * a frame, so there is no `frame-src` entry and no third-party script: no PayU JavaScript runs on
- * this origin, and card and UPI details are entered on their page, which is the point — they never
- * touch this site.
+ * base-tag hijack (`base-uri`), nobody framing the site (`frame-ancestors`), and no connections,
+ * images, fonts or frames from anywhere this list does not name.
  *
  * 'unsafe-inline' for styles is Tailwind and Next's injected style tags.
+ *
+ * **Cashfree's checkout, and why each host is where it is.** The browser never holds a Cashfree
+ * credential: our own API creates the order with the client secret and hands back only a payment
+ * session id. What the browser then runs is Cashfree's JS SDK, and these entries are what that SDK
+ * actually does, read off the SDK itself rather than guessed:
+ *
+ * - `script-src https://sdk.cashfree.com` -- the npm package is a loader; the SDK is
+ *   `https://sdk.cashfree.com/js/v3/cashfree.js`, which Cashfree requires be loaded from their CDN
+ *   rather than bundled.
+ * - `frame-src https://sdk.cashfree.com` -- initialising the SDK appends a hidden `ping_atom.html`
+ *   iframe from that host, on every page that loads it.
+ * - `form-action` and `frame-src` for `sandbox.cashfree.com` and `api.cashfree.com` -- with
+ *   `redirectTarget: "_self"` the SDK does not set `location`: it builds a form and POSTs the
+ *   payment session to `<host>/pg/view/sessions/checkout`. `form-action 'self'` alone blocks that
+ *   POST, and the payment then simply never starts -- silently, which is exactly how this was
+ *   found. The narrow-viewport path of the same call opens that host in a modal iframe instead,
+ *   which is why both hosts are also in `frame-src`. Sandbox and production are different origins
+ *   and a deployment uses one or the other; QA uses sandbox only.
+ * - `payments.cashfree.com` / `payments-test.cashfree.com` -- the hosted flow finishes through
+ *   their `thankyou/process` page before returning the browser to our API.
+ *
+ * `connect-src` stays `'self'`: the SDK makes no fetch or XHR from this origin, it works through
+ * frames and form posts, and the browser still talks only to this site's own server
+ * (CLAUDE.md: it never calls the API directly).
+ *
+ * No card or UPI detail is ever entered on this origin -- those fields live on Cashfree's own
+ * pages -- and nothing here can grant a subscription: the API verifies every payment with Cashfree
+ * server to server before anything is granted.
  */
 const contentSecurityPolicy = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com",
   "style-src 'self' 'unsafe-inline'",
   // Listing photos come from Blob Storage or a CDN, and both are configured at deploy time rather
   // than known here, so https: is as tight as this can honestly be. data: is for inline SVG icons.
   "img-src 'self' data: https:",
   "font-src 'self' data:",
-  // The browser talks only to this site's own server (CLAUDE.md: it never calls the API directly).
   "connect-src 'self'",
-  // Paying posts a signed form to PayU. Nothing else may be posted off this origin.
-  "form-action 'self' https://secure.payu.in https://test.payu.in",
+  "frame-src 'self' https://sdk.cashfree.com https://sandbox.cashfree.com https://api.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",
+  "form-action 'self' https://sandbox.cashfree.com https://api.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",
   "object-src 'none'",
   "base-uri 'self'",
   "frame-ancestors 'none'",
@@ -50,20 +66,21 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" },
   { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
-
-].filter(Boolean);
+];
 
 const nextConfig: NextConfig = {
   output: "standalone", // small, self-contained build for Azure App Service
   outputFileTracingRoot: monorepoRoot,
   turbopack: { root: monorepoRoot },
   poweredByHeader: false,
+
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+
   /* The customer half of the account moved out of /account and into /my when customers became an
      identity of their own. These two paths were live, so they are redirected rather than left to
-     404 — and permanently, because they are never coming back: /account is the business owner's
+     404 -- and permanently, because they are never coming back: /account is the business owner's
      dashboard now, and a customer has no session that would open it. */
   async redirects() {
     return [

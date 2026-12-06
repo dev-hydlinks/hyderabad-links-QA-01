@@ -184,6 +184,15 @@ Check it before changing behaviour it covers.
 - Use the QA subscription and QA resources only.
 - Never deploy, modify, restart, delete, or change settings in DEV Azure resources.
 - Verify the subscription, resource group, and target resource before any Azure operation.
+- **The `claude.ai Vercel` MCP connector reaches the DEV account, not QA.** It is authenticated to
+  team *"chayjob04's projects"*, which holds `hyderabad-links-main`, `hyderabad-links-staff` and
+  `hyderabad-links-super-admin` — DEV. Do not read or write Vercel through it in this repository.
+  Use the `vercel` CLI, which is logged in as `devhydlinks-7658`; QA is team `hyderabad-links`,
+  projects `hyderabad-links-qa-01-main-website` and `hyderabad-links-qa-01-staff-website`. Confirm
+  with `vercel whoami` and `vercel teams ls` before any Vercel command. (Found 2026-12-06.)
+- The QA App Service is `hyderabad-links-qa-api-01` in `hyderabad-links-qa-rg`, subscription
+  `1aac81fb-e137-4f54-9cd8-15c9323d32ad`, and it is the **only** App Service in that subscription.
+  Changing its app settings restarts it, which is an outward-facing action and needs approval.
 
 ## Tool and permission safety
 
@@ -223,9 +232,9 @@ once does not carry to a later session.
   console. Setting it to `hyonweb` sends a real message through a paid gateway to a real phone:
   approval first, for that one test.
 - **No real email.** `Email:Provider` stays `console`. `resend` sends to real inboxes.
-- **No payments.** PayU stays unconfigured. If payments are ever exercised, use
-  `Payments:Environment=test` with PayU **test** credentials only — never the live environment, and
-  never set `Payments:LiveModeApproved`.
+- **No payments.** Cashfree stays unconfigured (`Payments:Provider` empty). If payments are ever
+  exercised, use `Payments:Environment=sandbox` with Cashfree **sandbox** credentials only — never
+  `Payments:Environment=production`, and never set `Payments:LiveModeApproved`.
 - **No media uploads to a real bucket** without approval. Unconfigured storage answers 503, which
   is the correct state for QA.
 - **No live or production credential** for any integration, under any circumstance.

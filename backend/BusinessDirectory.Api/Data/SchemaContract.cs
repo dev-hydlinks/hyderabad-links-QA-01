@@ -100,5 +100,17 @@ public static class SchemaContract
     /// the API does not need it. "Forgot to think about it" is not one of the options.
     /// </para>
     /// </summary>
-    public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>();
+    public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>
+    {
+        [39] =
+            "S0039 widens notifications_kind_check and notifications_subject_type_check and adds a "
+            + "unique index, for the welcome, listing-submitted and staff-notification emails. This "
+            + "build does not need it: all three are written after the request they belong to has "
+            + "committed, in RegistrationNotifications and ListingSubmissionNotifications, which "
+            + "catch SqlException and log it -- so against an S0038 database the three new emails "
+            + "are simply not sent and nothing else changes. No ordinary query reads anything this "
+            + "migration creates. Deploy-first is therefore safe here, and the deployment does not "
+            + "have to wait on the migration. What the environment loses until S0039 is applied is "
+            + "exactly those three notifications, and a logged error each time one is attempted.",
+    };
 }

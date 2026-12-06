@@ -25,7 +25,7 @@ reference that quietly implies more than is true is worse than no reference.
 | Cloudflare R2 | Media-storage |
 | AWS SDK for .NET (S3) | R2-client |
 | Azure Blob Storage | Fallback-storage |
-| PayU | Payments |
+| Cashfree | Payments |
 | HYONWEB | OTP-delivery |
 | Resend | Email |
 | JWT | Authorization |
@@ -54,7 +54,7 @@ diagram by habit.
 
 | Tool | State |
 | --- | --- |
-| MSG91 | Keys unset, so owner OTP sign-in fails on every attempt. `Auth:DummyOtpEnabled` is covering for it and must be turned off before launch. |
+| HYONWEB | SMS, through `HyonwebSmsSender`. Locally the keys are unset and `Sms:Provider=console`, so a code is printed to the API console rather than sent. **On the deployed QA API this one is configured** and a code is a real, paid message — see `docs/QA_STATUS.md`. MSG91 was the previous provider and no code refers to it any more. |
 | Resend | Keys unset, so no notification email is delivered. Every attempt is still recorded in `notifications`. |
 | Azure Blob Storage | Supported in code; production uses R2. `Media:Provider` chooses. |
 | Key Vault, Application Insights | Named in CLAUDE.md as intended infrastructure; not wired up. |
@@ -199,13 +199,18 @@ PUT,DELETE /listings/{id}/featured
 ### Webhook and health — no authentication
 
 ```
-POST /api/v1/webhooks/payu     POST /api/v1/payments/payu/callback
+POST /api/v1/webhooks/cashfree  GET /api/v1/payments/cashfree/return
 GET  /health/live              GET  /health/ready
 ```
 
-The webhook has no token and no authorization policy by design. It authenticates by HMAC signature
-over the raw request body, which proves both who sent it and that the body — carrying the amount —
-was not edited in transit.
+The webhook has no token and no authorization policy by design. It authenticates by HMAC-SHA256
+over the webhook timestamp followed by the raw request body, keyed with the Cashfree client secret,
+which proves who sent it and that the body was not edited in transit. It is not trusted for the
+amount either: the backend reads the payment from Cashfree itself and checks the amount against the
+order it opened before anything is granted.
+
+The browser return is a plain `GET` carrying an order id and authenticates nothing. It triggers the
+same server-to-server verification and then redirects with a word describing the outcome.
 
 ---
 
@@ -213,12 +218,15 @@ was not edited in transit.
 
 | API | Role | State |
 | --- | --- | --- |
-| PayU hosted checkout | Payment-initiation | Written, never used with a real payment |
-| PayU `verify_payment` | Payment-confirmation | Written, never used with a real payment |
+| Cashfree `POST /pg/orders` | Payment-initiation | Written, never used with a real payment |
+| Cashfree `GET /pg/orders/{id}/payments` | Payment-confirmation | Written, never used with a real payment |
+| Cashfree JS SDK v3 (`sdk.cashfree.com`) | Hosted-checkout | Written, never used with a real payment |
 | Cloudflare R2 (S3) | File-storage | Working |
-| MSG91 | SMS | Not configured |
+| HYONWEB (`smslogin.co/v3/api.php`) | SMS | Not configured locally; **configured on the deployed QA API** |
 | Resend | Email | Not configured |
 | Azure Blob Storage | File-storage | Supported, not in use |
 
-PayU stays in its test environment until `Payments:LiveModeApproved` is set. `Payments:Environment=live` is refused
-until then, and the subscription endpoints answer 503 exactly as if nothing were configured.
+Cashfree stays on `https://sandbox.cashfree.com/pg` until `Payments:LiveModeApproved` is set.
+`Payments:Environment=production` is refused until then, and the subscription endpoints answer 503
+exactly as if nothing were configured. Only the exact word `production` selects the live host, so
+any other value falls back to the sandbox rather than to real money.

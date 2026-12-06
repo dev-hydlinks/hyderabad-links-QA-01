@@ -2,6 +2,7 @@ using System.Data;
 using System.Security.Claims;
 using BusinessDirectory.Api.Auth;
 using BusinessDirectory.Api.Data;
+using BusinessDirectory.Api.Listings;
 using BusinessDirectory.Api.Notifications;
 using Microsoft.Data.SqlClient;
 
@@ -183,7 +184,7 @@ public static class SuperAdminAccountEndpoints
         {
             Value = string.IsNullOrWhiteSpace(role) || role == "all" ? DBNull.Value : role.Trim(),
         });
-        command.Parameters.AddWithValue("offset", (currentPage - 1) * PageSize);
+        command.Parameters.AddWithValue("offset", Pagination.Offset(currentPage, PageSize));
         command.Parameters.AddWithValue("size", PageSize);
 
         var items = new List<AdminRowDto>();

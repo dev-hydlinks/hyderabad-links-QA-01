@@ -225,6 +225,14 @@ the public directory down over a feature most visitors never touch.
 
 ## Third pass — the paid path (2026-10-25)
 
+> **Superseded in part, 2026-12-06.** The provider named in this pass and the one after it is PayU,
+> which is what it was on the day. The QA branch has since replaced that adapter with **Cashfree**
+> (D78): `PayUHash` and `PayUGateway` are gone, `CashfreeGateway` is in their place, the result
+> routes are `POST /api/v1/webhooks/cashfree` and `GET /api/v1/payments/cashfree/return`, and the
+> website's CSP names Cashfree's hosts rather than PayU's. Everything *below* the `IPaymentGateway`
+> seam — `Subscriptions`, the entitlement view, the receipt, the idempotency rules — is unchanged by
+> that migration, which is why this record is left as written rather than rewritten.
+
 `subscriptions`, `subscription_payments` and `listing_links` existed and **nothing in the API read
 or wrote any of them**. The links half was finished in the second pass; this pass finished the other
 half, so the Rs 399 plan can actually be bought.
@@ -324,9 +332,11 @@ manufacturing one would mean writing a paid subscription nobody paid for.
 
 ## Still to build or decide
 
-- **The payment provider is PayU** (D60). The adapter is written and
-  refuses to run unconfigured; `Payments:MerchantKey`, `Payments:MerchantSalt` and `Payments:CallbackBaseUrl`
-  switch it on, and the callback must be registered in PayU's dashboard.
+- **The payment provider is Cashfree** (D78; it was PayU under D60, and this repository's QA branch
+  replaced that adapter). The adapter is written and refuses to run unconfigured;
+  `Payments:Provider=cashfree`, `Payments:ClientId`, `Payments:ClientSecret` and
+  `Payments:CallbackBaseUrl` switch it on, and the webhook URL must be registered in Cashfree's
+  dashboard. QA uses the **sandbox** host only, and `Payments:LiveModeApproved` stays unset.
 - **HYONWEB's template variables.** The sender posts `Param1`/`Param2`/`Param3` alongside the `otp`
   query parameter. If the DLT-approved template uses different variable names, MSG91 answers success
   and no code arrives. One real send is the only way to know.

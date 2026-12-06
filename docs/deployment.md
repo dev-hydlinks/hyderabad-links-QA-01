@@ -204,12 +204,13 @@ for a nested key: `Sms__Provider` is `Sms:Provider`.
 | `Hyonweb__SenderId` | required for sending | The DLT-registered header |
 | `Hyonweb__TemplateId` | required for sending | The DLT template id |
 | `Hyonweb__MessageTemplate` | optional | Must match the approved template exactly; unset falls back to `HyonwebSmsSender.DefaultMessageTemplate` |
-| `Payments__Provider` | required for payments | `payu` |
-| `Payments__Environment` | required for payments | `test` in QA |
-| `Payments__MerchantKey` | **secret** | |
-| `Payments__MerchantSalt` | **secret** | |
-| `Payments__CallbackBaseUrl` | required for payments | Base for the server-to-server callback |
-| `Payments__ReturnBaseUrl` | required for payments | Where the browser comes back to |
+| `Payments__Provider` | required for payments | `cashfree` |
+| `Payments__Environment` | required for payments | `sandbox` in QA. Only the exact word `production` selects the live Cashfree host; anything else uses the sandbox host |
+| `Payments__ClientId` | **secret** | Cashfree app client id |
+| `Payments__ClientSecret` | **secret** | Cashfree app client secret. Also the key the webhook signature is verified with |
+| `Payments__ApiVersion` | optional | Cashfree `x-api-version`; defaults to `2025-01-01` |
+| `Payments__CallbackBaseUrl` | required for payments | This API's own public base URL. Cashfree's `notify_url` and the browser `return_url` are built under it |
+| `Payments__ReturnBaseUrl` | required for payments | The website the browser comes back to |
 | `OpenApi__Enabled` | optional | Serves `/openapi/v1.json`; on in Development by default |
 | `WEBSITE_RUN_FROM_PACKAGE` | platform | Set by the deployment |
 | `WEBSITE_HTTPLOGGING_RETENTION_DAYS` | platform | |
@@ -218,8 +219,8 @@ for a nested key: `Sms__Provider` is `Sms:Provider`.
 
 - `Media__*` — media storage is unconfigured, so uploads answer **503** and no row is written for a
   file that was never stored. That is the correct QA state.
-- `Payments__LiveModeApproved` — without it, live mode is refused even if `Payments__Environment`
-  says otherwise. Never set it in QA.
+- `Payments__LiveModeApproved` — without it, `Payments__Environment=production` is refused
+  outright. Never set it in QA. QA stays on the Cashfree **sandbox**, with sandbox credentials.
 - `Hosting:TrustForwardedHeaders` — **not needed.** It defaults to true outside Development
   (`ClientIpForwarding.ShouldTrust`), so the API already reads the caller's real address and the
   per-IP OTP, enquiry and report limits work. Older notes said to set

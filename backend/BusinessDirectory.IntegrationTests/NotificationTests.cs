@@ -154,6 +154,131 @@ public class NotificationTests(WebApplicationFactory<Program> factory) : IClassF
         Assert.Null(settings.FromAddress);
         Assert.Null(settings.ReplyTo);
         Assert.Null(settings.SiteBaseUrl);
+        Assert.Null(settings.StaffBaseUrl);
+        Assert.Null(settings.AdminAddress);
+        Assert.Null(settings.AllowedRecipients);
+        // And nobody may be emailed, which is the one default that must not be permissive.
+        Assert.False(settings.UnrestrictedSendApproved);
+        Assert.Empty(settings.AllowedRecipientSet);
+    }
+
+    [Fact]
+    public void The_settings_the_new_notifications_need_come_from_configuration_too()
+    {
+        using var app = In(
+            Environments.Production,
+            ("Email:StaffBaseUrl", "https://staff.example.com"),
+            ("Email:AdminAddress", "moderation@example.com"),
+            ("Email:AllowedRecipients", "one@example.com, two@example.com"),
+            ("Email:UnrestrictedSendApproved", "true"));
+
+        var settings = app.Services.GetRequiredService<EmailSettings>();
+
+        Assert.Equal("https://staff.example.com", settings.StaffBaseUrl);
+        Assert.Equal("moderation@example.com", settings.AdminAddress);
+        Assert.Equal(2, settings.AllowedRecipientSet.Count);
+        Assert.True(settings.UnrestrictedSendApproved);
+    }
+
+    // ------------------------------------------------------------------ the Resend:* aliases
+    [Fact]
+    public void The_key_and_sender_can_come_from_the_Resend_prefixed_settings()
+    {
+        /* The QA App Service was configured with Resend__ApiKey and Resend__FromEmail, and renaming
+           a setting on a deployed environment restarts it. Both spellings are read so neither is
+           wrong. */
+        using var app = In(
+            Environments.Production,
+            ("Resend:ApiKey", "re_from_the_alias"),
+            ("Resend:FromEmail", "onboarding@resend.dev"));
+
+        var settings = app.Services.GetRequiredService<EmailSettings>();
+
+        Assert.Equal("re_from_the_alias", settings.ApiKey);
+        Assert.Equal("onboarding@resend.dev", settings.FromAddress);
+    }
+
+    [Fact]
+    public void The_documented_Email_settings_win_where_both_are_present()
+    {
+        using var app = In(
+            Environments.Production,
+            ("Email:ApiKey", "re_documented"),
+            ("Email:FromAddress", "no-reply@hyderabadlinks.com"),
+            ("Resend:ApiKey", "re_alias"),
+            ("Resend:FromEmail", "onboarding@resend.dev"));
+
+        var settings = app.Services.GetRequiredService<EmailSettings>();
+
+        Assert.Equal("re_documented", settings.ApiKey);
+        Assert.Equal("no-reply@hyderabadlinks.com", settings.FromAddress);
+    }
+
+    [Fact]
+    public void A_Resend_key_on_its_own_does_not_switch_email_on()
+    {
+        /* The one rule worth a test of its own: a key appearing in configuration must never be the
+           thing that starts emailing real people. Choosing the provider is. */
+        using var app = In(Environments.Production, ("Resend:ApiKey", "re_test_key"));
+
+        Assert.IsType<UnconfiguredEmailSender>(app.Services.GetRequiredService<IEmailSender>());
+    }
+
+    // ------------------------------------------------------------------ the allow-list in the wiring
+    /// <summary>A production host with Resend selected, so the real adapter is the one registered.</summary>
+    private WebApplicationFactory<Program> WithResend(params (string Key, string Value)[] extra) =>
+        In(
+            Environments.Production,
+            [
+                ("Email:Provider", "resend"),
+                ("Email:ApiKey", "re_test_key_do_not_log"),
+                ("Email:FromAddress", "onboarding@resend.dev"),
+                .. extra,
+            ]);
+
+    [Fact]
+    public void The_provider_is_registered_behind_the_allow_list_and_never_in_front_of_it()
+    {
+        // There must be no way to resolve an IEmailSender that skips the check.
+        using var app = WithResend(("Email:AllowedRecipients", "verified@example.com"));
+
+        var sender = Assert.IsType<AllowListedEmailSender>(app.Services.GetRequiredService<IEmailSender>());
+
+        Assert.IsType<ResendEmailSender>(sender.Inner);
+        Assert.True(sender.IsConfigured);
+    }
+
+    [Fact]
+    public async Task With_no_allow_list_a_configured_provider_still_delivers_nothing()
+    {
+        /* The fail-closed state, which is the one a QA environment is most likely to be in: the key
+           is there, the sender is there, and nobody has said who may be written to. */
+        using var app = WithResend();
+        var sender = app.Services.GetRequiredService<IEmailSender>();
+
+        Assert.False(sender.IsConfigured);
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sender.SendAsync(new EmailMessage("owner@example.com", "Subject", "Text", "<p>Html</p>"), CancellationToken.None));
+
+        Assert.Contains("Email:AllowedRecipients", refusal.Message);
+        // Whatever goes wrong, the key is not in the reason - this ends up in a database row.
+        Assert.DoesNotContain("re_test_key_do_not_log", refusal.Message);
+    }
+
+    [Fact]
+    public async Task An_address_off_the_allow_list_is_refused_before_anything_is_sent()
+    {
+        // No network here: the refusal happens before the HTTP call, which is the point.
+        using var app = WithResend(("Email:AllowedRecipients", "verified@example.com"));
+        var sender = app.Services.GetRequiredService<IEmailSender>();
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sender.SendAsync(
+                new EmailMessage("a.real.customer@example.com", "Subject", "Text", "<p>Html</p>"),
+                CancellationToken.None));
+
+        Assert.Contains("a.real.customer@example.com", refusal.Message);
+        Assert.DoesNotContain("re_test_key_do_not_log", refusal.Message);
     }
 
     [Fact]
@@ -195,6 +320,35 @@ public class NotificationTests(WebApplicationFactory<Program> factory) : IClassF
     public async Task Rejecting_a_listing_still_requires_an_admin_token()
     {
         var response = await _client.PostAsJsonAsync("/api/v1/admin/listings/1/reject", new { reason = "Not a real business." });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Registering_still_requires_an_owner_token()
+    {
+        /* Notifying added two dependencies to this handler. If either could not be resolved without
+           a database this would be a 500 instead of a refusal, which is what these three actually
+           check -- the wiring, through the routes that now use it. */
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/me/onboarding",
+            new { name = "Priya", email = "priya@example.com", businessName = "Ravi Plumbing" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Submitting_a_listing_for_review_still_requires_an_owner_token()
+    {
+        var response = await _client.PostAsync("/api/v1/me/listings/1/submit", content: null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Saving_a_listing_still_requires_an_owner_token()
+    {
+        var response = await _client.PutAsJsonAsync("/api/v1/me/listings/1", new { name = "Ravi Plumbing" });
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }

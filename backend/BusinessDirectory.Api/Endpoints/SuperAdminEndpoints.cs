@@ -1,4 +1,5 @@
 using BusinessDirectory.Api.Data;
+using BusinessDirectory.Api.Listings;
 using System.Data;
 using System.Security.Claims;
 using BusinessDirectory.Api.Auth;
@@ -555,7 +556,7 @@ public static class SuperAdminEndpoints
         command.Parameters.Add(new SqlParameter("action", SqlDbType.NVarChar) { Value = (object?)action?.Trim() ?? DBNull.Value });
         command.Parameters.Add(new SqlParameter("entity", SqlDbType.NVarChar) { Value = (object?)entityType?.Trim() ?? DBNull.Value });
         command.Parameters.AddWithValue("size", AuditPageSize);
-        command.Parameters.AddWithValue("offset", (currentPage - 1) * AuditPageSize);
+        command.Parameters.AddWithValue("offset", Pagination.Offset(currentPage, AuditPageSize));
 
         await using var reader = await command.ExecuteReaderAsync(ct);
         var items = new List<AuditEntryDto>();

@@ -168,5 +168,58 @@ END;
 PRINT 'ok: the subscription and payment counts the decision reads are both available';
 GO
 
+-- ---------------------------------------------------------------- 8. the SEO overrides
+/* `dbo.page_meta` holds the staff-edited title, description and `noindex` for a page, and it
+   addresses that page by entity_type + entity_id (S0021). That polymorphic key is deliberate -- one
+   table serves listings, categories, localities and static pages, and a new page kind needs no
+   migration -- and it has one consequence worth asserting: **there is nothing for a foreign key to
+   point at, so the database cannot take a listing's overrides with it.**
+
+   This block asserts that state of affairs rather than complaining about it, because the absence of
+   the constraint is what makes the application-side cleanup necessary. If a foreign key to
+   dbo.listings ever does appear on this table, the cleanup in OwnerListingEndpoints and
+   SuperAdminListingEndpoints is then doing the database's work twice and should be reconsidered --
+   so this fails loudly in that case too, rather than going quietly out of date.
+
+   The cleanup itself is application logic and is pinned by
+   scripts/check-listing-deletion.test.mjs, which also asserts it runs before the staged copies are
+   deleted. Nothing is written here. */
+IF OBJECT_ID('dbo.page_meta', 'U') IS NULL
+BEGIN
+    PRINT 'FAIL: dbo.page_meta is missing; a listing''s SEO overrides have nowhere to live';
+    THROW 51207, 'dbo.page_meta is not present.', 1;
+END;
+
+IF COL_LENGTH('dbo.page_meta', 'entity_type') IS NULL
+   OR COL_LENGTH('dbo.page_meta', 'entity_id') IS NULL
+BEGIN
+    PRINT 'FAIL: page_meta no longer addresses a page by entity_type + entity_id';
+    THROW 51208, 'The cleanup''s WHERE clause would not match anything.', 1;
+END;
+
+/* S0036. `is_active` is why an orphan matters: it backfills to 1, so a leftover row is reported by
+   the admin SEO screen as a live configuration for a listing nobody can open. */
+IF COL_LENGTH('dbo.page_meta', 'is_active') IS NULL
+BEGIN
+    PRINT 'FAIL: page_meta.is_active is missing; S0036 has not been applied';
+    THROW 51209, 'page_meta.is_active is not present.', 1;
+END;
+
+DECLARE @listing_fk nvarchar(max);
+
+SELECT @listing_fk = STRING_AGG(fk.name, N', ')
+FROM sys.foreign_keys fk
+WHERE fk.parent_object_id = OBJECT_ID('dbo.page_meta')
+  AND fk.referenced_object_id = OBJECT_ID('dbo.listings');
+
+IF @listing_fk IS NOT NULL
+BEGIN
+    PRINT 'FAIL: page_meta now has a foreign key to dbo.listings (' + @listing_fk
+        + '). The application-side cleanup may be redundant -- review it.';
+    THROW 51210, 'page_meta references dbo.listings; the cleanup assumption has changed.', 1;
+END;
+PRINT 'ok: page_meta cannot cascade from a listing, so the delete paths clean it up themselves';
+GO
+
 PRINT 'owner_listing_delete: all checks passed, and nothing was written';
 GO

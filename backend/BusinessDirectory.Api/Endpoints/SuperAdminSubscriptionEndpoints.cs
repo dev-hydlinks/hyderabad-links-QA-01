@@ -2,6 +2,7 @@ using System.Data;
 using System.Security.Claims;
 using BusinessDirectory.Api.Auth;
 using BusinessDirectory.Api.Data;
+using BusinessDirectory.Api.Listings;
 using Microsoft.Data.SqlClient;
 
 namespace BusinessDirectory.Api.Endpoints;
@@ -311,7 +312,7 @@ public static class SuperAdminSubscriptionEndpoints
         await using var command = new SqlCommand(sql, conn);
         command.Parameters.AddWithValue("window", ExpiringWithinDays);
         command.Parameters.AddWithValue("limit", size);
-        command.Parameters.AddWithValue("offset", (page - 1) * size);
+        command.Parameters.AddWithValue("offset", Pagination.Offset(page, size));
 
         var items = new List<SubscriptionRowDto>();
         var total = 0;

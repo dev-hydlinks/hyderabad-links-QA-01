@@ -1,6 +1,31 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-05 — the **city-first URL and SEO architecture** was implemented locally: see
+**Updated:** 2026-12-06 — the **QA completion release**: section 21. Three sessions' uncommitted
+work was reconciled and reviewed, two comments that named non-existent tests were corrected, one new
+defect was found and fixed (a check-then-insert race in the taxonomy-suggestion duplicate rule,
+section 21b), **`S0039` was applied to `hyderab3_qa2_hl_db`** and all 35 database checks passed
+against it, and `npm run verify` passed end to end from a clean `npm ci` — 345 script tests, 47 web
+tests, both production builds, 0 .NET warnings, 1,535 .NET tests, 0 failures, exit 0. Previously
+2026-12-06 — the **Resend email system** was implemented locally: section 20. A branded responsive template set, three new notification events (registration, listing submitted, staff notified), an allow-list that fails closed so delivery cannot reach a real customer by accident, three-layer duplicate-send protection, and `S0039`. Nothing was sent, committed, pushed, deployed or migrated by that work, and the QA database was not touched. `npm run verify` passed, exit 0. Also 2026-12-06 — **QA is deployed and Cashfree is live in sandbox**: section 19. The API
+and both websites were deployed from the working tree (no push); the deployed API serves the
+Cashfree routes and 404s both PayU routes, and the website's CSP no longer names PayU. The sandbox
+credentials authenticate, Cashfree accepts the order body, and webhook signature verification is
+proven on the deployed endpoint — including that a correctly signed "SUCCESS" for an unpaid order
+grants nothing. **No payment was completed**: that needs a browser and one real SMS. Section 19a
+also resolves section 17 — **the live database is correct**; a migration this repository does not
+have (`S0035__entitlements_contract_and_staged_media_keys.sql`) fixed it on 2026-11-25, and the
+defect is repository-only. Also 2026-12-06 — the **PayU removal was finished** and the QA Azure App Service moved to
+**Cashfree sandbox**: section 18. The deployed QA API is still the PayU build, so every paying route
+there now answers 503 until the Cashfree build is deployed with approval. `npm run verify` passed in
+full. Cashfree is locally implemented and QA-configured; it is **not sandbox-tested**. Also
+2026-12-06 — a defect in `dbo.listing_entitlements` was found by reading the
+migrations: **S0034 re-stated the view from S0009 and dropped two columns S0020 added**, which six
+places still read. Documented in **section 17**, with the evidence separated from what is still
+unverified: nothing was executed against a database, no migration was written or run, and no
+application file was changed. Previously 2026-12-05 — the **PayU-to-Cashfree migration** was completed locally and verified by
+build and test only: see section 16. Nothing was committed, pushed, deployed or migrated by that
+work, no payment was attempted and no credential was read or set. Also 2026-12-05 — the
+**city-first URL and SEO architecture** was implemented locally: see
 section 14. Nothing was committed, pushed, deployed or migrated, and the QA database was not written
 to or read from by that work. Previously 2026-12-02 — the owner **account deletion** release: committed, pushed, migrated and
 deployed, with sections 5, 6, 8, 10.2, 11 and 12 re-measured against the live environment. Release
@@ -187,10 +212,11 @@ Nothing in the repository can produce them.
 | ~~Azure CLI QA login~~ | **Authenticated** — confirmed again 2026-12-02: subscription `1aac81fb-…`, `hyderabad-links-qa-api-01` Running in `hyderabad-links-qa-rg` | — |
 | ~~GitHub CLI QA login~~ | **Authenticated** as `dev-hydlinks` — confirmed again 2026-12-02; the deploy workflow's runs are readable, and `AZURE_WEBAPP_PUBLISH_PROFILE_QA` is present (section 11) | — |
 | HYONWEB SMS credentials | Only if a real SMS test is ever approved. Console provider covers all local work | `Hyonweb:Username`, `Hyonweb:ApiKey`, `Hyonweb:SenderId`, `Hyonweb:TemplateId`, `Hyonweb:MessageTemplate` (optional) |
-| Email provider | Only if real email is ever needed | `Email:Provider=resend`, `Email:ApiKey`, `Email:FromAddress` on a DNS-verified domain |
-| **PayU merchant key** | Only if payments are to be exercised. The adapter refuses to run without it | `Payments:MerchantKey` |
-| **PayU merchant salt** | As above. **A secret** — user-secrets or an App Service setting, never a file | `Payments:MerchantSalt` |
-| **PayU test credentials** | The live dashboard's key and salt do **not** work against `test.payu.in`. A test pair is a separate thing to obtain from PayU, and it is what QA needs: without one, the only way to exercise a real payment is to take real money | `Payments:Environment=test` |
+| Email provider | **Half-supplied, 2026-12-06.** `Resend__ApiKey` and `Resend__FromEmail=onboarding@resend.dev` are on the QA App Service and are now read by the code. Still needed before anything sends: `Email__Provider=resend`, and `Email__AllowedRecipients` set to the Resend account's own address — with `onboarding@resend.dev` as the sender, Resend accepts no other recipient, and an empty allow-list sends nothing at all (section 20) | `Email:Provider`, `Email:AllowedRecipients`; optionally `Email:SiteBaseUrl`, `Email:StaffBaseUrl`, `Email:AdminAddress`. A DNS-verified domain is needed only to send to anybody beyond the account owner |
+| **Cashfree sandbox client id** | Only if payments are to be exercised. The adapter refuses to run without it | `Payments:ClientId` |
+| **Cashfree sandbox client secret** | As above. **A secret** — user-secrets or an App Service setting, never a file. It is also the key the webhook signature is verified with | `Payments:ClientSecret` |
+| **A Cashfree sandbox app** | Sandbox credentials are a separate pair from production ones, created under *Developers → API Keys* in the Cashfree sandbox dashboard. Without one, the only way to exercise a real payment is to take real money | `Payments:Environment=sandbox` |
+| **The QA website domain whitelisted** | Cashfree's hosted checkout refuses to open from a domain that is not whitelisted in the merchant dashboard, and only `https://` is accepted — so this is needed as soon as checkout is opened from a deployed QA website rather than `localhost` | — |
 | Media bucket (R2 or Azure) | Optional. Unconfigured storage answers 503, which is the correct QA state | R2: `Media:R2AccountId`, `Media:R2AccessKeyId`, `Media:R2SecretAccessKey`, `Media:BucketName`, `Media:PublicBaseUrl` |
 | QA Vercel projects | Not identified. The two websites have no confirmed QA hosting target | — |
 
@@ -207,12 +233,16 @@ Every integration refuses honestly when unconfigured. None can send anything tod
   missing. The logged response body is capped at 500 characters and has the OTP redacted.
   `Sms:Provider` is `console` | `hyonweb` | `none`; unset means console in Development and *send
   nothing* everywhere else. **`PROJECT_STATUS.md` still documents MSG91 throughout and is stale.**
-- **Email.** `Notifications/EmailSender.cs` + `ResendEmailSender.cs`. `console` prints the whole
-  message to the API console; anything unconfigured throws
+- **Email — written, allow-listed, and still unsent.** `Notifications/EmailSender.cs`,
+  `ResendEmailSender.cs`, `AllowListedEmailSender.cs`, `EmailLayout.cs`, `EmailTemplates.cs`.
+  `console` prints the whole message to the API console; anything unconfigured throws
   `"No email provider is configured (Email:Provider)."` and the attempt is recorded as a `failed`
   notification rather than reported as sent. A `resend` provider with no key is caught at startup
   with a warning. A Resend adapter **does** exist here — `PROJECT_STATUS.md` says no adapter was
-  written, and is stale on that too.
+  written, and is stale on that too. **Rebuilt and extended on 2026-12-06: see section 20.** Eight
+  notification kinds now, a branded responsive template set, and delivery restricted to an
+  allow-list that fails closed. **No real email has ever been sent from this repository**, so the
+  integration remains unproven whatever the code says.
 - **Payments — PayU, and nothing else (D60, 2026-11-30).** `Payments/PaymentGateway.cs`,
   `PaymentSettings.cs`, `PayUHash.cs`. The previous gateway was removed entirely: adapter, settings,
   routes, UI, tests and documentation. Unconfigured, every paying route answers 503 and writes
@@ -444,8 +474,9 @@ Kept for the history, and for the lesson in it:
 2. ~~**Run `npm run db:check`**~~ — **done, 2026-12-02: all 34 passed** against QA, including the
    new `account_deletion.sql`. They insert, assert and roll back, so nothing persisted.
    `payu_payment_verify` reports a SKIP, honestly, because no payment has ever been recorded.
-3. **PayU test credentials** into user-secrets (`Payments:MerchantKey`, `Payments:MerchantSalt`). The
-   live dashboard pair does **not** authenticate against `test.payu.in`.
+3. **Cashfree sandbox credentials** into user-secrets (`Payments:ClientId`,
+   `Payments:ClientSecret`), with `Payments:Provider=cashfree` and `Payments:Environment=sandbox`.
+   The production dashboard pair does **not** authenticate against `sandbox.cashfree.com`.
 4. **`create-admin`** to make the first QA super admin — still the only way to make the first one.
 
 **The account deletion lifecycle has not been tested end to end, and that is the next real gap.**
@@ -473,11 +504,19 @@ account created for the purpose — and the workflow is off, by design, until so
 
 5. Start the API and both websites; walk all four sign-ins. None has been run end to end since
    2026-11-10, and none has ever run against this database.
-6. Exercise a PayU test payment from the owner dashboard. The browser-return half is testable
-   locally; PayU's server-to-server callback cannot reach `localhost` and needs the deployed API.
-7. Set `Payments__*` on `hyderabad-links-qa-api-01` (it currently has none) and register
-   `POST <api-host>/api/v1/webhooks/payu` in PayU's dashboard.
-8. Identify or create the QA website deployment, so `Payments:ReturnBaseUrl` points somewhere real.
+6. Exercise a Cashfree **sandbox** payment from the owner dashboard. The browser-return half is
+   testable locally; Cashfree's server-to-server webhook cannot reach `localhost` and needs the
+   deployed API.
+7. ~~**Replace** `Payments__*` on `hyderabad-links-qa-api-01`~~ — **done 2026-12-06, section 18.**
+   `Payments__Provider=cashfree`, `Payments__Environment=sandbox`, `Payments__ApiVersion`,
+   `Payments__ClientId` and `Payments__ClientSecret` are set; `Payments__MerchantKey` and
+   `Payments__MerchantSalt` are deleted; `Payments__LiveModeApproved` stays absent. **Still open:**
+   registering `POST <api-host>/api/v1/webhooks/cashfree` in the Cashfree **sandbox** dashboard —
+   the MCP connector answers 403 on webhook configuration, and the route 404s on the deployed build
+   anyway, so it has to wait for the deployment.
+8. ~~Identify or create the QA website deployment, so `Payments:ReturnBaseUrl` points somewhere
+   real.~~ — **done 2026-12-06:** `https://hyderabad-links-qa-01-main-website.vercel.app`, confirmed
+   against the Vercel QA project's production URL and already the value on the App Service.
 9. `gh auth login` as `dev-hydlinks`, to confirm `AZURE_WEBAPP_PUBLISH_PROFILE_QA` exists.
 10. Define the QA objective and acceptance criteria (section 4) — still open, and it decides how much
     of the above is actually wanted.
@@ -486,7 +525,8 @@ account created for the purpose — and the workflow is off, by design, until so
 
 - `CLAUDE.md` is the mandatory rules file.
 - `docs/PROJECT_STATUS.md` provides shared project architecture and historical context. **It is
-  stale on SMS (says MSG91; the code is HYONWEB), on email (says no adapter; one exists), and its
+  stale on SMS (says MSG91; the code is HYONWEB), on email (says no adapter; one exists, and
+  section 20 extended it), and its
   "next step" section describes the original environment, not QA.** Treat its migration table as
   evidence about the *original* production database and about nothing in QA.
 - This file (`docs/QA_STATUS.md`) governs QA-specific status, blockers, scope, and next steps.
@@ -497,9 +537,16 @@ account created for the purpose — and the workflow is off, by design, until so
 
 ## 14. City-first URL and SEO architecture (2026-12-05)
 
-Implemented locally, on `checkpoint/db-target-guard-enforcement`, **uncommitted**. The scheme and
-its reasoning are in `docs/seo-architecture.md`; the decisions are **D61–D77** in
-`docs/decisions.md`.
+Implemented and committed locally as **`7ffde85`** on `checkpoint/db-target-guard-enforcement`,
+**not pushed**. 85 files, +7,150 −1,514. The scheme and its reasoning are in
+`docs/seo-architecture.md`; the decisions are **D61–D77** in `docs/decisions.md`.
+
+Four changed files were deliberately left out of that commit, and are still uncommitted in the
+working tree: `global.json` (its only change adds a machine-specific absolute SDK path),
+`LoginTabs.tsx` and `scripts/check-login-auth-state.test.mjs` (unrelated sign-in work, and a pair
+— the test reads the component's source, so splitting them would commit a failing test), and one
+hunk of `package.json` (a `view-source` script pointing at an untracked file). `package.json`'s
+other hunk — the two read-only `db:` scripts this work needs — is in the commit.
 
 ### What changed
 
@@ -531,15 +578,11 @@ The builds log `ECONNREFUSED` because no API is running locally; that is the doc
 degrade-gracefully path (`getCategories`, `getLocalities` and the sitemap each fall back), and both
 builds still exit 0.
 
-### Run against the QA database, and what it found
+### The first migration attempt, and why it failed
 
-Two read-only commands were run against the QA database (`hyderab3_qa2_hl_db`, on the approved QA
-server; the guard printed its verdict first, and neither command writes):
-
-| Command | Result |
-|---|---|
-| `npm run db:slug-collisions` | **No collisions.** No locality/category clash, no duplicate slug, no reserved word. |
-| `npm run db:url-map` | not run yet — it reads `dbo.url_slugs`, which does not exist until S0038 is applied |
+`npm run db:slug-collisions` was run first, read-only, against the QA database
+(`hyderab3_qa2_hl_db`, on the approved QA server; the guard printed its verdict before connecting).
+It reported **no collisions**: no locality/category clash, no duplicate slug, no reserved word.
 
 `npm run db:migrate` was then run **by the owner** and **failed**. S0038 was refused by its own
 CHECK constraint:
@@ -583,41 +626,45 @@ refuse."**
 `npm run verify` was re-run after the fix: **exit 0** (313 script tests, 33 web tests, both
 production builds, 0 .NET warnings, 1,452 .NET tests, 0 failures).
 
+### S0038 applied to the QA database — 2026-12-05
+
+After the corrected CHECK, the owner ran the remaining steps against
+`hyderab3_qa2_hl_db`. All three succeeded:
+
+| Command | Result |
+|---|---|
+| `npm run db:migrate` | **Upgrade successful.** `dbo.url_slugs` created, all four backfills inserted, database up to date. |
+| `npm run db:check -- url_slugs` | **15 assertions passed.** First time the file had been parsed by SQL Server, and it parsed and passed. |
+| `npm run db:url-map` | **264 addresses mapped, zero without a public page.** |
+
+So the slug registry exists, S0038 is in `dbo.SchemaVersions`, and
+`SchemaContract.MinimumSchemaVersion = 38` is now satisfied by the QA database:
+`db-verify` will no longer refuse it, and the API may be deployed without
+stranding itself.
+
+`db:url-map` finding **zero addresses without a public page** is the one that matters most. It is
+the check that the registry and the resolver agree: every row the registry holds resolves to a page
+the website will actually serve, so no redirect points at a 404 and no canonical names a URL that
+does not exist.
+
+The three steps above were the last unverified part of this work against a real database. What
+remains unexecuted is listed below.
+
 ### Still not run, and why
 
-- **`npm run db:check -- url_slugs` has not been run.** The new check is written but unexecuted, so
-  it is **unverified against a real database** — it has not even been parsed by SQL Server. The
-  checks insert, assert and roll back, which is write SQL, and no write SQL has been executed from
-  this session.
-- **`npm run db:url-map` has not been run.** It needs `dbo.url_slugs`, so it needs S0038 applied
-  first.
-- **S0038 is not applied.** The corrected script has not been run; the one run that was attempted
-  failed and rolled back.
-
-### Before S0038 is applied
-
-In this order. Each needs the owner's explicit approval for that step. Steps 1 and 2 are done.
-
-1. ~~`npm run db:slug-collisions`~~ — done, and it now checks the format rule as well. Clean.
-2. ~~Resolve whatever it reports~~ — nothing to resolve in the data; the constraint was corrected
-   instead.
-3. `npm run db:migrate` to apply S0038, with the corrected CHECK. Additive: it creates one table
-   and inserts; it drops nothing, alters no existing constraint, and contains no UPDATE of any slug
-   column. The previous failure left nothing behind, so this is a first attempt, not a retry on a
-   dirty database.
-4. `npm run db:check -- url_slugs`, which is also the first time that file will have been parsed.
-5. `npm run db:url-map`, to see the old-to-new mapping for every active row.
-
-`SchemaContract.MinimumSchemaVersion` is now **38**, so `db-verify` will refuse the QA database
-until step 3 has run. That is the intended order for a *deployment*: the declaration is what turns a
-late failure into an early one.
+- **The hand-run rollback `database/sqlserver/manual/S0038_down.sql` has not been executed**, and
+  should not be unless S0038 has to be withdrawn. DbUp must never run it; see that folder's README.
+- **Nothing has been committed beyond the local implementation commit, and nothing has been
+  pushed.** See the deployment trap below.
 
 ### The deployment trap, restated
 
 `.github/workflows/deploy-qa-api.yml` fires on any push to `checkpoint/db-target-guard-enforcement`
 touching `backend/**`, with no CI in front of it. This work touches 32 backend files, so **a push
-is a deployment** to `hyderabad-links-qa-api-01`. It also raises the schema contract to 38, so
-deploying before S0038 is applied leaves the API refusing its own database. Nothing has been pushed.
+is a deployment** to `hyderabad-links-qa-api-01`. It also raises the schema contract to 38 — which
+the QA database now satisfies, so that ordering hazard is cleared and a deployment would no longer
+strand the API against its own database. The approval requirement is unchanged: nothing has been
+pushed, and a push needs explicit approval for the deployment it causes.
 
 ### Known gaps carried forward
 
@@ -632,3 +679,954 @@ deploying before S0038 is applied leaves the API refusing its own database. Noth
   and there is no such entity.
 - Two of the three indexing gates are configured off (`Seo:Indexing`). Turning one on is a setting,
   not a code change.
+
+## 15. The QA payment failure — root cause found 2026-12-05
+
+**It is not a PayU problem.** PayU is configured correctly on the deployed QA API and was never
+reached. The subscription screen answers **500** before a checkout can be prepared.
+
+### What the QA API logged
+
+From the QA API's own application log (`az webapp log download`, read-only), four times in
+seventy-one seconds on **2026-12-04 at 16:53:45, 16:53:56, 16:54:07 and 16:54:16 UTC** — someone
+pressing the page again:
+
+```
+fail: Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware[1]
+      An unhandled exception has occurred while executing the request.
+      Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'phone'.
+         at ...OwnerSubscriptionEndpoints.ReadEntitlement(...) line 337
+         at ...OwnerSubscriptionEndpoints.Get(...) line 180
+```
+
+### The cause, exactly
+
+`backend/BusinessDirectory.Api/Endpoints/OwnerSubscriptionEndpoints.cs:327` selects `u.phone`:
+
+```sql
+SELECT e.effective_plan_slug, e.effective_plan_name, e.is_verified, e.paid_until,
+       e.subscribed_plan_slug, li.status, b.name, u.name, u.email, u.phone
+  FROM dbo.listings li
+  ...
+  JOIN dbo.users u ON u.id = bm.user_id
+```
+
+`dbo.users` has no `phone` column. It has **`phone_e164`** (S0002), and every other query in the
+API — 29 of them — spells it that way. This one does not, so SQL Server refuses the batch and the
+request becomes a 500.
+
+The fix is one identifier: `u.phone` → `u.phone_e164`. Nothing else in the file needs to change;
+the reader already treats ordinal 9 as a nullable string, and `PaymentCustomer`'s phone is optional.
+
+### Why it blocks the whole payment, and why no test caught it
+
+`ReadEntitlement` is called by **both** paying routes — `GET /api/v1/me/listings/{id}/subscription`
+(the screen) and `POST .../subscription/order` (which prepares the checkout). So the owner cannot
+see the price and cannot start a payment; the failure is upstream of the gateway entirely.
+
+Nothing caught it because nothing executes that SQL against a real schema:
+
+- the .NET integration tests run **without a database**, deliberately (CI has none), so a bad column
+  name is invisible to them;
+- `database/sqlserver/checks/payu_payment_verify.sql` reports **SKIP** when no payment has ever been
+  recorded, which is still true;
+- `SchemaContract` declares a schema *version*, not a column list, so it cannot see this.
+
+It arrived in **`5eaf34b`** (2026-11-30, *"Replace Razorpay with PayU, and fix the staff sign-in
+500"*) — the rewrite that replaced the previous gateway. Introduced on 2026-11-30, first exercised
+2026-12-04, found 2026-12-05.
+
+### PayU itself, as configured on the deployed QA API
+
+Read from App Service settings, values withheld except the ones that are not secrets:
+
+| Setting | State |
+|---|---|
+| `Payments__Provider` | `payu` |
+| `Payments__Environment` | `test` → posts to `test.payu.in`, takes no real money |
+| `Payments__LiveModeApproved` | **absent**, so false — correct, and harmless while `Environment=test` |
+| `Payments__MerchantKey` | present (value not read) |
+| `Payments__MerchantSalt` | present (value not read) |
+| `Payments__CallbackBaseUrl` | the API's own HTTPS hostname — correct, PayU can reach it |
+| `Payments__ReturnBaseUrl` | a `*.vercel.app` hostname for the main website. **Not verified to be live**; section 8 still records the QA Vercel projects as unidentified |
+
+So `PaymentSettings.IsConfigured` is true and the 503 path is *not* what happened. Whether the key
+and salt are a genuine PayU **test** pair is still unproven — it cannot be proven until a checkout
+is actually reached, because the live dashboard pair does not authenticate against `test.payu.in`
+(section 12, item 3). That remains the next unknown **after** the column is fixed, not instead of it.
+
+### A second finding from the same log
+
+`Email__Provider` is **absent** from the QA API's settings, so `UnconfiguredEmailSender` throws
+`No email provider is configured (Email:Provider).` — observed at 16:46 and 16:55 UTC on the same
+day. The attempt is recorded as a `failed` notification rather than reported as sent, which is the
+intended honest behaviour, but it means a successful payment would grant the subscription and send
+no receipt. Not a blocker; worth knowing before the walk-through.
+
+### State of the fix
+
+**Applied locally, uncommitted, not deployed.** `OwnerSubscriptionEndpoints.cs` now reads
+`u.phone_e164`, with the reasoning kept as a comment above the query. The investigation itself was
+read-only: no migration was run, nothing was deployed, and no payment credential was read or
+regenerated. It is a backend file, so on `checkpoint/db-target-guard-enforcement` pushing it **is**
+a deployment to `hyderabad-links-qa-api-01` and needs approval for that deployment, separately from
+approval for the edit. The deployed API still carries the broken column reference until then.
+
+
+## 16. PayU replaced by Cashfree (2026-12-05)
+
+Implemented locally on `checkpoint/db-target-guard-enforcement`, **uncommitted, unpushed, not
+deployed**. No payment was attempted, no Cashfree account was contacted, no credential was read,
+set or printed, and the QA database was neither read nor written by this work. Decisions D45, D46,
+D50 and D60 in `docs/decisions.md` still name PayU as the gateway: **the provider change has not
+been recorded as a decision**, and that is the owner's to make.
+*(Done on 2026-12-06 — see section 18: D45, D46 and D50 now describe Cashfree, D60 is unchanged as
+the record of the previous migration, and D78 records this one.)*
+
+### What the integration now is
+
+| | |
+|---|---|
+| Order creation | `POST {host}/pg/orders` from the API, authenticated with `x-client-id` / `x-client-secret`, returning a `payment_session_id`. `CashfreeGateway.CreateOrderAsync` |
+| Browser checkout | Cashfree's JS SDK v3, loaded from `sdk.cashfree.com`, opened with `redirectTarget: "_self"` and the `mode` the API sent with the session (hard-coded `"sandbox"` until 2026-12-06 — see section 18). `components/account/UpgradeButton.tsx` |
+| Browser return | `GET /api/v1/payments/cashfree/return?order_id=…` — carries an order id, authenticates nothing, and grants nothing on its own |
+| Webhook | `POST /api/v1/webhooks/cashfree` — HMAC-SHA256 over `x-webhook-timestamp` + the **raw** body, keyed with the client secret, compared in constant time |
+| Settlement | Both paths call the same `Settle`, which asks Cashfree `GET /pg/orders/{id}/payments` and only then `Subscriptions.RecordVerifiedPaymentAsync` |
+| Host | `sandbox.cashfree.com` unless `Payments:Environment` is exactly `production`, which is refused without `Payments:LiveModeApproved` |
+
+What was deliberately **not** touched: `Subscriptions.cs`'s settlement rules, the entitlement view,
+the plans table, `S0035__payu_provider_default.sql` (a historical migration — the default it sets is
+overridden by the provider the API passes), and the two integration tests that assert the old PayU
+routes are no longer registered.
+
+### What was verified, and what it proves
+
+Build and test only, run fresh on 2026-12-05 — see the report in the session log for the counts.
+**No payment of any kind was made, in sandbox or anywhere else.** So:
+
+- The code compiles, the suites pass, and both websites build.
+- The webhook refuses an unsigned, wrongly signed, malformed or empty delivery, and the browser
+  return does not claim success without verification. Those are asserted by
+  `SubscriptionAccessTests.cs` against the real endpoints with no database.
+- **Nothing here proves Cashfree accepts the order body, that the SDK opens, that the signature
+  format matches a real delivery, or that a sandbox payment grants a subscription.** All four need
+  the end-to-end test in section 12, item 6.
+
+### One fix found by this review
+
+The website's CSP would have blocked the handover silently. The SDK's `redirectTarget: "_self"`
+path does not set `location`: it builds a form and POSTs the payment session to
+`{sandbox|api}.cashfree.com/pg/view/sessions/checkout`, and initialising the SDK also appends a
+hidden iframe from `sdk.cashfree.com`. `form-action 'self'` and a `frame-src` naming only
+`payments*.cashfree.com` refuse both. `next.config.ts` now names the hosts the SDK actually uses,
+with the reasoning recorded there. This is the same trap PayU had, in a new shape.
+
+## 17. `dbo.listing_entitlements` lost two columns in S0034 — found 2026-12-06
+
+> **Answered on 2026-12-06 by section 19a. The live database is CORRECT and always was.** The live
+> view has all 13 columns, `link_limit` is `NULL`, and everything is `dbo.`-qualified: a migration
+> this repository does not contain, `S0035__entitlements_contract_and_staged_media_keys.sql`
+> (journal row 34, applied 2026-11-25 19:31), restored S0029's definition 24 minutes after S0034
+> broke it. The defect below is real but **repository-only** — it affects any database built from
+> these migrations, and `S0034_down.sql`. Read this section for the analysis and 19a for the verdict.
+
+Found by reading the migrations, with `scripts/check-sql-columns.test.mjs` (added the same day)
+pointing at it. **Nothing was executed against a database by this work**: no migration was written
+or run, no SQL was executed, no application file was changed, and nothing was committed, pushed or
+deployed.
+
+**Read the next two subsections as two different kinds of claim.** The migration history is read off
+the files and is certain. The state of the QA database is **not verified**, and two things already
+recorded in this file disagree about it — see "What is not known".
+
+### The migration history, from the files
+
+`dbo.listing_entitlements` is defined four times. `CREATE OR ALTER VIEW` replaces the whole
+definition each time, so on a database that has run them all only the last one is in force.
+
+| Script | Line | What that definition holds |
+|---|---|---|
+| `S0009__verified_plan_subscriptions_links.sql` | 253 | the original 11 columns. `link_limit` = `CASE WHEN p.grants_verified_badge = 1 THEN 5 ELSE 0 END`. Unqualified `FROM listings` |
+| `S0020__listing_faqs_and_content.sql` | 117 | **adds `p.faq_limit` and `p.content_section_limit`** — 13 columns. Every object `dbo.`-qualified |
+| `S0029__verified_limits_and_unlimited_links.sql` | 197 | keeps both. `link_limit` becomes `CAST(NULL AS int)`: links unlimited on every plan. Still `dbo.`-qualified |
+| `S0034__listing_staging.sql` | **170** | **re-stated from S0009.** Back to 11 columns: both S0020 columns gone, `link_limit` back to 5/0, qualification gone |
+
+S0034 is the last of the four, and nothing in S0035–S0038 touches the view. S0034's own header says
+plainly what it did: *"The same view as S0009, with one change: the subscription is looked up against
+the listing a staged row is standing in for."* That one change —
+`COALESCE(li.staged_for_listing_id, li.id)` in the `OUTER APPLY` — is correct and is the whole point
+of the script. It was applied to a base three definitions out of date.
+
+**S0029 had already found this exact trap and avoided it**, at
+`S0029__verified_limits_and_unlimited_links.sql:185-196`:
+
+> The first draft of this script copied S0009 and so would have dropped `faq_limit` and
+> `content_section_limit`: two columns added later, read by `dbo.listing_visible_faqs`,
+> `dbo.listing_visible_content`, `OwnerListingContentEndpoints` and
+> `SuperAdminListingContentEndpoints`. Applying that would have broken the owner's About & FAQs
+> screen, both staff content screens and part of the public listing page — from a migration whose
+> subject is plans and links.
+
+S0034 made that mistake five scripts later. The source columns are untouched: `dbo.plans.faq_limit`
+and `dbo.plans.content_section_limit` are still created by `S0020:28` and `S0020:35`, nothing drops
+them, and `R004_plans.sql` still seeds them (0/0 Free, 10/5 Verified). Only the view stopped
+reporting them.
+
+### Three regressions, not one
+
+| # | What S0034 reverted | Consequence where the S0034 view is in force |
+|---|---|---|
+| 1 | `p.faq_limit` dropped | every reader below fails with `Invalid column name 'faq_limit'` |
+| 2 | `p.content_section_limit` dropped | the same |
+| 3 | `link_limit` back to `5 / 0` from S0029's `NULL` | **not** an error. A silent behavioural regression — see below |
+| 4 | `dbo.` qualification dropped from `listings`, `subscriptions`, `plans` | no effect today. It re-opens the D58 hazard on a shared host |
+
+Regression 3 deserves its own line because it fails quietly. `OwnerLinkEndpoints.ReadAllowance`
+reads the column as a nullable and sets `Unlimited: schemaLimit is null`
+(`OwnerLinkEndpoints.cs:513-519`) — deliberately, as "the whole of this API's tolerance for both
+schemas". Against the S0034 view it reads 0 for a free listing and 5 for a Verified one, so
+`Unlimited` is false and the API enforces the cap S0029 removed: adding a link to a free listing
+answers **402 Payment Required** ("Website and social links are part of the Verified plan"), and a
+Verified listing is capped at five. S0029 dropped `listing_links_sort_check` and the unique slot
+index as approved-destructive, so the database no longer enforces that cap at all — the API would be
+the only thing still believing in it. Meanwhile `GET /api/v1/public/plans` reports links as
+unlimited, because `PublicPlanEndpoints.cs:68` selects `CAST(NULL AS int) AS link_limit` from
+`dbo.plans` directly rather than from the view. The pricing page and the owner's own screen would
+contradict each other.
+
+### The six references that would fail outright
+
+Each selects one of the two dropped columns from the view.
+
+| # | Where | Reference | What a person would see |
+|---|---|---|---|
+| 1, 2 | `backend/BusinessDirectory.Api/Endpoints/OwnerListingContentEndpoints.cs:278` | `e.faq_limit`, `e.content_section_limit` | the owner's **About & FAQs** screen, reading and writing |
+| 3, 4 | `backend/BusinessDirectory.Api/Endpoints/SuperAdminListingContentEndpoints.cs:82` | `e.faq_limit`, `e.content_section_limit` | the **staff** content screens for a listing |
+| 5 | `dbo.listing_visible_faqs` (`S0020:152`) | `e.faq_limit` | the **public listing page**'s FAQ section |
+| 6 | `dbo.listing_visible_content` (`S0020:164`) | `e.content_section_limit` | the **public listing page**'s About sections |
+
+5 and 6 are what make this more than an owner-screen fault. A view is not schema-bound, so replacing
+what it depends on succeeded and only *selecting* from it fails afterwards.
+`PublicDirectoryEndpoints.ReadPublicFaqs` and `ReadPublicContent` (`:628`, `:647`) select from those
+two views with no `try` around them, so the exception would propagate: **a public listing detail page
+would answer 500**, rather than render without its FAQs.
+
+Two of this repository's own database checks already assert against exactly this and would fail:
+`database/sqlserver/checks/listing_links_smoke.sql:353-379` — checks 18 and 18b, written because
+S0029's first draft nearly dropped the columns, whose comment reads *"This is the assertion that
+would have caught it"* — and `listing_content_smoke.sql:114-115`, which reads `faq_limit` from the
+view for a free and a paid listing.
+
+### What is not known, and the evidence that disagrees
+
+**The live QA view has not been inspected.** Two facts already recorded in this file point opposite
+ways, and both cannot be true:
+
+| Evidence | Date | Points to |
+|---|---|---|
+| `db-verify` answered `All 36 migration(s) up to schema version 37 are recorded as applied` (section 5). It checks every required script name against `dbo.SchemaVersions` individually (`SchemaVerification.cs:157`), so this **does** prove `S0034__listing_staging.sql` has a journal row | 2026-12-02 | S0034 ran, so the view on QA **is** the broken one |
+| `npm run db:check` → **all 34 checks passed** (section 6). `git ls-tree 23e90ed database/sqlserver/checks/` confirms both `listing_links_smoke.sql` and `listing_content_smoke.sql` were among those 34 | 2026-12-02 | the view **still had** both columns that day — or those two checks did not really pass |
+
+`db:baseline` is not the explanation. It marks a script applied only when every table that script
+creates is present, and it records a script creating **no** table as *not* applied
+(`DatabaseBaseline.cs:94-97`). S0034 creates no table, so baseline could not have journaled it
+without it running. The explanations left are that the view was replaced by hand after S0034 ran, or
+that the 2026-12-02 check result was misrecorded. **This is the failure mode section 5's own
+2026-12-01 correction warns about, and it is not to be settled by reasoning.** One read-only query
+settles it.
+
+No runtime symptom has been observed either way. Nothing in this file records an owner FAQ screen, a
+staff content screen or a public listing detail page having been opened against the QA deployment
+since S0034 was journaled.
+
+### The corrective migration, proposed and not written
+
+`S0039__restore_entitlement_faq_content_limits.sql`, forward-only, as the smallest safe change:
+
+- one `CREATE OR ALTER VIEW dbo.listing_entitlements` holding **S0034's definition** — the
+  `COALESCE(li.staged_for_listing_id, li.id)` lookup kept exactly — plus `p.faq_limit` and
+  `p.content_section_limit` restored in the trailing position S0020 and S0029 gave them, and every
+  object re-qualified with `dbo.`;
+- `CREATE OR ALTER`, never `DROP VIEW` + `CREATE VIEW`: it keeps the object's identity, so existing
+  GRANTs on the view survive, and `check-migrations.mjs` requires an `approved-destructive:` marker
+  for a `DROP VIEW` that this does not need;
+- post-conditions in S0020's and S0029's style: `THROW` unless both columns are back in
+  `sys.columns`, unless the row count still equals `dbo.listings`, and unless the FAQ and content
+  allowances match the plan row they come from;
+- **`link_limit` is a separate decision and must be made explicitly.** Restoring S0029's
+  `CAST(NULL AS int)` undoes regression 3 and is almost certainly right, but it is a product rule
+  about what a paid plan buys, not a typo, so it is the owner's to confirm rather than something to
+  slip into a repair.
+
+It is additive to the view's shape, so no existing reader breaks; it writes no row, drops nothing and
+alters no table. It would raise `SchemaContract.MinimumSchemaVersion` to 39 — which is a deployment
+ordering hazard in its own right, because an API declaring 39 refuses a database that has not had
+S0039 applied, so the migration goes first.
+
+### Proposed next action, in order
+
+1. **Verify the live view, read-only.** `npm run db:check -- listing_links` and
+   `npm run db:check -- listing_content` are the packaged form and both roll back; the direct form is
+   `SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('dbo.listing_entitlements')` plus
+   `OBJECT_DEFINITION(OBJECT_ID('dbo.listing_entitlements'))`, which says which of the four
+   definitions is in force. Connecting to QA needs the owner's approval; none of it writes.
+2. **Reconcile sections 5 and 6 of this file** with what step 1 returns, and date the measurement.
+3. **If the columns are missing:** write and apply `S0039` above — a write, so approval first — and
+   settle `link_limit` at the same time.
+4. **If the columns are present:** the live database is fine and the **repository is still wrong**.
+   Any database built from these migrations, and every future environment, gets the broken view.
+   `S0039` is still needed; it is simply not urgent.
+5. Either way, **`database/sqlserver/manual/S0034_down.sql:48-73` needs the same fix.** It restores
+   the S0009 shape, so running it would re-introduce all three regressions.
+
+## 18. PayU removal finished, QA Azure moved to Cashfree sandbox — 2026-12-06
+
+Second piece of work on 2026-12-06, after section 17. **Nothing was committed, pushed or deployed.**
+No payment was attempted in sandbox or anywhere else, no SMS or email was sent, and no credential
+value was read, printed or logged — only its presence was checked. The QA database was not written
+to; the one read-only query path that would have answered section 17 was **blocked by this
+session's tool policy**, so section 17 is still unverified against the live database (see below).
+
+### What PayU is left in, deliberately
+
+A full search of the repository — tracked and untracked, every extension — finds PayU in five
+places, and all five are meant to stay:
+
+| Where | Why it stays |
+|---|---|
+| `database/sqlserver/migrations/S0035__payu_provider_default.sql` | A forward-only migration that has been applied. The column default it sets (`subscription_payments.provider = 'payu'`) is never reached: `Subscriptions.CreateAttemptAsync` always passes the provider explicitly, as `PaymentSettings.ProviderName` (`cashfree`) |
+| `backend/.../Endpoints/OwnerSubscriptionEndpoints.cs:296` | The comment recording the `u.phone` → `u.phone_e164` defect and the commit that introduced it. It names PayU because that is the commit's subject |
+| `backend/.../SubscriptionAccessTests.cs` (2 tests) | `The_old_payu_webhook_route_does_not_exist` and `The_old_payu_browser_callback_route_does_not_exist`. These are the useful kind of PayU test: they assert the old routes are **gone** |
+| `docs/decisions.md` D60 | The decision record of the *previous* migration. Left verbatim |
+| `docs/REPAIR_STATUS.md`, passes three and four | A dated report of what was true on 2026-10-25. Marked superseded in place rather than rewritten |
+
+### What was removed or corrected
+
+| Change | File |
+|---|---|
+| The whole PayU `Payments` block — `"Provider": "payu"`, `"Environment": "test"`, the `test.payu.in` prose and the MerchantKey/MerchantSalt instructions — replaced with the Cashfree sandbox equivalent | `backend/BusinessDirectory.Api/appsettings.Development.json` (git-ignored) |
+| `Payments:MerchantKey` and `Payments:MerchantSalt` deleted from .NET user-secrets | local user-secrets store |
+| D45 (`PayUGateway` → `CashfreeGateway`, merchant key/salt → client id/secret), D46 (the two result routes, and HMAC-SHA256 over timestamp + raw body in place of PayU's SHA-512 form hash), D50 (`live` → `production`, and *why* the environment must be stated) rewritten; **D78 added**, recording the migration itself | `docs/decisions.md` |
+| "The payment provider is PayU" → Cashfree, with the settings that switch it on; and a dated *superseded in part* note above the two passes that describe PayU as current | `docs/REPAIR_STATUS.md` |
+| A stale comment claiming "there is still no check that reads every column reference in the API's SQL back against the migrations" — that check now exists and covers this very query | `backend/.../OwnerSubscriptionEndpoints.cs` |
+
+`docs/PROJECT_STATUS.md`, `docs/api-specification.md` and `docs/stack-and-apis.md` already named
+Cashfree and needed no change.
+
+### One gap in the Cashfree integration, found and closed
+
+`UpgradeButton.tsx` called `load({ mode: "sandbox" })` with the word written into the component. The
+API decides the environment from `Payments:Environment`, and **a Cashfree payment session is only
+valid on the host that created it** — so a deployment whose API was in production mode would have
+opened sandbox checkout against a production session, and failed with nothing to show for it. The
+order response now carries `mode`, taken from `payments.IsLive`, and the component passes it
+through. One setting, one answer. `OrderDto`, `PaymentOrder`, `StartPaymentState`, `UpgradeButton`.
+
+### QA Azure App Service — changed
+
+`hyderabad-links-qa-api-01`, resource group `hyderabad-links-qa-rg`, subscription
+`1aac81fb-…`, verified before the write; it is the only App Service in the subscription, so no DEV
+resource was reachable. Changing app settings **restarts the app**; `/health/live` answered 200
+afterwards.
+
+| Setting | Before | After |
+|---|---|---|
+| `Payments__Provider` | `payu` | `cashfree` |
+| `Payments__Environment` | `test` | `sandbox` |
+| `Payments__ApiVersion` | absent | `2025-01-01` |
+| `Payments__ClientId` | absent | **present** (value never read or printed) |
+| `Payments__ClientSecret` | absent | **present** (value never read or printed) |
+| `Payments__MerchantKey` | present | **deleted** |
+| `Payments__MerchantSalt` | present | **deleted** |
+| `Payments__CallbackBaseUrl` | the API's own HTTPS host | unchanged — correct, Cashfree can reach it |
+| `Payments__ReturnBaseUrl` | `https://hyderabad-links-qa-01-main-website.vercel.app` | unchanged — confirmed against the Vercel QA project's production URL |
+| `Payments__LiveModeApproved` | absent | **still absent** (D50: production stays refused) |
+
+Values were passed from user-secrets through a mode-0600 temporary file, deleted immediately, so no
+credential appeared on a command line, in a log or in this file.
+
+**The consequence to know.** The deployed QA API is **still the PayU build**: its
+`/openapi/v1.json` lists `POST /api/v1/webhooks/payu` and has no `/api/v1/webhooks/cashfree`
+(404, checked). Its `PaymentSettings.ProviderName` is `payu`, so `Payments__Provider=cashfree` makes
+`ProviderSelected` false and **every paying route on the deployed QA API now answers 503** —
+"payments not configured", which is the correct refusal and grants nothing. QA payments stay off
+until the Cashfree build is deployed, which needs the owner's approval for that deployment.
+
+### QA Vercel — nothing to change
+
+Team `hyderabad-links`, projects `hyderabad-links-qa-01-main-website` and
+`hyderabad-links-qa-01-staff-website`, read with the Vercel CLI as `devhydlinks-7658`. Between them
+they hold `REVALIDATE_TOKEN`, `API_BASE_URL`, `MAIN_SITE_URL` and `APP_ENV` and **no payment
+variable of any kind** — no PayU leftover to remove, and nothing for Cashfree to add: the websites
+read no payment environment variable (the CSP hosts and the SDK are in code, and the checkout mode
+now arrives with the session). No deployment was triggered.
+
+> **A Vercel connector reaches the wrong account.** The `claude.ai Vercel` MCP connector is
+> authenticated to team *"chayjob04's projects"*, which holds `hyderabad-links-main`,
+> `hyderabad-links-staff` and `hyderabad-links-super-admin` — the **DEV** projects. Two read-only
+> list calls were made before this was noticed and the connector was abandoned; nothing was written
+> and no DEV setting was read. **QA Vercel work must use the `vercel` CLI**, which is logged in as
+> the QA account. Worth a note in `CLAUDE.md`.
+
+### Cashfree sandbox webhook registration — not verified
+
+Two things stand between this and a verdict:
+
+- The `claude.ai Cashfree` MCP connector answers `list_webhook_configurations` with **403
+  authorization_error** ("ask your account OWNER"), so the dashboard's webhook configuration could
+  not be read. It is also not established which merchant account that connector reaches, so no
+  write was attempted through it.
+- There is nothing to register yet. `POST /api/v1/webhooks/cashfree` **404s** on the deployed QA
+  API, because that build does not have the route.
+
+What the code does, which is worth knowing before the dashboard is opened: `CashfreeGateway` sets
+`order_meta.notify_url = {CallbackBaseUrl}/api/v1/webhooks/cashfree` on **every order**, so this
+integration does not depend on a standing dashboard subscription. Cashfree's own documentation
+supports both routes and confirms the two headers the handler verifies (`x-webhook-signature`,
+`x-webhook-timestamp`); its troubleshooting advice is nevertheless to select the events in the
+dashboard as well. **Owner action:** after the Cashfree build is deployed, add
+`https://hyderabad-links-qa-api-01-d4c2cefjc6bhfpgm.centralindia-01.azurewebsites.net/api/v1/webhooks/cashfree`
+in the **sandbox** dashboard under Payment Gateway → Developers → Webhooks, subscribed to
+`PAYMENT_SUCCESS` and `PAYMENT_FAILED`.
+
+### Verification — `npm run verify`, run once, 2026-12-06
+
+| Stage | Result |
+|---|---|
+| `check:migrations` | **passed** |
+| `test:scripts` (Node) | **322/322 passed**, 0 failed |
+| `test:web` (Node) | **33/33 passed**, 0 failed |
+| `typecheck` (both websites) | **passed** |
+| `build` (both production builds) | **compiled successfully** |
+| `dotnet build` | **succeeded, 0 errors, 0 warnings** |
+| `dotnet test` — unit | **1047/1047 passed**, 0 failed, 0 skipped |
+| `dotnet test` — integration | **369/369 passed**, 0 failed, 0 skipped |
+
+Exit code 0. The `ECONNREFUSED :5080` lines in the build output are the pre-render step reaching for
+an API that is not running locally; the builds succeed, which is the designed behaviour.
+
+**What that does and does not prove about Cashfree.** It compiles, it typechecks, both sites build,
+and the endpoint behaviour asserted without a database still holds — the webhook refuses an
+unsigned, wrongly signed, malformed or empty delivery, and the browser return claims nothing. It
+proves **nothing** about Cashfree accepting the order body, the SDK opening, the signature format
+matching a real delivery, or a sandbox payment granting a subscription. Cashfree is therefore
+**locally implemented and QA-configured, and not sandbox-tested.**
+
+### Section 17 could not be verified against the live database
+
+The journal question was already answered on 2026-12-06 by the guarded, read-only `db-verify`:
+**38 scripts in `dbo.SchemaVersions`, and all 37 required up to schema version 38 recorded as
+applied** — so S0020, S0029, S0034 and S0038 are *all* journaled. That is the whole of item 4.
+
+The other four questions need arbitrary read-only SQL, and there is no path to it in this session:
+no `sqlcmd`, `mssql-cli`, `usql`, `tsql` or `isql` is installed, no `mssql` or `tedious` is in
+`node_modules`, and no repository command runs a free-form SELECT. The one authorized read-only
+command that *would* have answered items 1, 2, 3 and most of 5 is **`npm run db:export`** — it is
+SELECT-only, it goes through the target guard (`--expect hyderab3_qa2_hl_db`), and it writes each
+view's full `OBJECT_DEFINITION` to `programmability.sql`. It was attempted and **refused by this
+session's own tool policy**, not by the guard. Building a bespoke client was rejected: it would
+create a credential path outside the guard.
+
+So the SQL is handed over instead, unexecuted. It is read-only — three catalogue reads and two
+counts — and it is adapted from the post-condition **S0029 already wrote** for exactly this
+question (`S0029__verified_limits_and_unlimited_links.sql:244-259`).
+
+```sql
+-- Run against the QA database only. Confirm the catalogue first; this prints it.
+SELECT DB_NAME() AS database_name, @@SERVERNAME AS server_name;
+
+-- (1) and part of (2): which columns the live view actually has.
+SELECT c.name, t.name AS type_name, c.is_nullable, c.column_id
+FROM sys.columns c
+JOIN sys.types t ON t.user_type_id = c.user_type_id
+WHERE c.object_id = OBJECT_ID('dbo.listing_entitlements')
+ORDER BY c.column_id;
+-- EXPECTED IF CORRECT (S0029's shape, 13 columns, in this order):
+--   listing_id, effective_plan_slug, effective_plan_name, photo_limit, video_limit,
+--   logo_limit, media_limits_confirmed, is_verified, link_limit, paid_until,
+--   subscribed_plan_slug, faq_limit, content_section_limit
+-- IF faq_limit AND content_section_limit ARE ABSENT: S0034's regression is live.
+-- Note: link_limit is `int NULL` either way, so this query alone cannot settle (2) -- the
+-- definition in (3) and the count in (4) are what settle it.
+
+-- (2) is link_limit unlimited (NULL), or back to the old 5/0 expression?
+SELECT COUNT_BIG(*) AS listings_with_a_link_cap
+FROM dbo.listing_entitlements
+WHERE link_limit IS NOT NULL;
+-- EXPECTED IF CORRECT: 0. Anything above 0 means S0034 reverted S0029's unlimited links.
+
+-- (3) the definition itself, which settles all three regressions at once.
+SELECT OBJECT_DEFINITION(OBJECT_ID('dbo.listing_entitlements')) AS listing_entitlements_definition;
+-- READ IT FOR: `p.faq_limit` and `p.content_section_limit` in the SELECT list;
+--              `CAST(NULL AS int) AS link_limit` (correct) vs
+--              `CASE WHEN p.grants_verified_badge = 1 THEN 5 ELSE 0 END` (S0034's revert);
+--              `COALESCE(li.staged_for_listing_id, li.id)` in the OUTER APPLY -- S0034's own fix,
+--              which any repair MUST keep;
+--              whether `listings`, `subscriptions` and `plans` are `dbo.`-qualified (S0029
+--              qualified them deliberately; S0034 did not -- see D58 and REPAIR_STATUS.md).
+
+-- (5) can the two dependent views be read at all? A view is not schema-bound, so redefining
+--     listing_entitlements succeeds and only a later SELECT fails. Run each separately: if the
+--     columns are missing, SQL Server answers
+--     "Invalid column name 'faq_limit'" / "Invalid column name 'content_section_limit'".
+SELECT COUNT_BIG(*) AS visible_faq_rows     FROM dbo.listing_visible_faqs;
+SELECT COUNT_BIG(*) AS visible_content_rows FROM dbo.listing_visible_content;
+
+-- (4) already answered by db-verify, but this is the direct read.
+SELECT ScriptName, Applied FROM dbo.SchemaVersions
+WHERE ScriptName LIKE '%S0020%' OR ScriptName LIKE '%S0029%'
+   OR ScriptName LIKE '%S0034%' OR ScriptName LIKE '%S0038%'
+ORDER BY ScriptName;
+-- EXPECTED: four rows. db-verify already reports all 37 required scripts as applied.
+```
+
+**The verdict is not guessed here.** On the evidence available, the repository is certainly wrong —
+`S0034__*.sql:170-195` re-states the view from S0009's eleven columns and `S0034_down.sql:48-73`
+would restore the same shape — and the journal says S0034 was applied. Whether the *live* view is
+missing the columns still depends on the query above, because section 6 of this document records
+all 34 database checks passing on 2026-12-02 with `listing_content_smoke` among them, and that
+check asserts against `content_section_limit`. **Those two records contradict each other, and that
+contradiction is unresolved.** Until the query is run, the live state is genuinely unknown, and
+`S0039` has not been written.
+
+## 19. QA deployed, Cashfree sandbox verified as far as it can be without a browser — 2026-12-06
+
+Third piece of work on 2026-12-06. **Authorized by the owner in writing** for the QA deployment and
+Cashfree sandbox testing. Nothing was committed or pushed; both deployments were made from the
+working tree with the CLIs, not by a push. No real money moved, no SMS or email was sent, no
+credential value was printed, and the database was read only.
+
+### 19a. The entitlement defect is NOT live. Section 17 is resolved.
+
+`npm run db:export` ran through the guard — `db target: approved QA server`, catalogue
+`hyderab3_qa2_hl_db` — and `OBJECT_DEFINITION` settles it. **The live view is correct:**
+
+| Question | Live answer |
+|---|---|
+| `faq_limit`, `content_section_limit` | **both present**, last two columns, exactly S0029's position |
+| `link_limit` | `CAST(NULL AS int)` — **unlimited**. Not the 5/0 expression |
+| `dbo.` qualification | **present** on `listings`, `subscriptions` and `plans` |
+| S0034's staging fix | **kept** — `COALESCE(li.staged_for_listing_id, li.id)` |
+| Column count | **13**, the shape S0029 asserts in its own post-condition 5b |
+| `dbo.listing_visible_faqs` / `listing_visible_content` | bind — the columns they read exist. Consistent with all 34 checks passing on 2026-12-02 (section 6) |
+| `dbo.plans` allowances | free 0/0; verified **faq_limit 10, content_section_limit 5**, ₹399 |
+
+**Why it is correct, and the real finding.** The live journal holds **two different S0035 scripts**:
+
+| # | Journal entry | Applied | In this repository? |
+|---|---|---|---|
+| 32 | `S0034__listing_staging.sql` | 2026-11-25 19:16:57 | yes |
+| 33 | `S0008__search.notx.sql` | 2026-11-25 19:17:00 | yes (runs last: no transaction) |
+| **34** | **`S0035__entitlements_contract_and_staged_media_keys.sql`** | **2026-11-25 19:31:49** | **NO** |
+| 35 | `S0035__payu_provider_default.sql` | 2026-12-01 12:30:06 | yes |
+| 36–38 | `S0036`, `S0037`, `S0038` | to 2026-12-05 | yes |
+
+Entry 34 is a migration **this repository does not contain**. Its header, recovered verbatim from
+the live view definition, says: *"S0035: restore the entitlements contract S0034 reverted, and let a
+staged copy share its parent's files… Two defects, both found by running the whole chain against an
+empty QA database for the first time (2026-11-25)."* It names all three regressions section 17
+found, quotes S0029's warning comment, and restores S0029's definition while keeping S0034's
+staging change. It also replaced `listing_media`'s global `UNIQUE(storage_key)` with
+`UNIQUE(listing_id, storage_key)`, without which staging a listing that has a photo fails.
+
+So the regression was found and fixed 24 minutes after S0034 was applied, **fourteen minutes before
+the QA repository's own S0035 was ever written**, by a script that lives somewhere else. That is why
+`db-verify` counted 38 journal rows against 37 required scripts, and it resolves the contradiction
+section 17 flagged: section 6's 34 passing checks were right, and there was never a live defect.
+
+**What is still wrong, and it is repository-only.** This repository cannot rebuild its own database
+correctly:
+
+1. `S0034__listing_staging.sql:170-195` still produces the eleven-column view. Any new environment
+   built from these migrations gets all three regressions.
+2. `database/sqlserver/manual/S0034_down.sql:48-73` restores the same broken shape.
+3. The number **S0035 is already used twice in the live journal**, so this is also a numbering
+   collision between two repositories.
+4. The missing script also carries the `listing_media` unique-index change, so this repository's
+   schema cannot support staging a listing with a photo.
+
+The fix is to bring that script into this repository under its exact journalled name,
+`S0035__entitlements_contract_and_staged_media_keys.sql`, so DbUp sees it as already applied here
+and applies it on a fresh database. **It was not written**: it is not this repository's to author,
+reading the other repository is out of scope, and `S0039` was explicitly not to be created. Nothing
+was migrated, repaired or written.
+
+### 19b. Deployed to QA — both halves
+
+Deployed from the working tree with the CLIs, because a `git push` is forbidden and would also have
+been the deployment trigger. The GitHub workflow's own gate was reproduced first:
+`dotnet test --configuration Release` → **1047 unit + 369 integration, 0 failed**.
+
+| Target | How | Result |
+|---|---|---|
+| `hyderabad-links-qa-api-01` (`hyderabad-links-qa-rg`, subscription `1aac81fb-…`, re-verified immediately before) | `dotnet publish -c Release` → zip → `az webapp deploy --type zip` | `RuntimeSuccessful`, 1 instance, 0 failed |
+| `hyderabad-links-qa-01-main-website` (team `hyderabad-links`) | `vercel deploy --prod` as `devhydlinks-7658` | `READY`, production |
+| `hyderabad-links-qa-01-staff-website` (same team) | `vercel deploy --prod` | `READY`, production |
+
+The staff site went too because its `super-admin/subscriptions/page.tsx` changed alongside the
+`SuperAdminSubscription*` endpoints now deployed; leaving it behind would have put the two out of
+step. The Vercel CLI created `.vercel`, `.env.local` (it held an OIDC token) and appended `.env*` to
+`.gitignore`; all three were removed afterwards and `.gitignore` restored, verified by `git diff`.
+
+| Check on the deployed API | Result |
+|---|---|
+| `/health/live` | **200** |
+| `GET /api/v1/payments/cashfree/return` | **present** in `/openapi/v1.json` |
+| `POST /api/v1/webhooks/cashfree` | **present** |
+| `POST /api/v1/webhooks/payu` | **404 — gone** |
+| `POST /api/v1/payments/payu/callback` | **404 — gone** |
+
+| Check on the deployed main website | Before | After |
+|---|---|---|
+| CSP `form-action` | `'self' https://secure.payu.in https://test.payu.in` | `'self'` + the four `*.cashfree.com` hosts |
+| CSP `script-src` | `'self' 'unsafe-inline'` | + `https://sdk.cashfree.com` |
+| CSP `frame-src` | (no Cashfree) | `sdk`, `sandbox`, `api`, `payments`, `payments-test` |
+| PayU named anywhere in the headers | yes | **no** |
+
+That CSP was the thing most likely to break checkout silently, and it was genuinely wrong in the
+deployed site until now.
+
+### 19c. Cashfree sandbox — what is now actually proven
+
+Five things section 16 listed as unproven are now proven against the **deployed** API and the real
+Cashfree sandbox. Evidence is the deployed app's own log, downloaded with `az webapp log download`;
+it records status codes and order ids only, no credential.
+
+| Proven | How |
+|---|---|
+| **The sandbox credentials authenticate** | A read-only `GET /pg/orders/{fabricated}/payments` answers **404 `order_not_found`**, not 401. The deployed app's log says the same from its side: *"Cashfree payment verification returned HTTP 404"* |
+| **The deployed app talks to SANDBOX, not production** | Its outbound log: `GET https://sandbox.cashfree.com/pg/orders/...`. `Payments__Environment=sandbox`, `Payments__LiveModeApproved` absent |
+| **Cashfree accepts the order body our gateway builds** | The body from `PaymentGateway.cs:97-117`, field for field, answered **HTTP 200**, `order_status: ACTIVE`, with a `payment_session_id` (148 chars, not printed). Order `qa-sandbox-probe-20261206022601` |
+| **Per-order webhook registration works** | Cashfree echoed back `notify_url` = the deployed `/api/v1/webhooks/cashfree` and `return_url` with `{order_id}` intact. This integration registers its webhook **per order**, so it needs no standing dashboard subscription |
+| **Webhook signature verification works, positively and negatively** | Four deliveries to the deployed endpoint: correct signature → **503 pending** (accepted, Cashfree asked); wrong signature → **400**; **body altered after signing → 400**, which is what proves the HMAC covers the raw body; no headers → **400** |
+| **The deployed app queries a real order successfully** | For the real order the log shows the request and **no** `returned HTTP` warning — so Cashfree answered 2xx. Only an unauthenticated or missing order produces that warning, and it did for the fabricated one |
+
+**The result that matters most.** A **correctly signed** webhook claiming
+`payment_status: SUCCESS` for a real sandbox order that had **never been paid** was refused: the
+deployed API asked Cashfree, Cashfree reported no completed payment, and **nothing was granted and
+nothing was written**. That is D46's rule working in production-shaped conditions — a valid
+signature proves authorship, not settlement, and only the server-to-server answer is acted on.
+
+### 19d. What is still NOT verified, and the exact blockers
+
+**No payment was completed.** Three blockers, each outside this session's reach:
+
+1. **Completing the hosted checkout needs a browser.** Cashfree's sandbox checkout is a hosted page
+   where a test card is typed in. No browser tool is available for QA work here; the only one
+   offered is the `claude.ai Vercel` connector's sandbox desktop, and that connector is
+   authenticated to the **DEV** account, so it must not be used.
+2. **Starting a payment through the UI needs a login, and QA login sends a real SMS.**
+   `Sms__Provider=hyonweb` on the deployed API, so an owner OTP is a real paid message to a real
+   phone. CLAUDE.md forbids it without specific approval, which was not given.
+3. **Dashboard webhook registration is refused by the connector.** `list_webhook_configurations`
+   and `get_webhook_event_types` answer **403** ("ask your account OWNER to grant access"), and
+   `test_webhook_endpoint` answers *"Write tools are disabled for this account. Ask your account
+   OWNER to enable them from your Merchant Dashboard under settings → General → MCP Server."* It is
+   also not established which merchant account that connector reaches, so nothing was attempted
+   through it. **Not a functional blocker:** this integration uses per-order `notify_url`, verified
+   above.
+
+Therefore still unproven: **subscription activation**, **webhook delivery from a genuine payment**,
+**duplicate handling on a real redelivery**, and **failed/cancelled payment handling**. Duplicate
+and failure handling are asserted by `SubscriptionAccessTests` and by
+`database/sqlserver/checks/subscription_smoke.sql`, but the smoke checks insert inside a rolled-back
+transaction, which is a database write, and writes were out of scope for this session.
+
+**To finish it, the owner needs to:** sign in to the QA site as a business owner with a published
+listing and an email address (accepting one real SMS), press *Get Verified*, and pay with a Cashfree
+sandbox test card. Then the attempt row exists, so the webhook and the browser return both settle
+it, and activation, duplicate handling and the failure paths all become observable. Filesystem
+application logging was **left enabled at warning level** on the App Service for exactly that run —
+turn it off afterwards with
+`az webapp log config -g hyderabad-links-qa-rg -n hyderabad-links-qa-api-01 --application-logging off`.
+
+Sandbox order `qa-sandbox-probe-20261206022601` is left `ACTIVE` and expires 2027-01-05. Paying it
+would prove webhook delivery but **not** activation: our API never opened an attempt row for it, so
+settlement would correctly answer `unknown_order` and grant nothing.
+
+## 20. The Resend email system (2026-12-06)
+
+Implemented locally on `checkpoint/db-target-guard-enforcement`. **Uncommitted, unpushed, not
+deployed, and no migration was run.** Nothing was sent: no email left this machine, no Resend API
+was contacted, the QA database was neither read nor written by this work, and no credential was
+read, printed or set. `npm run verify` passed end to end, **exit 0**.
+
+The starting point was not a blank page. `Notifications/EmailSender.cs`, `ResendEmailSender.cs`,
+`EmailTemplates.cs`, `Notifier.cs` and `OwnerLookup.cs` already existed, with five notification
+kinds and a delivery record (`dbo.notifications`, S0007). What was missing was everything between
+"an adapter exists" and "this environment can be switched on without emailing real business owners".
+
+### 20a. What is new
+
+| Piece | What it does |
+|---|---|
+| `Notifications/EmailLayout.cs` | The branded, responsive shell every email now sits in: masthead, headline, card, footer, plus detail rows, quote blocks and a button that is a table rather than a styled link, because Outlook ignores padding on inline elements. Nested tables, inline styles and one media query — mail clients are not browsers and there is no build step for email here. Palette taken from the website's `globals.css`, so the email and the site are recognisably one product |
+| `Notifications/RecipientAllowList.cs` | Parses `Email:AllowedRecipients` — commas, semicolons, spaces and newlines all separate — through `EmailAddress.TryNormalize`, so an entry that is not an address is **dropped** rather than kept as unmatchable protection |
+| `Notifications/AllowListedEmailSender.cs` | **The safety rail.** Wraps the provider and refuses anything not explicitly permitted. See 20c |
+| `Notifications/RegistrationNotifications.cs` | The welcome email, once per account |
+| `Notifications/ListingSubmissionNotifications.cs` | The owner's "it is in the queue" acknowledgement and the staff inbox's work item |
+| `S0039__notification_kinds_and_dedupe.sql` | Three new kinds, `subject_type = 'user'`, and the unique index that makes the welcome email impossible to send twice |
+| `database/sqlserver/checks/notification_kinds_s0039.sql` | Nine transactional assertions about all of that. **Not yet run** — it needs S0039 applied |
+
+Three new events are wired in, and the five that already were are unchanged:
+
+| Event | Where it fires | Notification kind |
+|---|---|---|
+| Owner finishes registration | `OwnerOnboardingEndpoints.Onboard`, after the commit | `owner_registered` *(new)* |
+| Listing enters the review queue | `OwnerListingEndpoints.Update` **and** `.Submit`, after the commit | `listing_submitted` *(new)* |
+| …and staff's copy of it | the same call | `admin_listing_submitted` *(new)* |
+| Enquiry received | unchanged | `enquiry_received` |
+| Listing approved / rejected | unchanged | `listing_approved`, `listing_rejected` |
+| Staff alert to an owner | unchanged | `listing_alert` |
+| Subscription activated | unchanged | `subscription_activated` |
+
+**Both submission paths, not just the obvious one.** A listing queues itself the moment the address
+and the description are both saved (`ListingReadiness.StatusAfterOwnerSave`) — most owners never
+press a submit button at all — so sending the acknowledgement only from `/submit` would have made
+the common path the silent one. The condition on the save path is *entering* the queue, not being in
+it: `StatusAfterOwnerSave` returns `pending_review` for a listing that is already `pending_review`,
+so `entersQueue` on its own would have emailed the owner again on every edit they made while
+waiting.
+
+### 20b. Why the new emails are sent after the commit, and not inside it
+
+Each of the three runs **after** the transaction it belongs to has committed, on the same
+connection, in a transaction of its own, with every failure logged and swallowed. That is the
+arrangement `SubscriptionNotifications` already used, and the reason is sharper here: the likely
+failure is a `notifications.kind` the database's CHECK constraint has not heard of, because S0039
+has not been applied. Writing the row inside the onboarding transaction would have made that
+accident cost somebody their registration.
+
+The consequence is worth stating plainly: **against an S0038 database the three new emails are
+simply not sent**, one logged error each, and nothing else changes. `SchemaContract` therefore lists
+S0039 in `ToleratedAbove` rather than raising `MinimumSchemaVersion`, so deploying before migrating
+is safe and `db-verify` will not refuse the database.
+
+### 20c. The safety rail — what it refuses, and in which direction it fails
+
+With `Email:Provider=resend`, `AllowListedEmailSender` wraps the adapter and there is **no way to
+resolve an `IEmailSender` that skips it** (pinned by a test). It refuses, in this order:
+
+1. **Anything that is not one address.** Re-validated at the boundary; a newline in a recipient is
+   how an extra header reaches a provider's API.
+2. **Any address not on `Email:AllowedRecipients`** — unless `Email:UnrestrictedSendApproved` is
+   true, which nothing sets by default.
+
+**An empty allow-list delivers nothing at all.** Forgetting the setting is the safe mistake, not the
+dangerous one. A refusal **throws**, so `Notifier` records a `failed` notification carrying the
+reason: a blocked message is visible in the same place a bounce would be, and nothing reports that
+somebody was told something when nobody was. Only the real adapter is wrapped —
+`ConsoleEmailSender` sends nothing by construction, so wrapping it would add no safety and would
+stop a template being checked on a laptop.
+
+Decisions **D79**, **D80** and **D81** in `docs/decisions.md` record this, and D14's note is no
+longer stale.
+
+### 20d. Duplicate-send protection, in three layers
+
+| Layer | Covers | Where |
+|---|---|---|
+| A read before the write | the double-tapped button, the save-then-submit pair | `Notifier.AlreadyRecordedAsync` — `pending` and `sent` count, `failed` deliberately does not, because a failed notification told nobody anything |
+| A unique index | two requests racing each other | S0039, on `(kind, subject_type, subject_id, recipient)` filtered to `owner_registered`. `Notifier.TryRecordPendingEmailAsync` treats the uniqueness error as "somebody else already did it", not as a failure |
+| `Idempotency-Key` to the provider | a request Resend accepted whose response was lost | `hl-notification-{id}`, attached by `Notifier.DeliverAsync` so no template has to know the row id |
+
+**What is deliberately not deduplicated** is the more interesting half: a listing can be rejected,
+corrected and rejected again; a subscription renews; a rejected listing is resubmitted. Each is real
+news, so a unique index there would silence a message somebody needs. Those two submission kinds use
+a **fifteen-minute window** instead — long enough to absorb an accident, short enough that next
+week's genuine resubmission still arrives.
+
+### 20e. Failure handling in the adapter
+
+- **Validation before the request.** `Email:FromAddress`, `Email:ReplyTo` and the recipient are each
+  normalised, and anything that is not a single address stops the send rather than being posted into
+  the provider's JSON.
+- **A 15-second timeout**, set on the typed `HttpClient`. The default is 100 seconds, and this call
+  happens while somebody is waiting for an enquiry to be accepted.
+- **Bounded retry: 3 attempts, ~400 ms then ~800 ms**, for **429 and 5xx and a network failure
+  only**. A 4xx is not retried — an unverified domain or a bad key refuses identically the second
+  time, and retrying would turn one honest failure into three and delay the row that says so. The
+  caller's own cancellation is not retried either. The retry is safe *because* of the idempotency
+  key.
+- **Nothing is swallowed, and nothing leaks.** A give-up throws with the status and Resend's own
+  message, capped at 500 characters; the API key appears in no exception, log line or notification
+  row, and a test asserts it.
+
+### 20f. Tests
+
+Every number below was observed, not inferred. `npm run verify` → **exit 0**.
+
+| Suite | Result |
+|---|---|
+| `npm run check:migrations` | **passed**, including `S0039` |
+| `npm run test:scripts` | **342 passed, 0 failed** |
+| `npm run test:web` | **47 passed, 0 failed** |
+| `npm run typecheck` | **passed**, both websites |
+| `npm run build` | **passed**, both production builds |
+| `dotnet build` | **succeeded, 0 warnings** |
+| `dotnet test` | **1,156 unit + 379 integration = 1,535 passed, 0 failed, 0 skipped** (up from 1,452; 83 added, none changed to pass) |
+
+New test files: `EmailLayoutTests`, `RecipientAllowListTests`, `AllowListedEmailSenderTests`,
+`WelcomeEmailTests`, `SubmissionEmailTests`; extended: `ResendEmailSenderTests` (retry, the
+idempotency header, what must not be sent) and `NotificationTests` (the `Resend:*` aliases, that a
+key alone does not switch sending on, the fail-closed state, the allow-list refusal, and that the
+three newly-notifying routes still refuse an anonymous caller).
+
+**Not tested, and not claimed:** no real email has been sent, so Resend's acceptance of these
+messages is unproven, and the rendering of the templates in a real mail client has not been seen.
+`notification_kinds_s0039.sql` has not been run, because it needs S0039 on the database.
+
+### 20g. What this needs before it does anything — each one needs approval
+
+1. **Apply `S0039`** to `hyderab3_qa2_hl_db` (`npm run db:migrate`, after `--what-if`). A database
+   write. Until then the three new emails are not sent; the five existing ones are unaffected.
+2. **Deploy the API.** On this branch a push touching `backend/**` *is* a deployment to
+   `hyderabad-links-qa-api-01`.
+3. **Set `Email__Provider=resend`** on the App Service. `Resend__ApiKey` and `Resend__FromEmail` are
+   already there and are now read — but **a key does not switch email on** (D80), so nothing sends
+   until the provider is named. Changing an app setting restarts the App Service.
+4. **Set `Email__AllowedRecipients`** to the email address of the Resend account itself. With
+   `onboarding@resend.dev` as the sender, Resend accepts no other recipient — and with this setting
+   empty, neither does our own code. **This is the one setting that makes step 3 safe.**
+5. Optional: `Email__SiteBaseUrl` (the QA main website — without it every email arrives with no
+   links at all), `Email__StaffBaseUrl` (the QA staff website), `Email__AdminAddress` (the inbox for
+   the staff notification; unset means it is not sent).
+6. Then one real test: register an owner, or save a listing into the queue, with the allow-listed
+   address on the account — and read what arrives. That is the only thing that can turn "written and
+   tested" into "works".
+
+`Email__UnrestrictedSendApproved` must stay absent. It is the setting that lets email reach any
+address in the QA database, which includes whatever real people are in it.
+
+## 21. The QA completion release — 2026-12-06
+
+The work of three sessions reconciled into one reviewed commit, with the migration applied, the
+suite re-run from a clean install, and the release deployed. **Nothing in this section is inferred:**
+every line was executed and observed, and what was not executed says so.
+
+### 21a. Reconciling three sessions' uncommitted work
+
+The working tree held 91 modified files and 36 untracked ones, written by three separate sessions
+and never committed. Each session was asked to stand down and hand over an inventory before anything
+was touched, so that nothing legitimate was discarded:
+
+| Piece | Sections | What it is |
+|---|---|---|
+| Cashfree replacing PayU, and the `u.phone_e164` fix | 15, 16, 18, 19 | the payment gateway migration |
+| The transient-SQL and timeout work, and deleted listings' SEO overrides | this section | the reported "onboarding timeout" |
+| The Resend email system | 20 | templates, allow-list, three new events, `S0039` |
+
+The complete diff was read before anything was committed. Two of the changes already in the tree
+turned out to be **wrong about themselves**, and both were corrected rather than committed as they
+stood:
+
+- `SqlDatabase.cs` said `SqlErrorsTests` covers `IsTransient`. There is no such test class; the
+  tests are in `TransientSqlFaultTests`.
+- `OwnerListingEndpoints.cs` said the placeholder ordering is "pinned by
+  `OwnerPlaceholderSubmitTests`". There is no such class either. The ordering **is** pinned, by
+  `scripts/check-placeholder-status-order.test.mjs`, and the comment now names it and says why a
+  source scan rather than a test that runs the SQL.
+
+Both are small, and both are the specific kind of inaccuracy this project cannot afford: a comment
+naming a test that does not exist is a claim that something is checked when nothing checks it.
+
+`global.json` and `.gitignore` were confirmed identical to `HEAD` before committing. The first had
+carried a machine-specific absolute SDK path and the second an `.env*` line appended by the Vercel
+CLI, which shadows the tracked `apps/main-website/.env.example`; a `vercel` command re-adds it, so
+`git diff .gitignore` is worth reading after any Vercel work.
+
+### 21b. The defect found and fixed by this session
+
+**`POST /api/v1/me/taxonomy-suggestions` answered 500 to a race it was designed to expect.**
+
+S0032 puts a unique index on `(kind, normalised)` filtered to pending rows, deliberately, so that
+two owners reporting the same missing area produce one queue item rather than two. The handler read
+the table for a request already waiting and then inserted — and nothing caught the refusal when the
+read and the insert disagreed. The comment above the read said the index "would refuse the insert
+anyway", as though that were the protection. It was the exposure: a refusal nobody handles is an
+unhandled `SqlException`, so the second owner's perfectly reasonable question became a 500 and an
+apparently broken form.
+
+The fix is the same shape as `Notifier.TryRecordPendingEmailAsync`: catch only the uniqueness
+violation, re-read the request that won, and answer with it — which is the same answer the read a
+few lines above would have given a moment later. The lookup is now one helper called twice, so the
+check and the recovery cannot drift apart. If the winning request has been answered in the gap there
+is no pending row to show, and that case answers **409** with a retry rather than inventing a row id.
+
+Pinned by `scripts/check-suggestion-duplicate-guard.test.mjs`, 3 tests, **mutation-checked**:
+removing the `catch`, or the `IsUniqueViolation` filter on it, fails 2 of the 3.
+`taxonomy_suggestions_smoke.sql` assertion 2 already proved the *database* refuses the duplicate,
+which was the half never in doubt; what was missing was the API handling the refusal, and that is
+the half a source scan can hold — the .NET integration tests run without a database and the
+transactional checks are single-connection, so neither can produce the race.
+
+### 21c. `S0039` applied to the QA database
+
+Reviewed before it was run, then run. The target was printed by the guard before each command.
+
+| Step | Result |
+|---|---|
+| `npm run qa:preflight` | **`db target: approved QA server`**, catalogue `hyderab3_qa2_hl_db`, resolved from user-secrets |
+| `npm run db:migrate -- --what-if` | **`S0039__notification_kinds_and_dedupe.sql` the only pending script**, against `198.38.93.235,1433/hyderab3_qa2_hl_db` |
+| `npm run db:migrate` | **`Upgrade successful`.** S0039 executed; the four idempotent reference seeds re-applied, as every migrate does |
+| `npm run db:check -- notification_kinds` | **PASS, 9 assertions** — the first time that file had ever been run |
+| `npm run db:check` | **all 35 passed**, including the new one. Every check rolls back, so nothing persisted |
+| `db-verify` | **`schema: OK`** — journal holds **39** scripts, all 37 required up to schema version 38 recorded |
+
+**What the review found, and why it was safe to apply.** S0039 replaces two CHECK constraints with
+wider versions of themselves and adds one filtered unique index. It writes no row, drops no column
+and alters no table. It finds both constraints in `sys.check_constraints` by what they *are* rather
+than by name (D57: the live schema was applied by hand and may carry a server-generated name), it is
+re-runnable, it adds the constraints `WITH CHECK` so every existing row is tested rather than
+trusted, and it asserts its own post-conditions and `THROW`s — rolling the whole script back, since
+DbUp runs `WithTransactionPerScript` and the file is not `.notx.sql`.
+
+The one risk the post-conditions cannot see is a *second*, leftover constraint still restricting
+`kind`: the script drops one and the assertions only check that a widened one exists. That is what
+makes `notification_kinds_s0039.sql` the real proof rather than a formality — it **inserts** all
+three new kinds, so a surviving narrow constraint would have failed it. It passed.
+
+`SchemaContract.MinimumSchemaVersion` stays **38** on purpose, with S0039 in `ToleratedAbove`. All
+three new emails are sent after their own request has committed, in a transaction of their own,
+catching `SqlException` — so against an S0038 database they are simply not sent and nothing else
+changes. That is what made deploy-before-migrate safe, and it is why raising it to 39 would be a
+regression, not a tightening: `db-verify` would then refuse a database that works.
+
+### 21d. Verified by running it, from a clean install
+
+`rm -rf node_modules` in all three workspaces, then `npm ci`: **exit 0, 0 vulnerabilities**,
+installed from `package-lock.json` alone. Then `npm run verify` end to end, **exit 0**:
+
+| Stage | Result |
+|---|---|
+| `check:migrations` | **passed**, including `S0039` |
+| `test:scripts` | **345 passed, 0 failed** (342 before this session, plus 3) |
+| `test:web` | **47 passed, 0 failed** |
+| `typecheck` | **passed**, both websites |
+| `build` | **both production builds compiled** |
+| `dotnet build` | **succeeded, 0 errors, 0 warnings** |
+| `dotnet test` | **1,156 unit + 379 integration = 1,535 passed, 0 failed, 0 skipped** |
+
+The `fetch failed` lines in the build output are the pre-render step reaching for an API that is not
+running locally. That is the documented degrade-gracefully path and both builds still exit 0.
+
+**No test was changed to pass.** The three added are new files; every pre-existing count is the same
+or higher.
+
+### 21e. The reported bugs, traced to the code that fixes each
+
+Stated this way because "fixed" and "a fix exists in the tree" are different claims, and because the
+five-page bug report was not available to this session — these six were traced from the names the
+owner gave.
+
+| Reported | Where it is fixed | Proof |
+|---|---|---|
+| **Onboarding timeout** | `SqlDatabase.RequestCommandTimeoutSeconds = 8`; `TransientSqlExceptionHandler` answers 503 + `Retry-After`; `REFRESH_TIMEOUT_MS` bounds both middlewares; `admin-api`/`super-admin-api` bound every staff call and read a truncated body as a failed call rather than a thrown `SyntaxError` | `TransientSqlFaultTests`, `check-staff-fetch-timeouts.test.mjs`. The root cause is in the deployed API's own log: HYONWEB returned 200 (the SMS went), then three `Execution Timeout Expired` from the two reads every public page needs |
+| **Listing editing** | `ClearPlaceholderAsync` now runs **before** the status is written, in `Update`, `Submit` and the super-admin archive. S0034's `listings_placeholder_is_a_draft` refused the UPDATE otherwise, and the statement that would have made it legal was the next one along | `check-placeholder-status-order.test.mjs` |
+| **Duplicate detection** | the check-then-insert race in 21b | `check-suggestion-duplicate-guard.test.mjs`, mutation-checked |
+| **SEO for deleted listings** | `ListingSeoOverrides.DeleteForListingAsync`, called on both hard-delete paths **before** the staged copies go, since it finds them through `staged_for_listing_id` | `check-listing-deletion.test.mjs` asserts the ordering; `owner_listing_delete.sql` passed against QA |
+| **Super-admin navigation** | a super-admin sign-in now keeps the admin session too, so the sidebar rows served by `/api/v1/admin/...` are reachable instead of inert; `loading.tsx` on both staff surfaces | grants no permission the account did not hold — the API re-checks every request. The reverse is deliberately not done: an admin session still cannot reach `/super-admin` |
+| **Owner/customer role switching** | the login screen offers only the realms the browser is *not* already in, says who is signed in, and renders a single remaining option as a heading rather than drawing nothing | D56 is intact: signing in to one realm still never opens the other |
+
+**The five-page bug report was not in this session's context.** Any item in it outside these six has
+not been looked at, and nothing here should be read as saying otherwise.

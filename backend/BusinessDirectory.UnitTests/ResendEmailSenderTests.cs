@@ -19,30 +19,62 @@ public class ResendEmailSenderTests
     private static EmailMessage Message() =>
         new("owner@example.com", "New enquiry for Ravi Kumar Plumbing", "Plain text body", "<p>HTML body</p>");
 
-    /// <summary>Captures the one request instead of sending it, and answers with whatever the test wants.</summary>
+    /// <summary>
+    /// Captures every request instead of sending it, and answers with whatever the test wants.
+    ///
+    /// It counts attempts as well as keeping the last one, because the retry behaviour is only
+    /// observable as "how many times did it ask".
+    /// </summary>
     private sealed class CapturingHandler(HttpStatusCode status, string body) : HttpMessageHandler
     {
+        private readonly List<string> idempotencyKeys = [];
+
         public HttpRequestMessage? Request { get; private set; }
         public string? RequestBody { get; private set; }
+        public int Attempts { get; private set; }
+
+        /// <summary>Set to throw instead of answering, for the network-failure cases.</summary>
+        public Func<Exception>? Throw { get; set; }
+
+        public IReadOnlyList<string> IdempotencyKeys => idempotencyKeys;
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Attempts++;
             Request = request;
             RequestBody = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            idempotencyKeys.Add(
+                request.Headers.TryGetValues("Idempotency-Key", out var values)
+                    ? string.Join(",", values)
+                    : "(none)");
+
+            if (Throw is not null)
+            {
+                throw Throw();
+            }
 
             return new HttpResponseMessage(status) { Content = new StringContent(body) };
         }
     }
 
     private static (ResendEmailSender Sender, CapturingHandler Handler) Build(
-        EmailSettings settings, HttpStatusCode status = HttpStatusCode.OK, string body = """{"id":"abc-123"}""")
+        EmailSettings settings,
+        HttpStatusCode status = HttpStatusCode.OK,
+        string body = """{"id":"abc-123"}""",
+        ResendRetryPolicy? retry = null)
     {
         var handler = new CapturingHandler(status, body);
         var sender = new ResendEmailSender(
-            new HttpClient(handler), settings, NullLogger<ResendEmailSender>.Instance);
+            // No retry unless a test asks for it: the other tests are asserting one response, and a
+            // test that really waits between attempts is a test nobody runs.
+            new HttpClient(handler), settings, retry ?? ResendRetryPolicy.None,
+            NullLogger<ResendEmailSender>.Instance);
         return (sender, handler);
     }
+
+    /// <summary>Three attempts with no waiting, so the retry path is testable in microseconds.</summary>
+    private static ResendRetryPolicy Immediate => new(3, TimeSpan.Zero);
 
     [Fact]
     public void A_key_and_a_from_address_together_count_as_configured() =>
@@ -143,4 +175,160 @@ public class ResendEmailSenderTests
         // Resend returns an id; if a future response shape omits it that is not a delivery failure,
         // and treating it as one would record a sent message as failed.
         await Build(Settings(), HttpStatusCode.OK, "{}").Sender.SendAsync(Message(), default);
+
+    // ------------------------------------------------------------------ what must not be sent
+    [Theory]
+    [InlineData("not-an-address")]
+    [InlineData("two@addresses.com, other@example.com")]
+    [InlineData("ok@example.com\nBcc: someone@example.com")]
+    public async Task A_from_address_that_is_not_one_address_stops_the_send(string from)
+    {
+        /* The From address comes from configuration, so a stray newline in an App Service settings
+           box would otherwise be posted straight into the provider's JSON -- and a newline in an
+           address is how an extra header travels. */
+        var (sender, handler) = Build(Settings(from: from));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendAsync(Message(), default));
+
+        Assert.Equal(0, handler.Attempts);
+    }
+
+    [Fact]
+    public async Task A_reply_to_that_is_not_an_address_stops_the_send()
+    {
+        var (sender, handler) = Build(Settings(replyTo: "hello@example.com\r\nBcc: x@example.com"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendAsync(Message(), default));
+
+        Assert.Equal(0, handler.Attempts);
+    }
+
+    [Fact]
+    public async Task A_recipient_that_is_not_an_address_stops_the_send()
+    {
+        var (sender, handler) = Build(Settings());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sender.SendAsync(Message() with { To = "owner@example.com\nBcc: x@example.com" }, default));
+
+        Assert.Equal(0, handler.Attempts);
+    }
+
+    [Fact]
+    public async Task The_recipient_is_normalised_on_the_way_out()
+    {
+        var (sender, handler) = Build(Settings());
+
+        await sender.SendAsync(Message() with { To = "  OWNER@Example.COM " }, default);
+
+        using var sent = JsonDocument.Parse(handler.RequestBody!);
+        Assert.Equal("owner@example.com", sent.RootElement.GetProperty("to")[0].GetString());
+    }
+
+    // ------------------------------------------------------------------ duplicate protection
+    [Fact]
+    public async Task An_idempotency_key_travels_as_the_header_the_provider_documents()
+    {
+        // This is what stops a retried request becoming a second email, and it is what makes the
+        // retry policy below safe to have at all.
+        var (sender, handler) = Build(Settings());
+
+        await sender.SendAsync(Message() with { IdempotencyKey = "hl-notification-4321" }, default);
+
+        Assert.Equal(["hl-notification-4321"], handler.IdempotencyKeys);
+    }
+
+    [Fact]
+    public async Task No_key_means_no_header_rather_than_an_empty_one()
+    {
+        var (sender, handler) = Build(Settings());
+
+        await sender.SendAsync(Message(), default);
+
+        Assert.Equal(["(none)"], handler.IdempotencyKeys);
+    }
+
+    [Fact]
+    public async Task Every_retry_of_one_message_carries_the_same_key()
+    {
+        // Three requests with three different keys would be three emails. The whole point is that
+        // they are one.
+        var (sender, handler) = Build(
+            Settings(), HttpStatusCode.ServiceUnavailable, "upstream down", Immediate);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sender.SendAsync(Message() with { IdempotencyKey = "hl-notification-9" }, default));
+
+        Assert.Equal(3, handler.Attempts);
+        Assert.All(handler.IdempotencyKeys, key => Assert.Equal("hl-notification-9", key));
+    }
+
+    // ------------------------------------------------------------------ retrying
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task A_rate_limit_or_a_provider_fault_is_tried_again(HttpStatusCode status)
+    {
+        var (sender, handler) = Build(Settings(), status, "busy", Immediate);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendAsync(Message(), default));
+
+        Assert.Equal(3, handler.Attempts);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.UnprocessableEntity)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    public async Task A_refusal_is_not_tried_again(HttpStatusCode status)
+    {
+        /* An unverified domain, a bad key or a recipient the account may not write to will refuse
+           identically a second time. Retrying would turn one honest failure into three and delay the
+           notification row that says so. */
+        var (sender, handler) = Build(Settings(), status, """{"message":"no"}""", Immediate);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendAsync(Message(), default));
+
+        Assert.Equal(1, handler.Attempts);
+    }
+
+    [Fact]
+    public async Task A_network_failure_is_tried_again_and_then_reported()
+    {
+        var (sender, handler) = Build(Settings(), retry: Immediate);
+        handler.Throw = () => new HttpRequestException("connection refused");
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sender.SendAsync(Message(), default));
+
+        Assert.Equal(3, handler.Attempts);
+        Assert.Contains("could not be reached", error.Message);
+    }
+
+    [Fact]
+    public async Task The_callers_own_cancellation_is_not_retried()
+    {
+        // Retrying a request the caller has abandoned is just waiting.
+        var (sender, handler) = Build(Settings(), retry: Immediate);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            sender.SendAsync(Message(), cancelled.Token));
+
+        Assert.True(handler.Attempts <= 1, $"it attempted {handler.Attempts} times");
+    }
+
+    [Fact]
+    public void The_default_policy_backs_off_rather_than_hammering()
+    {
+        var policy = ResendRetryPolicy.Default;
+
+        Assert.Equal(3, policy.MaxAttempts);
+        Assert.Equal(policy.FirstDelay, policy.DelayBefore(2));
+        Assert.Equal(policy.FirstDelay * 2, policy.DelayBefore(3));
+    }
 }

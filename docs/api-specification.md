@@ -11,12 +11,12 @@ document is generated from the endpoints themselves, so where the two disagree, 
 |---|---|---|
 | `/api/v1/public` | anyone | `GET /meta`, `GET /cities`, `GET /cities/{city}/localities`, `GET /categories`, `GET /listings/search?q&city&locality&category&lat&lng&radiusKm&sort&page&pageSize`, `GET /listings/nearby?lat&lng&category&radiusKm&limit`, `GET /listings/{city}/{locality}/{slug}` |
 | `/api/v1/auth/owner` | owner login (public) | `POST /otp/request {phone}`, `POST /otp/verify {phone, code}` -> `{accessToken, refreshToken, expiresInSeconds}`, `POST /refresh {refreshToken}`, `POST /logout {refreshToken}` |
-| `/api/v1/me` | business owners | `GET /me`; `GET/POST /me/listings`; `GET/PUT /me/listings/{id}`; `POST /me/listings/{id}/submit` (new listings start as `draft`; submit moves them to `pending_review`; an admin approves them in Phase 5) |
+| `/api/v1/me` | business owners | `GET /me`; `GET/POST /me/listings`; `GET/PUT /me/listings/{id}`; `POST /me/listings/{id}/submit` (new listings start as `draft`; submit moves them to `pending_review`; an admin approves them in Phase 5); `POST /me/listings/{id}/subscription/order` |
 | `/api/v1/auth/admin` | admin login (public) | `POST /login {email, password}` -> `{accessToken, refreshToken, expiresInSeconds}`, `POST /refresh {refreshToken}`, `POST /logout {refreshToken}`. Invite-only: there is no sign-up endpoint, and the first account is created by the CLI bootstrap |
 | `/api/v1/admin` | administrators | `GET /me`; `GET /listings?status&page&pageSize`; `POST /listings`; `GET /listings/{id}`; `PUT /listings/{id}`; `POST /listings/{id}/approve`; `POST /listings/{id}/reject {reason}` |
 | `/api/v1/super-admin` | super-administrators | Phase 7 |
-| `/webhooks/payu` | PayU (hashed, then verified server to server) | Phase 6 |
-| `/payments/payu/callback` | PayU (hashed, then verified server to server) | Phase 6 |
+| `/api/v1/webhooks/cashfree` | Cashfree webhook (signature verified, payment independently verified server to server) | Implemented |
+| `/api/v1/payments/cashfree/return` | Cashfree browser return (payment independently verified server to server) | Implemented |
 | `/health/live` | platform probes | exists |
 
 ## `GET /api/v1/public/listings/search`

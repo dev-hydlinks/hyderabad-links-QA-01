@@ -33,6 +33,22 @@ const DEBOUNCE_MS = 250;
 /** Beyond this, the nearest area we know about is probably not where the visitor is standing. */
 const FAR_AWAY_METRES = 5000;
 
+/**
+ * How long "use my current location" waits for its answer before giving up.
+ *
+ * <b>Why it needs a bound at all.</b> This one runs in the browser, and its `finally` is what turns
+ * the spinner off — so an unbounded request that never settles leaves the button spinning for as
+ * long as the visitor stays on the page, with no message and nothing to press. A bound turns that
+ * into the "could not name your area" notice the `catch` already writes, which is both true and
+ * actionable: the field still accepts a typed area.
+ *
+ * `AbortSignal.timeout` directly rather than `lib/request-timeout.ts`, because that module is
+ * server-side by design and this is a client component. The sibling suggestions lookup above
+ * carries its own `AbortController` for a different purpose — dropping a stale answer — and the two
+ * are deliberately separate concerns.
+ */
+const NEAREST_TIMEOUT_MS = 8000;
+
 // Room on the right for the clear button, which sits inside the field.
 const inputClass =
   "w-full rounded-lg border border-line bg-white py-2.5 pr-10 pl-3 text-base text-ink outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-100";
@@ -195,6 +211,7 @@ export function LocalityCombobox({
         try {
           const response = await fetch(
             `/api/localities/nearest?lat=${latitude.toFixed(5)}&lng=${longitude.toFixed(5)}`,
+            { signal: AbortSignal.timeout(NEAREST_TIMEOUT_MS) },
           );
           if (!response.ok) throw new Error(`nearest lookup failed with status ${response.status}`);
           const nearest = (await response.json()) as NearestLocality;

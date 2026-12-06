@@ -124,6 +124,20 @@ export default async function ResolvedPage({ params, searchParams }: Props) {
     unresolvable(`/${path.join("/")}`);
   }
 
+  /* <b>This route must not have a `loading.tsx`.</b> One was added and had to be taken out again,
+     and the failure is worth recording because nothing about it looks like a mistake.
+
+     A `loading.tsx` wraps the segment in a Suspense boundary, which lets Next.js start streaming
+     the response. Once the shell is flushed the status line and headers have already gone, so the
+     `permanentRedirect` below can no longer be a 308: Next downgrades it to a 200 whose body
+     carries a client-side redirect. Measured on deployed QA: `/home-services/carpenters` answered
+     **200** with the loading skeleton and a `NEXT_REDIRECT` payload in the body, instead of
+     **308 -> /hyderabad/carpenters**. Every retired URL became a second live address serving the
+     same page, which is the duplicate-content problem this redirect exists to prevent, and it
+     would have been invisible to anyone clicking through -- the browser still lands in the right
+     place.
+
+     So this route stays non-streaming. Pinned by `scripts/check-catchall-no-loading.test.mjs`. */
   if (resolved.kind === "redirect") {
     /* 308, not 302 and not 307: the old address is retired for good, and a permanent redirect is
        what moves a page's accumulated ranking to its new URL.

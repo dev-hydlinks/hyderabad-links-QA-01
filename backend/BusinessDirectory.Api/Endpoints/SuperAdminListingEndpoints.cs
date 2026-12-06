@@ -163,7 +163,7 @@ public static class SuperAdminListingEndpoints
         {
             Value = verifiedOnly is { } only ? only : DBNull.Value,
         });
-        command.Parameters.AddWithValue("skip", (currentPage - 1) * size);
+        command.Parameters.AddWithValue("skip", Pagination.Offset(currentPage, size));
         command.Parameters.AddWithValue("take", size);
 
         var items = new List<ListingRowDto>();
@@ -380,6 +380,22 @@ public static class SuperAdminListingEndpoints
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginSqlTransactionAsync(ct);
 
+        /* Before the status moves, for the same reason `OwnerListingEndpoints` does it in that
+           order: `listings_placeholder_is_a_draft` (S0034) says a row flagged as a placeholder must
+           be a draft, so archiving one without clearing the flag first is an UPDATE the database
+           refuses -- a 500 for the super admin, on an id that exists and that they are entitled to
+           act on.
+
+           Clearing the flag rather than excluding placeholders from the WHERE clause. Adding
+           `AND is_placeholder = 0` would also stop the 500, but it would do it by making a real
+           listing look like it was not there: the handler below reads "0 rows updated" as "either
+           it does not exist or it is already archived" and answers 404 or 204, so a placeholder
+           would be reported as missing to somebody looking straight at it. Archiving an abandoned
+           stub is a legitimate thing to want, and this is what it means -- the row stops being a
+           placeholder and goes off the site, which is the same transition the owner's own save and
+           submit paths make. */
+        await Listings.StagedListings.ClearPlaceholderAsync(conn, tx, id, ct);
+
         await using (var update = new SqlCommand(
             @"UPDATE dbo.listings
               SET status = 'archived', updated_at = SYSDATETIMEOFFSET()
@@ -465,6 +481,13 @@ public static class SuperAdminListingEndpoints
         await AuditLog.WriteAsync(
             conn, tx, admin.Id, "listing.deleted_by_super_admin", "listing",
             id.ToString(System.Globalization.CultureInfo.InvariantCulture), http, new { slug, name }, ct);
+
+        /* The listing's SEO overrides go before the listing does, and before its staged copies,
+           because they are found through `staged_for_listing_id`. Same reason as the staged delete
+           below: `page_meta.entity_id` is polymorphic, so no foreign key can cascade it. Left
+           behind, each row stays `is_active` and the admin SEO screen reports a live configuration
+           for a listing nobody can open. See Listings/ListingSeoOverrides.cs. */
+        await Listings.ListingSeoOverrides.DeleteForListingAsync(conn, tx, id, ct);
 
         /* A staged copy of this listing goes with it (S0034). `staged_for_listing_id` carries no
            foreign key -- SQL Server cannot cascade a self-reference, and a delete that failed in

@@ -4,8 +4,9 @@
   "version": "0.0.0",
   "description": "HYDERABAD LINKS monorepo: three Next.js websites, one ASP.NET Core API, one Microsoft SQL Server database.",
   "engines": {
-    "node": "24.x"
+    "node": "26.x"
   },
+  "packageManager": "npm@11.20.0",
   "workspaces": [
     "apps/main-website",
     "apps/staff-website",
@@ -31,6 +32,7 @@
     "db:repair": "node scripts/with-db-guard.mjs --local-only --expect hyderab3_qa2_hl_db -- dotnet run --project backend/BusinessDirectory.Api -- db-repair --db-target-checked",
     "dev:staff": "npm run dev -w apps/staff-website",
     "check:db-target": "node scripts/check-db-target.mjs",
-    "qa:preflight": "node scripts/check-db-target.mjs --expect hyderab3_qa2_hl_db"
+    "qa:preflight": "node scripts/check-db-target.mjs --expect hyderab3_qa2_hl_db",
+    "view-source": "node scripts/view-source.mjs"
   }
 }

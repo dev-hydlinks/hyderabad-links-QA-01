@@ -53,10 +53,25 @@ const stripComments = (source) =>
 /**
  * Known unguarded parses, left alone deliberately — each one throws on a bad body today.
  *
- * These are not the regression above: they predate it and none of them carries a timeout signal, so
- * a truncated body is not the risk. What they would throw on is a 2xx with an empty body, and for
- * all three the throw currently reaches an error boundary, which is a visible failure rather than a
- * silent wrong answer.
+ * <b>Two of the three are gone, and the reason they could no longer wait is worth recording.</b>
+ * This list used to hold `admin-api.ts` and `super-admin-api.ts` as well, on the grounds that
+ * "none of them carries a timeout signal, so a truncated body is not the risk" and that converting
+ * them was a behaviour change better done on its own. The first half of that stopped being true the
+ * moment the staff website's calls were bounded: a timeout aborts the response stream as well as
+ * the connection, so a reply whose headers arrive inside the limit and whose body does not now
+ * leaves exactly the half-read buffer this check exists for. Adding the bound without guarding the
+ * parse would have introduced the public site's own regression on the staff surface.
+ *
+ * The behaviour change was made with it, and it is an improvement rather than a trade: all 34
+ * data-rendering staff pages already branch on `!result.ok` and render `result.message` in a
+ * `role="alert"`, so a missing body now shows the message in place instead of replacing the whole
+ * screen with the error boundary. Nothing is swallowed — the failure is still reported, in the
+ * form the rest of the app reports failures.
+ *
+ * What is left is `getJson` on the public site, where the throw is deliberate: it is what makes a
+ * broken listing page show an error instead of rendering as "not found". Changing that means
+ * deciding, per caller, what a missing body should look like on screen — worth doing, and worth
+ * doing on its own.
  *
  * They are listed rather than fixed because changing them is a behaviour change, not a guard.
  * `getJson` throwing is what makes a broken listing page show an error instead of rendering as
@@ -66,8 +81,6 @@ const stripComments = (source) =>
  */
 const ALLOWED = new Map([
   ["apps/main-website/src/lib/api.ts:74", "getJson: the throw is the public site's error boundary"],
-  ["apps/staff-website/src/lib/admin-api.ts:115", "same shape as getJson, on the admin surface"],
-  ["apps/staff-website/src/lib/super-admin-api.ts:99", "same shape as getJson, on the super-admin surface"],
 ]);
 
 test("every inline response.json() sits inside a try block", () => {

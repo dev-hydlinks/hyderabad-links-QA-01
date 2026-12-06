@@ -358,8 +358,9 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
               the provider&apos;s signed webhook grants the period.
             </p>
             <p className="mb-2 font-size-13">
-              Ending a period that was <strong>paid for</strong> is refused. That would be a refund,
-              and refunds are done in PayU &mdash; nothing here touches payment records.
+              Ending a period that was <strong>paid for</strong> is refused. That would be a
+              refund, and refunds are done in the payment provider&apos;s own dashboard &mdash;
+              nothing here touches payment records.
             </p>
             <p className="mb-0 font-size-13">
               A price change is an <code>UPDATE</code> on the <code>plans</code> table &mdash; every

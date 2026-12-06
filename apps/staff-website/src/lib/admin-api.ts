@@ -1,5 +1,12 @@
 import { redirect } from "next/navigation";
 import { readTokens } from "./session";
+import {
+  INCOMPLETE_BODY_MESSAGE,
+  TIMEOUT_MESSAGE,
+  failureMessage,
+  isTimeout,
+  requestSignal,
+} from "./request-timeout";
 
 // Server-side only. The browser never calls the API: server components and server actions do,
 // attaching the admin's token from the httpOnly cookie.
@@ -100,6 +107,36 @@ async function toFailure(response: Response): Promise<ApiFailure> {
   return { ok: false, status: response.status, message, fieldErrors };
 }
 
+/**
+ * Reads a successful response's body, as a result rather than a throw.
+ *
+ * **A successful status is not a promise of a readable body.** This used to be
+ * `(await response.json()) as T` on the line below, which throws straight out of `send`, past every
+ * caller's `result.ok` check, and takes the whole screen down with
+ * `SyntaxError: Unexpected end of JSON input` — a message that names the symptom and not the cause.
+ *
+ * Two ways to get here. The body can be genuinely empty: a 200 or 201 with nothing in it, which
+ * `JSON.parse` rejects where a 204 is handled by its caller above. Or it can be cut off mid-read:
+ * the bound from `requestSignal` aborts the response stream as well as the connection, so a reply
+ * whose headers arrive inside the limit and whose body does not leaves a half-read buffer.
+ *
+ * Either way it is a failed call, not a crash, and every caller already knows how to show one. The
+ * public site reached the same conclusion first; see `readJson` in
+ * `apps/main-website/src/lib/api-call.ts`.
+ */
+async function readJson<T>(response: Response): Promise<ApiResult<T>> {
+  try {
+    return { ok: true, data: (await response.json()) as T };
+  } catch (error) {
+    return {
+      ok: false,
+      status: response.status,
+      message: isTimeout(error) ? TIMEOUT_MESSAGE : INCOMPLETE_BODY_MESSAGE,
+      fieldErrors: {},
+    };
+  }
+}
+
 async function send<T>(path: string, init: RequestInit, accessToken?: string): Promise<ApiResult<T>> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
@@ -107,13 +144,24 @@ async function send<T>(path: string, init: RequestInit, accessToken?: string): P
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, cache: "no-store" });
-  } catch {
-    return { ok: false, status: 0, message: "We could not reach the API. Please try again in a moment.", fieldErrors: {} };
+    /* `signal` goes after the spread so it is the one that takes effect, and it is built from
+       `init.signal` rather than instead of it: a caller that passed a signal keeps being able to
+       cancel. See `request-timeout.ts` for why the bound is here at all. */
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers,
+      cache: "no-store",
+      signal: requestSignal(init.signal),
+    });
+  } catch (error) {
+    /* A timeout and an unreachable host are different things and the staff member is told which:
+       the status stays 0 either way, because in both cases there was no response to read a code
+       from. */
+    return { ok: false, status: 0, message: failureMessage(error), fieldErrors: {} };
   }
   if (!response.ok) return toFailure(response);
   if (response.status === 204) return { ok: true, data: undefined as T };
-  return { ok: true, data: (await response.json()) as T };
+  return readJson<T>(response);
 }
 
 /** Calls an admin endpoint with the signed-in admin's token. No token, or a rejected token, means sign in again. */
