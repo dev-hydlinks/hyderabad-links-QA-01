@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
-import { getBlogPage, getSitemap } from "@/lib/api";
+import { getBlogPage, getHighlights, getSitemap } from "@/lib/api";
+import { DEFAULT_CITY } from "@/lib/brand";
 import { absoluteUrl } from "@/lib/format";
 import { unstable_rethrow } from "next/navigation";
 
@@ -78,6 +79,33 @@ async function blogUrls(): Promise<MetadataRoute.Sitemap> {
   return urls;
 }
 
+/**
+ * Every curated shelf's URL.
+ *
+ * `/groups/<slug>` was the one indexable page type this file left out. Those pages set a
+ * self-canonical, carry no `noindex`, and are linked from the homepage — so they were asking to be
+ * indexed while the sitemap said nothing about them, which is the asymmetry `IndexEligibility` was
+ * built to end everywhere else.
+ *
+ * Not gated on eligibility, and that is not an inconsistency: a group is hand-made by staff, so its
+ * existence *is* the editorial decision a listing count stands in for elsewhere. It is gated on
+ * having something on it, because a shelf with no businesses on it is a heading.
+ *
+ * Degrades to nothing rather than throwing, as `blogUrls` does: `getHighlights` already swallows
+ * its own failure and answers an empty shelf list, so an outage costs these entries and leaves the
+ * rest of the sitemap standing.
+ */
+async function groupUrls(): Promise<MetadataRoute.Sitemap> {
+  const { featuredGroups } = await getHighlights(DEFAULT_CITY);
+  return featuredGroups
+    .filter((group) => group.listings.length > 0)
+    .map((group) => ({
+      url: absoluteUrl(`/groups/${group.slug}`),
+      changeFrequency: "weekly" as const,
+      priority: 0.5,
+    }));
+}
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   /*
    * The fixed pages are listed whatever the API says, so a sitemap is always served.
@@ -100,11 +128,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: absoluteUrl("/verified"), changeFrequency: "daily", priority: 0.5 },
   ];
 
-  const [data, blog] = await Promise.all([getSitemap(), blogUrls()]);
+  const [data, blog, groups] = await Promise.all([getSitemap(), blogUrls(), groupUrls()]);
   if (!data) {
     // The API is unreachable. A short sitemap of the pages we know exist beats a 500, which some
     // crawlers treat as the whole sitemap being broken.
-    return [...fixed, ...blog];
+    return [...fixed, ...blog, ...groups];
   }
 
   if (data.truncated) {
@@ -120,6 +148,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     ...fixed,
     ...blog,
+    ...groups,
     ...data.listings.map((entry) => ({
       url: absoluteUrl(entry.url),
       lastModified: entry.lastModified ? new Date(entry.lastModified) : undefined,

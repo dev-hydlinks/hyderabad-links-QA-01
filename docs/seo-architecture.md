@@ -87,6 +87,28 @@ Both produce **one hop**. Every segment is resolved to the slug it carries now *
 is built, which is what stops `/hyderabad/beeramguda-old/cafes` from redirecting to
 `/hyderabad/beeramguda/cafes` and that from redirecting again (D68).
 
+### A capitalised address
+
+`/Hyderabad/Alwal` is a 308 to `/hyderabad/alwal`, not a 404. Slugs are lower case, so
+`IsWellFormedSlug` refuses an upper-case letter before any lookup — which is right for `.env` and
+wrong for a URL that arrived from a printed board, a messaging app that title-cases, or a partner's
+CMS. The path is lower-cased and resolved again, and if *that* is itself a redirect its answer is
+passed straight through, so a capitalised legacy address is still one hop.
+
+### A deleted listing's address
+
+A renamed listing redirects through `dbo.slug_history`. A deleted one used to redirect nowhere: the
+row is gone, so there is no identity for a history row to point at, and
+`/hyderabad/nacharam/car-repair-and-service/rithik-automotives` — an address this directory
+advertised in its own sitemap — became a bare 404.
+
+`dbo.url_tombstones` (S0040) records, at the moment of deletion, the one thing still true about the
+address: which area and category the business was in. The resolver reads it **last**, only for a
+path that is otherwise 404, so a live page always wins and history still beats a tombstone. A 308 to
+"carpenters in Alwal" is more use to somebody than a 410, and it keeps the links pointing at that
+address counting for something. Both the read and the write are wrapped in `IF OBJECT_ID(...)`, so
+the API can be deployed before the migration as `docs/deployment.md` requires.
+
 ### When the answer is 404
 
 - Nothing claims the slug.
@@ -133,9 +155,23 @@ page too, so the two still agree.
 
 A staff `noindex` override always wins: somebody decided it deliberately.
 
-`?page=2` and `?category=` views are `noindex, follow` with the canonical pointing at the unpaged
-page. They carry nothing page one does not reach, and `follow` keeps the crawler walking to the
-listings. That applies to `/blog`, `/verified` and every paged list under the catch-all.
+`?page=2` is `noindex, follow` and **its own canonical**. The two directives do different jobs and
+the old pairing had one doing the other's work: `noindex` is what keeps page two out of the results,
+while a canonical pointing at page one asserts that the two addresses are the same page — and they
+are not, because page two holds different businesses. `follow` keeps the crawler walking to the
+listings on it. `canonicalForPage` in `app/[...path]/shared.ts` is the one implementation, used by
+the three paged lists under the catch-all, and `/blog` and `/verified` follow the same rule.
+
+A `?category=` view is different in kind and still consolidates: it is a narrower slice of the same
+collection, and the page that should rank for verified cafes is the cafes page.
+
+**Pair links are filtered.** A locality page used to link every subcategory in the directory — 134
+links on each of 103 area pages, so 13,802 `/{city}/{area}/{subcategory}` addresses, three of which
+had a listing. The rest answered 200 and `noindex, follow`: not indexed, but fetched, two internal
+links each. Both list pages now link only the pairs `PageEligibilityReader` produces, which is the
+same list the sitemap is filtered through, so the site links to exactly the pages it advertises.
+When the verdicts cannot be read nothing is linked, because the sitemap omits those pages in the
+same outage and the two must not disagree. `scripts/check-eligible-pair-links.test.mjs` holds it.
 
 ## Cache invalidation
 
@@ -167,6 +203,10 @@ were.
   there is no such entity.
 - **No sitemap index.** One file, capped at 50,000 URLs, with `truncated` logged as an error when
   the cap is hit. Splitting it is the next step and is not needed at today's size.
+- **No transliteration out of Arabic script.** Urdu is written without short vowels, so `مکان` has
+  several defensible romanisations and none is derivable from the characters. Those names fall back
+  to the placeholder slug; `npm run db:reslug` lists them for a staff rename. Telugu, Devanagari and
+  Latin accents *are* transliterated (`Listings/Transliteration.cs`).
 - **No `revalidate` after a rename from the staff side** (D74).
 
 ## Running the reports
@@ -176,7 +216,17 @@ Both are SELECT only and local.
 ```powershell
 npm run db:slug-collisions   # can the registry be built? Run this BEFORE S0038
 npm run db:url-map           # old address -> new address, for every row
+npm run db:reslug            # listings whose slug is not the slug their name produces
 ```
+
+`db:reslug` is the report that was missing. A listing's slug is minted from its name at creation and
+an owner's rename deliberately never moves it (D63), so a listing created under a provisional name
+kept a provisional address for ever and nothing said so — "Rithik automotives" was living at
+`/…/new-94-218565486`. It reports by default and corrects with `--apply`, taking the same two steps
+`RenameByStaffAsync` does, in the same order: record the old slug in `dbo.slug_history`, then update
+`dbo.listings.slug`, each listing in its own transaction. So an existing address keeps working as a
+one-hop 308. A slug that is `sri-krishna-2` because another "Sri Krishna" got there first is
+reported and left alone: the suffix is the right answer.
 
 `slug-collisions` reports a locality against a category, two cities, two localities in one city, and
 any slug equal to a reserved word. S0038 refuses to apply while any of those exists, and finding
@@ -195,4 +245,6 @@ that out from a report beats finding it out from a failed migration mid-deployme
 | `scripts/check-seo-coverage.test.mjs` | a page with no canonical, or an override nothing can hold |
 | `scripts/check-revalidate-paths.test.mjs` | the staff site asking to refresh a path no route serves |
 | `scripts/check-taxonomy-tiers.test.mjs` | the sitemap gating a segment on a parent it does not have |
+| `scripts/check-eligible-pair-links.test.mjs` | a nav linking every pair again, or a paged page canonicalising to page one |
+| `BusinessDirectory.UnitTests/SlugGeneratorTests.cs` | a Telugu name slugged to `business`, or a slug cut mid-word |
 | `database/sqlserver/checks/url_slugs.sql` | the registry and history constraints, against a real database |

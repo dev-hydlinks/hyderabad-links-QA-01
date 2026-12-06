@@ -21,6 +21,7 @@
     "db:check": "node scripts/with-db-guard.mjs --expect hyderab3_qa2_hl_db -- dotnet run --project backend/BusinessDirectory.Api -- db-check",
     "db:slug-collisions": "node scripts/with-db-guard.mjs --expect hyderab3_qa2_hl_db -- dotnet run --project backend/BusinessDirectory.Api -- slug-collisions",
     "db:url-map": "node scripts/with-db-guard.mjs --expect hyderab3_qa2_hl_db -- dotnet run --project backend/BusinessDirectory.Api -- url-map",
+    "db:reslug": "node scripts/with-db-guard.mjs --expect hyderab3_qa2_hl_db -- dotnet run --project backend/BusinessDirectory.Api -- reslug --db-target-checked",
     "dev:api": "dotnet run --project backend/BusinessDirectory.Api",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",

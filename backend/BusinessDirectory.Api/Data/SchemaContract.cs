@@ -112,5 +112,15 @@ public static class SchemaContract
             + "migration creates. Deploy-first is therefore safe here, and the deployment does not "
             + "have to wait on the migration. What the environment loses until S0039 is applied is "
             + "exactly those three notifications, and a logged error each time one is attempted.",
+
+        [40] =
+            "S0040 places the 17 categories under their 7 segments -- the mapping S0030 already "
+            + "carried, which never ran here -- and adds dbo.url_tombstones so a deleted listing's "
+            + "URL redirects instead of answering 404. This build does not need either. The "
+            + "placement is data: unplaced categories make the seven segment pages unindexable, "
+            + "which is what they already were. Both the read and the write of the tombstone table "
+            + "are wrapped in IF OBJECT_ID(...) IS NOT NULL in Listings/UrlTombstones.cs, so "
+            + "against an S0039 database a 404 stays a 404 and a delete still succeeds without "
+            + "recording one. Nothing throws, and nothing else reads this table.",
     };
 }

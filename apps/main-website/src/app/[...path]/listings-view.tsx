@@ -12,7 +12,14 @@ import { findSubcategoryBySlug, toSearchCategories } from "@/lib/categories";
 import { absoluteUrl } from "@/lib/format";
 import type { Category, Locality, SearchCriteria, SearchResults } from "@/lib/types";
 import { categoryPath, cityPath, localityCategoryPath, localityPath } from "@/lib/urls";
-import { PAGE_SIZE, RADIUS_KM, pageNumber, robotsFor } from "./shared";
+import {
+  PAGE_SIZE,
+  RADIUS_KM,
+  canonicalForPage,
+  eligiblePairKeys,
+  pageNumber,
+  robotsFor,
+} from "./shared";
 
 /**
  * The three pages that show a list of businesses: a subcategory city-wide, a locality, and a
@@ -90,10 +97,10 @@ export async function subcategoryMetadata(
     ...applied,
     // The page number belongs after whatever title won, override or derived.
     title: pageNo > 1 ? `${applied.title} - page ${pageNo}` : applied.title,
-    /* The canonical is the unpaged page, so page two of a list does not compete with page one.
-       It is also always the first page's URL rather than this one's: `?page=2` carries no content
-       of its own that page one does not reach. */
-    alternates: { canonical: absoluteUrl(categoryPath(slug, citySlug)) },
+    /* Self-canonical, `?page=` and all. See `canonicalForPage`: page two holds different
+       businesses from page one, so describing the two as one page is wrong, and `noindex` below is
+       what actually keeps page two out of the results. */
+    alternates: { canonical: absoluteUrl(canonicalForPage(categoryPath(slug, citySlug), pageNo)) },
     robots: applied.robots ?? (await robotsFor("subcategory", slug, pageNo)),
   };
 }
@@ -107,12 +114,25 @@ export async function SubcategoryView({
   slug: string;
   pageNo: number;
 }) {
-  const [tree, localities] = await Promise.all([getCategories(), getLocalities(citySlug)]);
+  const [tree, localities, eligible] = await Promise.all([
+    getCategories(),
+    getLocalities(citySlug),
+    eligiblePairKeys(),
+  ]);
   const found = findSubcategoryBySlug(tree, slug);
   if (!found) notFound();
 
   const results = await search(cityWideCriteria(citySlug, slug, pageNo));
-  const areas = localities ?? [];
+
+  /* Only the areas that have one of these businesses in them. The cap below used to be the only
+     limit, so this page offered 24 "{this category} in {area}" links whether or not there was
+     anything behind them -- the same empty-page problem the locality page had at 134 links, just
+     quieter. `eligiblePairKeys` returns null when the verdicts cannot be read, and then nothing is
+     offered rather than everything. */
+  const areas =
+    eligible === null
+      ? []
+      : (localities ?? []).filter((l) => eligible.has(`${l.slug}/${slug}`));
 
   return (
     <ListView
@@ -176,7 +196,7 @@ export async function localityMetadata(
   return {
     ...applied,
     title: pageNo > 1 ? `${applied.title} - page ${pageNo}` : applied.title,
-    alternates: { canonical: absoluteUrl(localityPath(slug, citySlug)) },
+    alternates: { canonical: absoluteUrl(canonicalForPage(localityPath(slug, citySlug), pageNo)) },
     robots: applied.robots ?? (await robotsFor("locality", slug, pageNo)),
   };
 }
@@ -190,10 +210,24 @@ export async function LocalityView({
   slug: string;
   pageNo: number;
 }) {
-  const [tree, area] = await Promise.all([getCategories(), findArea(citySlug, slug)]);
+  const [tree, area, eligible] = await Promise.all([
+    getCategories(),
+    findArea(citySlug, slug),
+    eligiblePairKeys(),
+  ]);
   if (!area) notFound();
 
   const results = await search(nearCriteria(citySlug, area, null, pageNo));
+
+  /* The subcategories that actually have a business in this area, not all 134 of them. See
+     `eligiblePairKeys`: linking every pair unconditionally produced 13,802 addresses across the
+     site, of which three had anything on them. */
+  const narrowTo =
+    eligible === null
+      ? []
+      : tree.flatMap((parent) =>
+          parent.children.filter((sub) => eligible.has(`${slug}/${sub.slug}`)),
+        );
 
   return (
     <ListView
@@ -217,19 +251,19 @@ export async function LocalityView({
       /* Narrowing by category from here is the common next step, so the links are on the page
          rather than only in the search box. */
       narrowing={
-        <nav aria-label="Browse by category" className="mt-4 flex flex-wrap gap-2">
-          {tree.flatMap((parent) =>
-            parent.children.map((sub) => (
+        narrowTo.length > 0 ? (
+          <nav aria-label="Browse by category" className="mt-4 flex flex-wrap gap-2">
+            {narrowTo.map((sub) => (
               <Link
-                key={`${parent.slug}/${sub.slug}`}
+                key={sub.slug}
                 href={localityCategoryPath(slug, sub.slug, citySlug)}
                 className="rounded-full border border-neutral-300 px-3 py-1 text-sm hover:bg-neutral-50"
               >
                 {sub.name}
               </Link>
-            )),
-          )}
-        </nav>
+            ))}
+          </nav>
+        ) : null
       }
     />
   );
@@ -255,7 +289,9 @@ export async function localityCategoryMetadata(
     title: pageNo > 1 ? `${title} - page ${pageNo}` : title,
     description: `Find ${found.sub.name.toLowerCase()} in and near ${area.name}, ${DEFAULT_CITY_NAME}. Call or WhatsApp local businesses directly.`,
     alternates: {
-      canonical: absoluteUrl(localityCategoryPath(localitySlug, categorySlug, citySlug)),
+      canonical: absoluteUrl(
+        canonicalForPage(localityCategoryPath(localitySlug, categorySlug, citySlug), pageNo),
+      ),
     },
     robots: await robotsFor("locality_category", `${localitySlug}/${categorySlug}`, pageNo),
   };

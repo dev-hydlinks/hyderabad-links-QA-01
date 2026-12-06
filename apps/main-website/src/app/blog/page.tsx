@@ -26,14 +26,14 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
      page as far as a crawler could tell, and no way to reach pages two and three through the
      canonical it was given.
 
-     The canonical stays `/blog` even on page two, which is deliberate and is not the same mistake:
-     a paged view carries no content that page one does not reach, so pointing it at the first page
-     consolidates the signal. What makes that safe is the `noindex` below — a paged view asks not
-     to be indexed, and `follow` keeps the crawler walking to the posts. */
+     Page two is now its own canonical. Pointing it at `/blog` was the half of the original fix
+     that was wrong: a canonical says two addresses are the same page, and page two of the index
+     holds different posts. `noindex` below is what keeps it out of the results — that is the
+     directive for the job — and `follow` keeps the crawler walking to the posts on it. */
   return {
     ...applied,
     title: page > 1 ? `${applied.title} - page ${page}` : applied.title,
-    alternates: { canonical: absoluteUrl("/blog") },
+    alternates: { canonical: absoluteUrl(page > 1 ? `/blog?page=${page}` : "/blog") },
     robots: applied.robots ?? (page > 1 ? { index: false, follow: true } : undefined),
   };
 }

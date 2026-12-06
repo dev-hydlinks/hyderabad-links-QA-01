@@ -32,21 +32,20 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
     await getPageMeta("static", "verified"),
   );
 
-  /* <b>Every variant of this page points its canonical at `/verified`.</b> `?category=cafes` is a
-     filter over the same collection, and the page that ought to rank for verified cafes is the
-     cafes page itself — not a second, thinner list of them over here. `?page=2` likewise carries
-     nothing page one does not reach.
+  /* <b>A filter consolidates; a page does not.</b> `?category=cafes` is a narrower view of the
+     same collection, and the page that ought to rank for verified cafes is the cafes page itself —
+     not a second, thinner list of them over here — so that variant still canonicalises to
+     `/verified`. `?page=2` is different in kind: it holds *other businesses*, so calling it the
+     same page as page one is a false statement about the content, and it keeps its own address.
 
-     That consolidation is only safe because of the `noindex` below. A canonical is a hint a
-     crawler may decline; a filtered or paged view that also asked to be indexed would be a second
-     candidate for the same query, which is the duplicate-content problem rather than the fix for
-     it. `follow` is kept either way, so the businesses listed here are still crawled. */
+     Both stay `noindex, follow` below, which is the directive that decides what gets indexed.
+     `follow` is kept either way, so the businesses listed here are still crawled. */
   const filtered = Boolean(category) || page > 1;
 
   return {
     ...applied,
     title: page > 1 ? `${applied.title} - page ${page}` : applied.title,
-    alternates: { canonical: absoluteUrl("/verified") },
+    alternates: { canonical: absoluteUrl(page > 1 ? `/verified?page=${page}` : "/verified") },
     robots: applied.robots ?? (filtered ? { index: false, follow: true } : undefined),
   };
 }

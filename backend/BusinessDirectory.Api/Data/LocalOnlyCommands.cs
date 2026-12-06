@@ -24,12 +24,22 @@ namespace BusinessDirectory.Api.Data;
 /// </para>
 ///
 /// <para>
-/// <b>Why only these three.</b> <c>migrate</c> is deliberately absent: it is the same verb the
+/// <b>Why only these.</b> <c>migrate</c> is deliberately absent: it is the same verb the
 /// production deployment runs (the <c>migrate</c> job in the API workflow), so requiring a
 /// local-only flag would refuse a real deployment. <c>create-admin</c> is absent for the same
 /// reason — it is the only way to make the first production super-admin. <c>db-export</c> and
 /// <c>db-check</c> only read or roll back, and <c>db-baseline</c> reports unless asked to write;
 /// all three are still guarded at the npm layer, which is where "is this target local" belongs.
+/// </para>
+///
+/// <para>
+/// <b><c>reslug</c> is the one that is not local-only.</b> It corrects the slugs of listings that
+/// exist, which means the QA database rather than a local one, so <c>db:reslug</c> passes
+/// <c>--expect</c> without <c>--local-only</c>. What it shares with the three above is that it
+/// writes — <c>--apply</c> rewrites a public URL, and a public URL rewritten against the wrong
+/// database is a redirect somebody has to undo by hand. So it takes the flag for the same reason,
+/// and its report mode takes it too: a command that is harmless only when a flag is absent is a
+/// command somebody eventually runs without it.
 /// </para>
 /// </summary>
 public static class LocalOnlyCommands

@@ -1053,6 +1053,12 @@ public static class OwnerListingEndpoints
            still about something that exists and are the owner's to keep. */
         await Listings.ListingSeoOverrides.DeleteForListingAsync(conn, tx, id, ct);
 
+        /* And the public address this listing had is given somewhere to go, before the joins that
+           say where that is stop resolving. Without it the URL is a bare 404: a rename leaves a
+           `slug_history` row and redirects, a delete left nothing at all, and every link and every
+           bit of ranking the address had earned went with it. See Listings/UrlTombstones.cs. */
+        await Listings.UrlTombstones.RecordListingDeletionAsync(conn, tx, id, ct);
+
         /* The staged copy goes too (S0034). `staged_for_listing_id` carries no foreign key -- SQL
            Server cannot cascade a self-reference -- so the relationship is maintained here, as it
            is in the super-admin delete. Without it the copy survives as a draft nothing points at,

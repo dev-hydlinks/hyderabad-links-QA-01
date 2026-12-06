@@ -56,9 +56,64 @@ public static class PublicResolveEndpoints
             return Results.Ok(Dto(UrlResolver.Resolution.NotFound));
         }
 
-        var snapshot = await ReadSnapshotAsync(db, ct);
+        var snapshot = await CachedSnapshotAsync(db, ct);
         var resolution = await UrlResolver.ResolveAsync(path, snapshot, new ListingLookup(db), ct);
         return Results.Ok(Dto(resolution));
+    }
+
+    /// <summary>
+    /// How long the reference data is reused in process before it is read again.
+    ///
+    /// <para>
+    /// <b>Why this is safe when an unbounded cache would not be.</b> The website already caches
+    /// each resolved path for <b>300 seconds</b> (<c>resolvePath</c> in <c>lib/api.ts</c>), so a
+    /// renamed slug is served from the old answer for up to five minutes however fresh this end
+    /// is. Thirty seconds therefore adds nothing measurable to that window — it is a tenth of a
+    /// staleness the site already accepts and documents — while removing four result sets from
+    /// every cold resolve.
+    /// </para>
+    ///
+    /// <para>
+    /// <b>Why it is worth having at all.</b> This read is the first thing that happens on a cold
+    /// render of any page in the directory, and the data is 1 city, 103 localities and 151 taxonomy
+    /// rows that only staff edits change. A crawler walking the site made one of these reads per
+    /// distinct path, each re-reading the same rows.
+    /// </para>
+    ///
+    /// <para>
+    /// Short rather than long, and deliberately not invalidated by a signal: an invalidation hook
+    /// is a second thing to get wrong when an area is renamed, and the whole value here is in the
+    /// first thirty seconds of a crawl rather than in the hour after it.
+    /// </para>
+    /// </summary>
+    private static readonly TimeSpan SnapshotFreshness = TimeSpan.FromSeconds(30);
+
+    private static UrlResolver.Snapshot? cachedSnapshot;
+    private static DateTimeOffset cachedUntil = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// The reference data, read at most once every <see cref="SnapshotFreshness"/>.
+    ///
+    /// <para>
+    /// No lock. Two requests arriving in the same cold moment both read and both store, which
+    /// costs one extra round trip and leaves identical data behind; a lock would make every
+    /// request wait on a critical section to avoid that. The fields are a reference and a
+    /// timestamp, each written atomically, so a reader sees either the old pair or the new one.
+    /// </para>
+    /// </summary>
+    private static async Task<UrlResolver.Snapshot> CachedSnapshotAsync(
+        SqlDatabase db, CancellationToken ct)
+    {
+        var held = cachedSnapshot;
+        if (held is not null && DateTimeOffset.UtcNow < cachedUntil)
+        {
+            return held;
+        }
+
+        var fresh = await ReadSnapshotAsync(db, ct);
+        cachedSnapshot = fresh;
+        cachedUntil = DateTimeOffset.UtcNow + SnapshotFreshness;
+        return fresh;
     }
 
     private static ResolveDto Dto(UrlResolver.Resolution resolution) => new(
@@ -262,6 +317,14 @@ public static class PublicResolveEndpoints
             var first = Target(reader);
             return await reader.ReadAsync(ct) ? null : first;
         }
+
+        /// <summary>
+        /// Where a deleted listing's address should go. The last question the resolver asks, and
+        /// only about a path that is otherwise a 404 — so this is one primary-key seek per 404 and
+        /// nothing at all on a page that exists.
+        /// </summary>
+        public Task<string?> TombstoneTargetAsync(string path, CancellationToken ct) =>
+            UrlTombstones.TargetAsync(db, path, ct);
 
         private static async Task<UrlResolver.ListingTarget?> ReadOne(
             SqlCommand command, CancellationToken ct)

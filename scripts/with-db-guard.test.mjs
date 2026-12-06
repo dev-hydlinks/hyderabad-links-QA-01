@@ -241,21 +241,25 @@ test("no script smuggles the checked-target flag past the wrapper", () => {
   assert.deepEqual(offenders, [], `these scripts claim a checked target without running the guard: ${offenders.join(", ")}`);
 });
 
-test("the three verbs the API refuses without the flag are the three that carry it", () => {
+test("the verbs the API refuses without the flag are exactly the ones that carry it", () => {
   /* Keeps package.json and Data/LocalOnlyCommands.cs honest about each other. If a verb is added to
-     one and not the other, either a command stops working or a protection quietly disappears. */
+     one and not the other, either a command stops working or a protection quietly disappears.
+
+     `reslug` is the fourth. Unlike the other three it is not local-only -- it corrects slugs on the
+     QA database, which is not a local server -- so `db:reslug` passes `--expect` without
+     `--local-only`. What it shares with them is that it writes, which is what the flag is about. */
   const pkg = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
   const carryFlag = Object.entries(pkg.scripts ?? {})
     .filter(([name, command]) => name.startsWith("db:") && command.includes("--db-target-checked"))
     .map(([name]) => name)
     .sort();
 
-  assert.deepEqual(carryFlag, ["db:repair", "db:reset", "db:seed-dev"]);
+  assert.deepEqual(carryFlag, ["db:repair", "db:reset", "db:reslug", "db:seed-dev"]);
 
   const program = readFileSync(resolve(repoRoot, "backend/BusinessDirectory.Api/Program.cs"), "utf8");
   const refused = [...program.matchAll(/LocalOnlyCommands\.Refuse\(args,\s*"([^"]+)"\)/g)].map((m) => m[1]).sort();
 
-  assert.deepEqual(refused, ["db-repair", "db-reset", "seed-dev"]);
+  assert.deepEqual(refused, ["db-repair", "db-reset", "reslug", "seed-dev"]);
 
   /* migrate must stay out of that list: it is the verb the production deployment runs, and a
      local-only check there would refuse a real release. */

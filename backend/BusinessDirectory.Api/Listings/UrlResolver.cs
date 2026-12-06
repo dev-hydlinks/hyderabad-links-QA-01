@@ -101,7 +101,36 @@ public static class UrlResolver
         /// The active listing that <i>used</i> to have this slug, by recorded identity, or null
         /// when no single one can be established.
         /// </summary>
+        /// <remarks>Kept above <see cref="TombstoneTargetAsync"/>, which is the next thing tried.</remarks>
         Task<ListingTarget?> ByHistoricalSlugAsync(string slug, CancellationToken ct);
+
+        /// <summary>
+        /// Where a retired address should send a visitor, when nothing live claims it and no
+        /// <c>slug_history</c> row names a listing that still exists. Null when there is no record
+        /// of the path at all, which stays a 404.
+        ///
+        /// <para>
+        /// <b>What this is for.</b> A listing that is <i>renamed</i> leaves a history row and its
+        /// old URL redirects. A listing that is <i>deleted</i> leaves nothing: the row is gone, so
+        /// there is no identity for a history row to point at, and the address a business printed
+        /// on a board became a bare 404 with its accumulated ranking thrown away. A tombstone is
+        /// the one thing still true about that URL — which locality and category the business was
+        /// in — written at the moment of deletion, when it is still known.
+        /// </para>
+        ///
+        /// <para>
+        /// Tried <b>last</b>, and only on a path that would otherwise be 404. A live page always
+        /// wins, so a tombstone can never shadow a business that exists now.
+        /// </para>
+        ///
+        /// <para>
+        /// A default implementation of null, rather than a required member, so a caller that has
+        /// no tombstone table to read — the resolver's unit tests, which run without a database —
+        /// is unaffected by its existence.
+        /// </para>
+        /// </summary>
+        Task<string?> TombstoneTargetAsync(string path, CancellationToken ct) =>
+            Task.FromResult<string?>(null);
     }
 
     public enum Outcome
@@ -153,19 +182,54 @@ public static class UrlResolver
         {
             return Resolution.NotFound;
         }
+
+        /* <b>A capitalised address is a real address.</b> Slugs are lower case, so
+           IsWellFormedSlug below refuses any upper-case letter and /Hyderabad/Alwal was a 404 --
+           which is what a link from a printed board, a messaging app that title-cases, an email
+           client or a partner's CMS looks like. Lower-casing it and resolving again turns that
+           into the 308 it should always have been.
+
+           Still one hop. If the lower-cased path is itself a redirect, that answer is returned
+           as-is, because the resolver has already rebuilt it from current slugs; otherwise the
+           target is the lower-cased path, which is a page. And it cannot recurse: the second call
+           is made with a string that is already lower case. */
+        var lowered = path!.ToLowerInvariant();
+        if (!string.Equals(path, lowered, StringComparison.Ordinal))
+        {
+            var again = await ResolveAsync(lowered, snapshot, listings, ct);
+            return again.Kind switch
+            {
+                Outcome.NotFound => Resolution.NotFound,
+                Outcome.Redirect => again,
+                _ => Resolution.To("/" + string.Join('/', segments).ToLowerInvariant()),
+            };
+        }
+
         foreach (var segment in segments)
         {
             // Also refuses the probes: ".env", "wp-login.php", "index.asp" all carry a dot.
             if (!IsWellFormedSlug(segment)) return Resolution.NotFound;
         }
 
-        return segments.Length switch
+        var resolution = segments.Length switch
         {
             1 => Depth1(segments[0], snapshot),
             2 => Depth2(segments[0], segments[1], snapshot),
             3 => await Depth3(segments[0], segments[1], segments[2], snapshot, listings, ct),
             _ => await Depth4(segments[0], segments[1], segments[2], segments[3], snapshot, listings, ct),
         };
+        if (resolution.Kind != Outcome.NotFound)
+        {
+            return resolution;
+        }
+
+        /* Nothing live claims this path and no history row names a listing that still exists. The
+           last question is whether we recorded, at the time, where a deleted listing's address
+           should go. Asked here and nowhere else, so a 404 costs one indexed lookup and a page
+           that exists costs none. */
+        var tombstone = await listings.TombstoneTargetAsync(
+            "/" + string.Join('/', segments), ct);
+        return tombstone is null ? Resolution.NotFound : Resolution.To(tombstone);
     }
 
     // ---- depth 1: /hyderabad, /food, /beeramguda, /areas ----------------------------------------

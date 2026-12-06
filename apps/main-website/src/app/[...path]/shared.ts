@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getPageIndexable } from "@/lib/api";
+import { getPageEligibility, getPageIndexable } from "@/lib/api";
 import { robotsFromVerdict } from "@/lib/robots-verdict";
 import type { Resolved } from "@/lib/types";
 
@@ -30,6 +30,59 @@ export { pageNumber } from "@/lib/pagination";
 
 /** What a path that resolves to nothing says. */
 export const NOT_FOUND_METADATA: Metadata = { title: "Not found", robots: { index: false } };
+
+/**
+ * The canonical URL for a page of a list.
+ *
+ * <b>The page is its own canonical, `?page=` and all.</b> Every paged list used to point its
+ * canonical at page one, which is the thing Google's own documentation tells you not to do: a
+ * canonical says "these two addresses are the same page", and page three of a list is not page
+ * one — it holds different businesses. Consolidating them asks a crawler to treat forty listings
+ * as if they were twenty, and the forty it is told to ignore are the ones it then has no reason
+ * to fetch.
+ *
+ * <b>And it stays `noindex` above page one</b>, which is a separate decision and the one that was
+ * always right: page three is not a landing page, and `follow` keeps the crawler walking through
+ * to the listings on it. The two directives do different jobs — `noindex` keeps the page out of
+ * results, the self-canonical stops it being misdescribed as a page it is not — and the old
+ * pairing had one doing the other's work.
+ */
+export function canonicalForPage(basePath: string, pageNo: number): string {
+  return pageNo > 1 ? `${basePath}?page=${pageNo}` : basePath;
+}
+
+/**
+ * The subcategories that have at least one listing in this area, out of the ones offered.
+ *
+ * <b>The defect this exists for.</b> A locality page linked to <i>every</i> subcategory in the
+ * directory, unconditionally — 134 links on each of 103 area pages, so 13,802 addresses of the
+ * form `/hyderabad/{area}/{subcategory}`, of which three had anything on them. The rest answered
+ * 200 with an empty result and `noindex, follow`: not indexed, but fetched, and each one reachable
+ * by two internal links. Measured on deployed QA, `/hyderabad/alwal` emitted exactly 134 of them.
+ *
+ * <b>Why the eligibility verdicts are the right list.</b> `PageEligibilityReader` produces a
+ * locality-plus-subcategory row only for a pair that has a listing, and that is the same list the
+ * sitemap is filtered through — so linking from this list is linking to exactly the pages the site
+ * advertises. No new endpoint and no second rule: the verdicts are already fetched for
+ * {@link robotsFor} on this very render, so this filter costs one more read of a cached array.
+ *
+ * <b>When the verdicts cannot be read, nothing is linked.</b> Not "link them all", which is the
+ * behaviour being removed, and not a cached guess. The sitemap omits every one of these pages in
+ * the same outage for the same reason, so the two stay in step, and the page still has its
+ * listings, its breadcrumbs and its search box. A quiet navigation for five minutes is a smaller
+ * price than restoring 13,799 links to pages the site is not advertising.
+ */
+export async function eligiblePairKeys(): Promise<ReadonlySet<string> | null> {
+  const result = await getPageEligibility();
+  if (!result.available) {
+    return null;
+  }
+  return new Set(
+    result.verdicts
+      .filter((v) => v.entityType === "locality_category" && v.indexable)
+      .map((v) => v.key),
+  );
+}
 
 /**
  * Whether a crawler should index this page, decided by the API and nothing else.

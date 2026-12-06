@@ -108,6 +108,20 @@ if (args.Contains("url-map"))
     Environment.Exit(UrlReports.UrlMap(builder.Configuration));
 }
 
+/* `-- reslug [--apply]` lists every active listing whose slug is not the slug its business name
+   produces, and with --apply rewrites them -- recording each old slug in dbo.slug_history first, so
+   the existing address keeps working as a one-hop 308.
+
+   It takes the checked-target flag, because with --apply it writes. Report mode is SELECT only but
+   shares the guard rather than branching on an argument: a command that is harmless depending on a
+   flag is a command somebody runs without the flag by mistake. */
+if (args.Contains("reslug"))
+{
+    Environment.Exit(
+        LocalOnlyCommands.Refuse(args, "reslug")
+        ?? SlugRepair.Run(builder.Configuration, args));
+}
+
 /* `-- finalise-deletions` carries out the account deletions whose seven days have run out.
    Run on a schedule; see .github/workflows/finalise-account-deletions.yml.
 

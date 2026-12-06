@@ -489,6 +489,11 @@ public static class SuperAdminListingEndpoints
            for a listing nobody can open. See Listings/ListingSeoOverrides.cs. */
         await Listings.ListingSeoOverrides.DeleteForListingAsync(conn, tx, id, ct);
 
+        /* And the address is given somewhere to go, read from the joins before the delete breaks
+           them. A renamed listing redirects through `slug_history`; a deleted one left nothing, so
+           a URL a business had printed became a 404. See Listings/UrlTombstones.cs. */
+        await Listings.UrlTombstones.RecordListingDeletionAsync(conn, tx, id, ct);
+
         /* A staged copy of this listing goes with it (S0034). `staged_for_listing_id` carries no
            foreign key -- SQL Server cannot cascade a self-reference, and a delete that failed in
            production would be worse -- so the relationship is kept here, in the one place that

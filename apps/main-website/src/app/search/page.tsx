@@ -17,6 +17,7 @@ import {
 } from "@/lib/api";
 import { DEFAULT_CITY, DEFAULT_CITY_NAME } from "@/lib/brand";
 import { findCategory } from "@/lib/categories";
+import { absoluteUrl } from "@/lib/format";
 import { MAX_PAGE } from "@/lib/pagination";
 import type { SearchCriteria, SearchResults } from "@/lib/types";
 
@@ -25,7 +26,17 @@ export async function generateMetadata(): Promise<Metadata> {
 
   // Filtered result pages are not for search engines, and an override cannot change that: it may
   // add noindex but never remove the page's own.
-  return { ...applied, robots: applied.robots ?? { index: false, follow: true } };
+  return {
+    ...applied,
+    /* <b>Every variant of this page canonicalises to bare `/search`.</b> There are eight query
+       parameters here -- q, category, locality, sort, lat, lng, radiusKm, page -- so the set of
+       addresses is unbounded, and until now not one of them named a canonical. Consolidating them
+       is safe for the same reason it is on `/verified`: the page is `noindex`, so the canonical is
+       not deciding what gets indexed, it is stopping an unbounded family of URLs from each
+       counting as its own page. */
+    alternates: { canonical: absoluteUrl("/search") },
+    robots: applied.robots ?? { index: false, follow: true },
+  };
 }
 
 type RawParams = {

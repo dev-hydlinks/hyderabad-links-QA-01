@@ -56,6 +56,15 @@ public class UrlResolverTests
 
         public Task<UrlResolver.ListingTarget?> ByHistoricalSlugAsync(string slug, CancellationToken ct) =>
             Task.FromResult(Historical.GetValueOrDefault(slug));
+
+        /// <summary>
+        /// Where a deleted listing's address goes. Empty unless a case puts something here, which
+        /// is also the state of every other caller's table until the first deletion.
+        /// </summary>
+        public Dictionary<string, string> Tombstones { get; } = new(StringComparer.Ordinal);
+
+        public Task<string?> TombstoneTargetAsync(string path, CancellationToken ct) =>
+            Task.FromResult(Tombstones.GetValueOrDefault(path));
     }
 
     private static Task<UrlResolver.Resolution> Resolve(
@@ -310,7 +319,6 @@ public class UrlResolverTests
     [Theory]
     [InlineData("/wp-login.php")]
     [InlineData("/.env")]
-    [InlineData("/Hyderabad")]
     [InlineData("/hyderabad/--double")]
     [InlineData("/hyderabad/trailing-")]
     [InlineData("/hyderabad/under_score")]
@@ -318,6 +326,11 @@ public class UrlResolverTests
     {
         // The same rule the *_slug_format CHECK constraints enforce, so nothing that could not be
         // stored can reach a lookup. It also disposes of the probes for free.
+        //
+        // `/Hyderabad` used to be a case here, and it was the one case in this list that was wrong:
+        // the other shapes cannot name anything, while a capital letter is just how a URL arrives
+        // from print or from a messaging app. It is now a 308 --
+        // A_capitalised_path_redirects_to_the_lower_case_one.
         await NotFound(path);
     }
 
@@ -353,5 +366,120 @@ public class UrlResolverTests
             cities: [new UrlResolver.CityRow(1, "hyderabad"), new UrlResolver.CityRow(2, "warangal")]);
         await Redirects("/restaurants", "/hyderabad/restaurants", snapshot);
         await Redirects("/restaurants-and-food/restaurants", "/hyderabad/restaurants", snapshot);
+    }
+
+    // ---- a capitalised address ------------------------------------------------------------------
+
+    /// <summary>
+    /// A path with capitals is lower-cased and redirected, rather than refused.
+    ///
+    /// <para>
+    /// Slugs are lower case, so <c>IsWellFormedSlug</c> refuses an upper-case letter before any
+    /// lookup happens and <c>/Hyderabad/Alwal</c> was a 404. That is what a link from a printed
+    /// board, a messaging app that title-cases a URL, or a partner's CMS looks like — a real
+    /// address, thrown away.
+    /// </para>
+    /// </summary>
+    [Theory]
+    [InlineData("/Hyderabad", "/hyderabad")]
+    [InlineData("/HYDERABAD/ALWAL", "/hyderabad/alwal")]
+    [InlineData("/Hyderabad/Alwal/Electricians", "/hyderabad/alwal/electricians")]
+    [InlineData("/Hyderabad/Alwal/Electricians/Hyd-Links", "/hyderabad/alwal/electricians/hyd-links")]
+    public Task A_capitalised_path_redirects_to_the_lower_case_one(string from, string to) =>
+        Redirects(from, to);
+
+    /// <summary>
+    /// A capitalised <i>legacy</i> address is still one hop, not two.
+    ///
+    /// <para>
+    /// The lower-cased path is resolved rather than merely assumed to be a page, so when it is
+    /// itself a redirect that answer is passed through — <c>/Home-Services/Carpenters</c> goes
+    /// straight to the city-first address instead of to its own lower-cased form and then on
+    /// again. A chain would halve the value of the redirect and is the thing
+    /// <c>Three_renames_still_produce_one_hop</c> protects everywhere else.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public Task A_capitalised_legacy_path_still_produces_one_hop() =>
+        Redirects("/Restaurants-And-Food/Restaurants", "/hyderabad/restaurants");
+
+    /// <summary>Capitals do not make a path that means nothing mean something.</summary>
+    [Theory]
+    [InlineData("/NoSuchPlace")]
+    [InlineData("/Hyderabad/NoSuchArea")]
+    [InlineData("/WP-Login.php")]
+    public Task A_capitalised_path_that_resolves_to_nothing_is_still_not_found(string path) =>
+        NotFound(path);
+
+    // ---- a deleted listing's address ------------------------------------------------------------
+
+    /// <summary>
+    /// A deleted listing's URL redirects to the area-and-category page it belonged to.
+    ///
+    /// <para>
+    /// A <i>renamed</i> listing leaves a <c>slug_history</c> row and redirects through it. A
+    /// <i>deleted</i> one left nothing — there is no row for history to point at — so
+    /// <c>/hyderabad/nacharam/car-repair-and-service/rithik-automotives</c>, an address this
+    /// directory had published in its own sitemap, became a bare 404 the moment the listing went.
+    /// The tombstone is written in the deleting transaction, from joins that are about to stop
+    /// resolving.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task A_deleted_listings_address_redirects_to_its_category_in_its_area()
+    {
+        var listings = new Listings();
+        listings.Tombstones["/hyderabad/alwal/electricians/gone-away"] =
+            "/hyderabad/alwal/electricians";
+
+        await Redirects(
+            "/hyderabad/alwal/electricians/gone-away",
+            "/hyderabad/alwal/electricians",
+            listings: listings);
+    }
+
+    /// <summary>
+    /// A live page always wins. A tombstone is read only after every other lookup has failed, so it
+    /// can never shadow a business that exists now — which matters because a slug freed by a
+    /// deletion must not start redirecting away from whoever holds it next.
+    /// </summary>
+    [Fact]
+    public async Task A_tombstone_never_shadows_a_listing_that_exists()
+    {
+        var listings = new Listings();
+        listings.Tombstones["/hyderabad/alwal/electricians/hyd-links"] = "/hyderabad/alwal";
+
+        var resolution = await Resolve(
+            "/hyderabad/alwal/electricians/hyd-links", listings: listings);
+
+        Assert.Equal(UrlResolver.Outcome.Listing, resolution.Kind);
+    }
+
+    /// <summary>And history still wins over a tombstone: a rename is better news than a deletion.</summary>
+    [Fact]
+    public async Task A_recorded_rename_wins_over_a_tombstone()
+    {
+        var listings = new Listings();
+        listings.Historical["old-name"] = new("hyderabad", "alwal", "electricians", "hyd-links");
+        listings.Tombstones["/hyderabad/alwal/electricians/old-name"] = "/hyderabad/alwal";
+
+        await Redirects(
+            "/hyderabad/alwal/electricians/old-name",
+            "/hyderabad/alwal/electricians/hyd-links",
+            listings: listings);
+    }
+
+    /// <summary>A capitalised deleted address reaches its tombstone too, still in one hop.</summary>
+    [Fact]
+    public async Task A_capitalised_deleted_address_reaches_its_tombstone_in_one_hop()
+    {
+        var listings = new Listings();
+        listings.Tombstones["/hyderabad/alwal/electricians/gone-away"] =
+            "/hyderabad/alwal/electricians";
+
+        await Redirects(
+            "/Hyderabad/Alwal/Electricians/Gone-Away",
+            "/hyderabad/alwal/electricians",
+            listings: listings);
     }
 }
