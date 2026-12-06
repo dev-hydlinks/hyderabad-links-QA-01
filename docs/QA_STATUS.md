@@ -1,9 +1,10 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-07 — the **search autocomplete**: section 23. The search box no longer opens a
+**Updated:** 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
+and deployed to QA Vercel** (sections 23h–23i). The search box no longer opens a
 list of every category on click; from two characters it suggests matching businesses, categories and
-areas from one debounced lookup over the reads that already existed. Verified against the deployed
-QA API with real QA rows; `npm run verify` exit 0. Nothing committed, pushed or deployed.
+areas from one debounced lookup over the reads that already existed. `npm run verify` exit 0, and the
+deployed site was probed with real QA rows. The QA API was **not** deployed and did not need to be.
 Previously 2026-12-06 — the **QA completion release**: section 21. Deployed to all three QA
 targets, walked with a real owner OTP, and **the first real emails this project has ever sent were
 accepted by Resend** (section 21j) — including both new S0039 kinds. One further gap was found by
@@ -2154,7 +2155,41 @@ with a phone, or an approved deployment.
 alone: it is a plain GET form that works without JavaScript, and that is worth more there than
 autocomplete.
 
-### 23h. The files
+### 23h. Committed, pushed and deployed (2026-12-07)
+
+Approved for all three, in that order.
+
+| | |
+|---|---|
+| **Commit** | `d32bd0a` on `checkpoint/db-target-guard-enforcement`, 7 files, +1,267 −14 |
+| **Push** | `d9cb442..d32bd0a` to `dev-hydlinks/hyderabad-links-QA-01`, as `dev-hydlinks` |
+| **The API was NOT deployed** | `deploy-qa-api.yml` is gated on `backend/**`, and this commit touches no backend path. Confirmed afterwards: **no workflow run exists for `d32bd0a`** |
+| **Deployment** | The push *was* the deployment. Both QA Vercel projects are git-connected to this repository with **production branch `checkpoint/db-target-guard-enforcement`**, so a push to it deploys production directly, with no CI in front of it — the same shape of trap as the API workflow, and worth knowing before the next push |
+| **Main website** | `dpl_95QHrsAJTaHzAtTFCSBV5zYQTAaf`, production, **Ready** in 24s, aliased to `https://hyderabad-links-qa-01-main-website.vercel.app` |
+| **Staff website** | Redeployed too, from unchanged code, as an unavoidable consequence of the same git connection. Ready; `/login` answers 200 |
+
+Done with the `vercel` CLI as `devhydlinks-7658`, team `hyderabad-links` — confirmed with
+`vercel whoami` and `vercel teams ls` first. The MCP connector, which reaches DEV, was not used.
+
+### 23i. The deployed release, probed
+
+Every line below was run against `https://hyderabad-links-qa-01-main-website.vercel.app` after the
+deployment went Ready.
+
+- `""`, `" "`, `"h"` → `{"groups":[]}`, 200. The two-character minimum holds on the deployed build.
+- `"hy"` → Businesses `hyd links` (Alwal · Electricians), `hyd links` (Alwal · Carpenters);
+  Categories `Biryani Restaurants`. `"alw"` → `Alwal`. `"rest"` → three categories.
+  `"car rep"` → `Car Repair and Service`. `"zzzzz"` → nothing.
+- **All eight destinations the suggestions produced answer 200** on the deployed site.
+- The home page serves **no `datalist`**, and the field is
+  `role="combobox" aria-expanded="false"` with `value=""` — an empty box and no list.
+- `/search?q=hyd` still answers 200, so the full-search path the form falls back to is intact.
+- `/hyderabad` and `/areas` answer 200.
+
+**Still not driven by a browser.** The deployment does not change that: focus, keystrokes, Escape,
+outside-click and the mobile layout need a human with a phone or a real browser session.
+
+### 23j. The files
 
 ```
 apps/main-website/src/lib/search-suggest.ts         the rules: minimum length, matching, highlighting, arrow keys

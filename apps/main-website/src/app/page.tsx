@@ -34,12 +34,31 @@ const ITEMS_PER_CARD = 4;
  * capped at 1600px and the next at 1500px, so their left edges did not line up down the page. Every
  * section below uses SECTION for its padding and SHELL for its width, which is what makes the page
  * read as one column rather than several.
+ *
+ * The side padding is split out as SECTION_X only so that one section — Trending, below — can keep
+ * it exactly while setting its own vertical rhythm. The left edge is still shared, which is the
+ * part that matters.
  */
-const SECTION = "px-5 py-16 sm:px-8 sm:py-20 lg:px-12 lg:py-28 xl:px-16";
+const SECTION_X = "px-5 sm:px-8 lg:px-12 xl:px-16";
+const SECTION = `${SECTION_X} py-16 sm:py-20 lg:py-28`;
 const SHELL = "mx-auto w-full max-w-[1480px]";
 
-/** The card grid. Two up on a phone, four on a desktop, with room to breathe at both ends. */
-const CARD_GRID = "grid grid-cols-2 gap-x-5 gap-y-10 sm:gap-x-8 sm:gap-y-12 lg:grid-cols-4 lg:gap-x-10 lg:gap-y-14";
+/**
+ * Trending's own vertical padding: about half of SECTION's.
+ *
+ * It is the one section on a near-black background, so its padding is not just space — it is a
+ * black band, and at `py-28` the band was far taller than the row of logos inside it. The side
+ * padding and the shell are unchanged, so it still lines up with every section above and below.
+ */
+const TRENDING_SECTION = `${SECTION_X} py-8 sm:py-10 lg:py-12`;
+
+/**
+ * The card grid, used by Trending alone (the Featured row has its own, tighter one).
+ *
+ * The row gaps are set against the size of the circles in `BusinessCard`: they were spaced for a
+ * card half again as large as the one drawn now.
+ */
+const CARD_GRID = "grid grid-cols-2 gap-x-5 gap-y-6 sm:gap-x-8 sm:gap-y-8 lg:grid-cols-4 lg:gap-x-10 lg:gap-y-10";
 
 /**
  * The home page's own title and description.
@@ -283,7 +302,7 @@ export default async function HomePage() {
         ordering is something a visitor can judge rather than take on trust.
       */}
       {highlights.trending.length > 0 ? (
-        <section className={`bg-night text-white ${SECTION}`}>
+        <section className={`bg-night text-white ${TRENDING_SECTION}`}>
           <div className={SHELL}>
             <SectionHeading
               onDark
@@ -295,7 +314,7 @@ export default async function HomePage() {
                 </>
               }
             />
-            <p className="mx-auto -mt-2 mb-10 max-w-2xl text-center text-[15px] leading-relaxed text-brand-100 lg:mb-14">
+            <p className="mx-auto -mt-4 mb-6 max-w-2xl text-center text-[15px] leading-relaxed text-brand-100 lg:mb-8">
               The businesses people have contacted, saved and reviewed most in the last{" "}
               {highlights.trendingWindowDays} days.
             </p>
