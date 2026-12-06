@@ -1840,3 +1840,76 @@ named so nobody mistakes them for real businesses:
 
 Two listings are sitting in the moderation queue and can be archived or deleted whenever the owner
 likes. **Nothing was deleted, reset or re-seeded**, and every database check still rolls back.
+
+### 21n. The create-path fix, deployed and exercised
+
+Commit **`831414a`** `fix: a listing created straight into the queue tells its owner so`, deployed by
+Actions run **`47645522166`** (SHA `831414a6`), jobs `test`, `build`, `deploy` all **success**.
+
+**The first attempt tested the wrong build, and it is worth recording why.** The Actions run
+reported `deploy` successful at 11:47 and the request went out immediately; the App Service
+container did not finish restarting until **11:48:20**, so listing `251` was created by the
+*previous* build and sent nothing. A deployment being "successful" is the platform accepting the
+artefact, not the new process serving traffic — the log's own start-up banner is the only thing that
+says which build answered a request.
+
+Listing `251` was then **deleted** — `DELETE /api/v1/me/listings/251` → `200`,
+`{"outcome":"deleted"}`. It had never been published, so this took the hard-delete branch, which is
+the one that calls `ListingSeoOverrides.DeleteForListingAsync` before the staged copies go. That
+path ran against the live schema without error, which is the deleted-listing SEO fix exercised
+rather than reasoned about.
+
+Re-run against the new build: `POST /api/v1/me/listings` with `submitForReview: true` answered
+**201** — listing `252`, `status: pending_review`, `isPlaceholder: false` — and **both**
+acknowledgements followed:
+
+```
+11:49:20  Email accepted by Resend. Subject: QA Create Path Email Check 2 is waiting to be reviewed
+11:49:21  Email accepted by Resend. Subject: Review queue: QA Create Path Email Check 2 was submitted
+```
+
+### 21o. Every email this session caused, in order
+
+| Time (UTC) | Outcome |
+|---|---|
+| 11:36:17 | notification **108** `failed` — from-address refused |
+| 11:36:18 | notification **109** `failed` — same |
+| 11:38:34 | notification **110** `failed` — same (served by the pre-fix process) |
+| 11:40:30 | **accepted** — *New enquiry for hyd links* |
+| 11:41:48 | **accepted** — *hyd links is waiting to be reviewed* (S0039) |
+| 11:41:49 | **accepted** — *Review queue: hyd links was submitted* (S0039) |
+| 11:49:20 | **accepted** — *QA Create Path Email Check 2 is waiting to be reviewed* (S0039) |
+| 11:49:21 | **accepted** — *Review queue: QA Create Path Email Check 2 was submitted* (S0039) |
+
+**Five accepted, three refused, every one of them to the single allow-listed address, and none of
+the three refusals left this process.** Both halves are the designed behaviour: the refusals are
+recorded as `failed` notifications carrying the reason, and the acceptances carry a Resend provider
+id.
+
+### 21p. What is still open
+
+1. **How the emails look in a real mail client.** Five messages are in the allow-listed inbox; none
+   has been opened by this work. The templates are asserted by `EmailLayoutTests`, which is not the
+   same thing.
+2. **`owner_registered`** has never been sent. The test account was already onboarded, and the email
+   is once per account by design. Its rows are covered by `notification_kinds_s0039.sql`.
+3. **A completed Cashfree payment.** Order `listing-250-20261206114302` is open, payable and backed
+   by a real attempt row; finishing it needs a browser and a sandbox test card. Activation, webhook
+   delivery from a genuine payment, duplicate redelivery and the failure paths stay unproven.
+4. **The Cashfree sandbox dashboard webhook subscription** is still unregistered and still not a
+   functional blocker — `notify_url` is set per order, which section 19c proved works.
+5. **The five-page bug report.** Not available to this session. Six areas were traced from the names
+   the owner gave (21e) and two further defects were found independently (21b, 21l); anything else
+   in that report has not been looked at.
+6. **Filesystem application logging is still on**, at warning level, for the payment run. Turn it
+   off afterwards:
+   `az webapp log config -g hyderabad-links-qa-rg -n hyderabad-links-qa-api-01 --application-logging off`.
+7. **The repository still cannot rebuild its own database correctly** — section 19a, unchanged and
+   untouched by this work. `S0034` produces the eleven-column `listing_entitlements` view and the
+   live journal's fix for it (`S0035__entitlements_contract_and_staged_media_keys.sql`) is not in
+   this repository. The live database is correct; a fresh one built from these migrations would not
+   be. **This is the most important thing left**, and it was deliberately not attempted here: the
+   script belongs to another repository, and authoring a replacement is a decision rather than a
+   repair.
+8. **The QA objective (section 4) is still undefined.** Everything above is "the environment works";
+   none of it decides what QA is meant to prove.
