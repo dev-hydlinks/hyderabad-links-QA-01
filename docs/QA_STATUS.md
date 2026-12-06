@@ -2009,3 +2009,46 @@ by this session's tooling, not by the guard. Nothing is broken by the gap — th
 To finish: `npm run db:migrate`. It is additive — one `UPDATE` that only ever fills a NULL, and one
 `CREATE TABLE` — and it asserts its own post-conditions, rolling the whole script back on `THROW
 50040`.
+
+### 22f. S0040 applied (2026-12-06, same day)
+
+Done. `--what-if` first confirmed exactly one pending migration against `hyderab3_qa2_hl_db`; the
+apply reported `Executing … S0040 … Upgrade successful`, which means the script's own post-condition
+block passed — a failure there raises `THROW 50040` and rolls the whole script back.
+
+**Note on the host.** The target is `198.38.93.235,1433/hyderab3_qa2_hl_db`: the approved shared
+SQL Server, not Azure SQL. That is the designated QA database (CLAUDE.md: the host may be shared
+with DEV, the databases are separate) and the guard's `--expect` check is what confirms identity.
+
+**Post-condition 1 — the mapping.** All 7 segments now carry categories and all 17 categories report
+a segment; 0 unplaced. The distribution is S0030's mapping exactly: `services` 7, `health-and-wellness`
+3, `professional` 3, and `food`/`stays`/`retail`/`education` 1 each. Nothing was overwritten, and
+could not have been: the `UPDATE` matches only `parent_id IS NULL`, and every one of the 17 reported
+`segmentSlug: null` beforehand.
+
+**Post-condition 2 — the table.** `database/sqlserver/checks/url_tombstones_s0040.sql` is new and
+passes with 9 assertions: the row shape, `created_at` defaulting, the path as primary key (so the
+resolver's lookup is a seek and the API's `MERGE` replaces rather than accumulates), and four
+refusals that matter — an absolute URL as a target (an open redirect, served permanently, from a
+table nobody looks at), a path without a leading slash, a self-referential row, and an unrecognised
+`reason`.
+
+**Checks.** `npm run db:check`: **36 of 36 pass**, 465 assertions. One documented SKIP inside
+`v0002_smoke` (full-text needs the dev seed).
+
+**Segment indexing, verified live.** Only `services` became indexable — 3 listings beneath it
+transitively. The other six report `0 active listing(s), 1 needed` and stay `noindex, follow`, so
+**no thin page was created**. All seven now render their categories (7, 3, 3, 1, 1, 1, 1 links).
+The API sitemap went from 11 pages to 12 and the served sitemap from 25 URLs to 26; every one of the
+26 answers 200 and **none** carries `noindex`, so the sitemap and the pages still agree.
+
+**Deleted-listing redirects — what is and is not proved.** Three of the four layers are verified:
+the table's constraints (the 9 assertions above), the resolver's logic (4 unit tests, including that
+a tombstone never shadows a live listing and that `slug_history` still wins over one), and the
+resolver's live read — `/NoSuchPlace` and two other 404s answer cleanly now the table exists, which
+is the tombstone query executing against it rather than being skipped by its `OBJECT_ID` guard.
+
+**Not proved: the write.** `UrlTombstones.RecordListingDeletionAsync` has not been observed running,
+because the only way to make it run is to delete a listing — which is destructive and was not
+authorised. To close it: create a throwaway listing (owner OTP needed), delete it, and confirm its
+address 308s to its category-in-area page.
