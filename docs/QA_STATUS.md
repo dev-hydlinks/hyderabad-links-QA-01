@@ -1,6 +1,10 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-06 — the **QA completion release**: section 21. Three sessions' uncommitted
+**Updated:** 2026-12-06 — the **QA completion release**: section 21. Deployed to all three QA
+targets, walked with a real owner OTP, and **the first real emails this project has ever sent were
+accepted by Resend** (section 21j) — including both new S0039 kinds. One further gap was found by
+the walk-through and fixed: a listing created straight into the review queue told the owner nothing
+(section 21l). Three sessions' uncommitted
 work was reconciled and reviewed, two comments that named non-existent tests were corrected, one new
 defect was found and fixed (a check-then-insert race in the taxonomy-suggestion duplicate rule,
 section 21b), **`S0039` was applied to `hyderab3_qa2_hl_db`** and all 35 database checks passed
@@ -1630,3 +1634,209 @@ owner gave.
 
 **The five-page bug report was not in this session's context.** Any item in it outside these six has
 not been looked at, and nothing here should be read as saying otherwise.
+
+### 21f. Committed, pushed and deployed
+
+Commit **`2cb52a4`** `feat: QA completion release — Cashfree, Resend, timeouts and S0039`, **128
+files, +9,605 −2,835**, on `checkpoint/db-target-guard-enforcement`. The push also carried
+`7ffde85` (the city-first URL work), which had been sitting unpushed since 2026-12-05, so the remote
+moved `141bb0c..2cb52a4`.
+
+**No secret and no unrelated file entered git.** `backend/.../appsettings.Development.json` and both
+`.env.local` files were confirmed git-ignored by `git check-ignore` and untracked; the staged diff
+was scanned for key-shaped strings and the only matches were documented placeholders in tests and
+prose. `global.json` and `.gitignore` were identical to `HEAD` at commit time, and still are after
+the Vercel work — the `.env*` line the Vercel CLI appends, which would shadow the tracked
+`apps/main-website/.env.example`, did not reappear.
+
+**There is no pnpm history to resolve.** `pnpm` appears nowhere in the repository, in any tracked
+file or in the git history, and `pnpm-lock.yaml` has never existed. This is an npm workspaces
+monorepo with one lockfile, and `package.json` now pins `packageManager: npm@11.20.0` so it stays
+one. The real lockfile question was a different one and is closed: `engines.node` was `24.x` while
+both Vercel projects build on Node 26, which `README.md` recorded as drift. `engines.node` is `26.x`
+now and the three `ci-*.yml` workflows use Node 26, so the repository, CI and both deployments
+finally agree.
+
+| Target | How | Result |
+|---|---|---|
+| `hyderabad-links-qa-api-01` | **GitHub Actions**, triggered by the push (`backend/**`) | run **`47644165924`**, SHA `2cb52a4a`, jobs `test`, `build`, `deploy` **all success** |
+| `hyderabad-links-qa-01-main-website` | Vercel, automatically from the same push | **Ready**, production, `…-9oik4nzdh-hyderabad-links.vercel.app` |
+| `hyderabad-links-qa-01-staff-website` | Vercel, automatically from the same push | **Ready**, production, `…-6tdf37ptz-hyderabad-links.vercel.app` |
+
+Both websites deployed themselves: they are linked to this repository with
+`checkpoint/db-target-guard-enforcement` as their production branch, so no `vercel deploy` was
+needed and none was run.
+
+### 21g. The deployed release, probed
+
+| Check | Result |
+|---|---|
+| `/health/live`, `/health/ready` | **200**, repeatedly, including after both App Service restarts |
+| `/api/v1/public/plans` | **200** — serving and reading the QA database |
+| `/api/v1/public/page-eligibility` | **200**, **265 verdicts, 11 indexable**. This answered **500** on every request before the `GetInt32`/`GetInt64` fix, which is what de-indexed the site |
+| `/api/v1/public/sitemap` | **200**, with `listings`, `pages` and `truncated` |
+| `/api/v1/public/listings/search?page=…` | **200** at pages 1, 1,000, 200,000,000 **and 2,147,483,647** — the last returning `{"items":[],"page":2147483647,"total":3,"totalPages":1}`. The two largest answered **500** before `Pagination.Offset`, because the `int` multiplication wrapped to a negative OFFSET |
+| `/api/v1/public/blog?page=2147483647` | **200**, same fix |
+| `POST /api/v1/webhooks/cashfree` unsigned | **400** |
+| `POST /api/v1/webhooks/payu` | **404 — gone** |
+| `GET /api/v1/payments/cashfree/return` with no order | **302**, claiming nothing |
+| `/api/v1/me/**`, `/customer/**`, `/admin/**`, `/super-admin/**` anonymously | **401** on all four |
+| Main website CSP | names the five `*.cashfree.com` hosts and `sdk.cashfree.com`; **PayU appears nowhere**. HSTS `max-age=31536000; includeSubDomains` |
+| Staff website | `/` **307 → /login**, `/login` **200** |
+
+### 21h. The owner journey, walked with a real OTP
+
+**Authorized by the owner for the one test, and nothing was bypassed.** `Auth__DummyOtpEnabled` is
+absent from the App Service and was never set; the code came from a real HYONWEB SMS.
+
+| Step | Result |
+|---|---|
+| `POST /api/v1/auth/owner/otp/request` for `8885417989` | **202 Accepted** — one real, paid SMS |
+| `POST /api/v1/auth/owner/otp/verify` | **200**, access and refresh tokens issued (neither printed anywhere) |
+| `GET /api/v1/me` | **200** — user 97, `needsOnboarding: false` |
+| `GET /api/v1/me/listings` | **200** — two: `193` a placeholder draft, `135` active |
+
+**Then the listing-editing defect was reproduced in the one state that triggers it, and it is
+fixed.** Listing 193 was a genuine placeholder (`isPlaceholder: true`, `status: draft`, no category,
+no address, no description) — exactly the row *Add a business* creates. `PUT /api/v1/me/listings/193`
+filling it in **and** `submitForReview: true` in the same save answered **200**, with
+`status: pending_review` and `isPlaceholder: false`.
+
+That is the request that answered **500** on this deployment on 2026-12-04, three times in
+thirty-eight seconds. It is the primary owner journey — add a business, fill it in, submit it — and
+it now completes.
+
+### 21i. Resend on QA: configured, and what the first real attempt proved
+
+App Service settings added (`Email__Provider=resend`, `Email__AllowedRecipients`,
+`Email__AdminAddress`, `Email__SiteBaseUrl`, `Email__StaffBaseUrl`). Values passed through a
+mode-0600 temporary file, deleted immediately. **`Email__UnrestrictedSendApproved` is absent and was
+never set**, and `Auth__DummyOtpEnabled` is still absent — both confirmed by reading the settings
+back. The allow-list holds exactly **one** address, the owner's own verified Resend account.
+
+The API confirmed it at start-up, in its own log:
+
+```
+NOTE: email delivery is restricted to 1 allow-listed recipient(s); anything else is
+refused before a request leaves this process.
+```
+
+**The first real attempt failed, honestly, and found a configuration defect nothing else would
+have.** Submitting listing 193 queued two notifications — `108` to the owner and `109` to the staff
+address — and both were refused *before any request left the process*:
+
+```
+fail: ...Notifier[0] Notification 108 could not be delivered.
+System.InvalidOperationException: Email:FromAddress is not a valid address, so nothing
+was sent. Set it to a single address on a domain verified with the provider.
+```
+
+`Resend__FromEmail` on the App Service held **the address followed by stray interface label text**
+— 41 characters containing spaces, evidently a copy-paste of a dashboard button's caption along with
+the address. `EmailAddress.TryNormalize` refuses whitespace, deliberately, because a newline in an
+address is how an extra header reaches a provider's API; so the adapter refused it rather than
+posting it into Resend's JSON. The value was never printed, here or anywhere: it was diagnosed by
+reporting only its length, whether it contained spaces, and its domain.
+
+Corrected to `onboarding@resend.dev` (21 characters, valid), which restarted the App Service a
+second time; `/health/live` answered 200 afterwards.
+
+**What this episode actually demonstrates** is the behaviour section 20c claimed and nothing had yet
+tested: a refusal **throws**, `Notifier` records a `failed` notification carrying the reason, and
+nothing anywhere reported that somebody had been told something when nobody had. Two notification
+rows say exactly what went wrong. That is the designed direction of failure, observed under real
+conditions.
+
+### 21j. The first real emails this project has ever sent
+
+Three, all to the one allow-listed address, all accepted by Resend. From the deployed API's own log:
+
+| Time (UTC) | Notification kind | Subject | Resend |
+|---|---|---|---|
+| 11:40:30 | `enquiry_received` | *New enquiry for hyd links* | **HTTP 200**, accepted, provider id `01a24b27…` |
+| 11:41:48 | `listing_submitted` **(S0039, new)** | *hyd links is waiting to be reviewed* | **HTTP 200**, accepted, provider id `01a24b29…` |
+| 11:41:49 | `admin_listing_submitted` **(S0039, new)** | *Review queue: hyd links was submitted* | **HTTP 200**, accepted, provider id `01a24b29…` |
+
+The log line is `Email accepted by Resend. Subject: … | provider id: …`, and the request before it is
+`POST https://api.resend.com/emails` → `200` in 578 ms.
+
+**What that chain proves, which nothing before it did.** S0039 is applied and the two new kinds pass
+the widened CHECK constraint; the templates render and are accepted; the allow-list permits the one
+address and refuses by default; the idempotency key is attached; and `Notifier` marks the rows sent.
+The notification path is no longer "written and tested" — it works, on QA, against the real
+provider.
+
+**Still not proven:** how the templates look in a real mail client. That needs somebody to open the
+three messages. The owner-registration welcome email (`owner_registered`) was **not** exercised,
+because this account was already onboarded — `needsOnboarding: false` — and that email is once per
+account by design. Its row-level behaviour is covered by `notification_kinds_s0039.sql` assertions 1
+to 3, which passed against the live database.
+
+**Not a single email went anywhere else.** `Email__AllowedRecipients` holds one address, the
+`AllowListedEmailSender` is the only way an `IEmailSender` resolves, and
+`Email__UnrestrictedSendApproved` is absent.
+
+### 21k. The payment path, as far as it goes without a browser
+
+| Check | Result |
+|---|---|
+| `GET /api/v1/me/listings/135/subscription` | **200** — the screen that answered **500** on `u.phone` (section 15). `paymentsAvailable: true`, plan Verified, ₹399.00, paid until 2027-12-05 |
+| `POST /api/v1/me/listings/250/subscription/order` | **200** — order `listing-250-20261206114302`, 39,900 paise, INR, a 148-character `paymentSessionId` (never printed), and **`mode: sandbox`** |
+
+Both of those are `ReadEntitlement`, the method the missing column broke, and both now work against
+the live QA schema. The order is a **real Cashfree sandbox order created by the deployed API**, and
+unlike the probe in section 19c this one has **an attempt row in our own database** — so its webhook
+and its browser return would settle against something real rather than answering `unknown_order`.
+
+`mode: sandbox` is section 18's fix observed end to end: the environment is decided once, by the API
+from `Payments:Environment`, and travels to the browser with the session rather than being written
+into the component.
+
+**No payment was completed, and none can be from here.** Cashfree's sandbox checkout is a hosted
+page where a test card is typed in; that needs a browser, and the only browser tool offered to this
+session belongs to a connector authenticated to the **DEV** Vercel account, which must not be used.
+So **subscription activation, webhook delivery from a genuine payment, duplicate handling on a real
+redelivery, and the failed/cancelled paths remain unproven** — unchanged from section 19d, except
+that the order now exists and is payable.
+
+To finish it the owner needs to open
+`/account/listings/250/subscription` on the QA main website, press *Get Verified*, and pay with a
+Cashfree sandbox test card. Filesystem application logging is **still enabled at warning level** on
+the App Service for exactly that run; turn it off afterwards with
+`az webapp log config -g hyderabad-links-qa-rg -n hyderabad-links-qa-api-01 --application-logging off`.
+
+### 21l. One more gap, found by the walk-through and fixed
+
+**A listing created straight into the review queue told the owner nothing.**
+
+`Update` and `Submit` both acknowledge entering the queue. `Create` did not — and it is not a dead
+path: the dashboard's single *Submit for review* button calls `createListing` when there is no
+listing id yet and `updateListing` when there is
+(`apps/main-website/src/app/account/actions.ts:36`). So an owner adding a second business and
+submitting it heard nothing, while the identical action on a placeholder row sent two emails.
+
+That is precisely the asymmetry `ListingSubmissionNotifications` was written to prevent — its own
+comment says that sending only from `/submit` "would have made the common path the silent one". The
+reasoning was right; one path was missed. `Create` now sends the same acknowledgement, after its
+commit, on the condition `initialStatus == "pending_review"`. No `currentStatus` test is needed
+there, unlike `Update`: a listing that has just been created cannot already have been in the queue.
+
+Pinned by `scripts/check-submission-acknowledged.test.mjs`, 3 tests, **mutation-checked**: removing
+the call from any of the three handlers fails it and names the handler. It also asserts the call sits
+*after* `tx.CommitAsync` in all three, which is the property that stops an unrecognised notification
+kind rolling back an owner's own work.
+
+### 21m. QA test data left behind, deliberately
+
+Three rows that were not there this morning, all on the `8885417989` owner account (user 97), all
+named so nobody mistakes them for real businesses:
+
+| What | Why it is there |
+|---|---|
+| Listing **193** `QA Placeholder Submit Check`, `pending_review` | the placeholder-submit fix, reproduced in the state that triggered the 500 |
+| Listing **250** `QA Submission Email Check`, `pending_review` | the S0039 submission emails, and the Cashfree sandbox order |
+| Enquiries **42** and **43** on `hyd links` | enquiry 42 proved the fail-closed refusal, 43 proved delivery |
+| Notifications **108**, **109**, **110** `failed`; three more `sent` | the honest record of both halves |
+
+Two listings are sitting in the moderation queue and can be archived or deleted whenever the owner
+likes. **Nothing was deleted, reset or re-seeded**, and every database check still rolls back.

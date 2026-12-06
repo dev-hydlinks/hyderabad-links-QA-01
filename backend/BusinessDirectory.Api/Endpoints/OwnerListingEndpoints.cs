@@ -228,6 +228,9 @@ public static class OwnerListingEndpoints
         ClaimsPrincipal principal,
         HttpContext http,
         SqlDatabase db,
+        Notifier notifier,
+        EmailSettings emailSettings,
+        ILogger<Program> logger,
         CancellationToken ct)
     {
         if (!MeEndpoints.TryGetUserId(principal, out var userId))
@@ -328,6 +331,29 @@ public static class OwnerListingEndpoints
         await WriteAudit(conn, tx, userId, "listing.created", listingId, http, ct);
         var dto = await LoadOwned(conn, tx, userId, listingId, ct);
         await tx.CommitAsync(ct);
+
+        /* A listing created straight into the queue is a submission, and it was the one submission
+           that said nothing.
+
+           `Update` and `Submit` both acknowledge entering the review queue; this route did not, so
+           whether an owner was told depended on which way they had reached the form. Both ways are
+           live: the dashboard calls `createListing` when there is no listing id yet and
+           `updateListing` when there is (`account/actions.ts`), with the same *Submit for review*
+           button behind both. So an owner adding a second business and submitting it heard nothing,
+           while the same action on a placeholder row sent two emails. That is the asymmetry
+           ListingSubmissionNotifications exists to avoid, left in the one path nobody checked.
+
+           No `currentStatus` test is needed here, unlike `Update`: a listing that has just been
+           created cannot already have been in the queue. `initialStatus` is the whole condition.
+
+           After the commit, and incapable of failing the creation: SendSubmittedAsync logs and
+           swallows everything, including a database without S0039. */
+        if (initialStatus == "pending_review")
+        {
+            await ListingSubmissionNotifications.SendSubmittedAsync(
+                conn, notifier, emailSettings, listingId, wasRejected: false, logger, ct);
+        }
+
         return Results.Created($"/api/v1/me/listings/{listingId}", dto);
     }
 
