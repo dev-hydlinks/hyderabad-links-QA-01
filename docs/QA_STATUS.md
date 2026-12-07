@@ -1,6 +1,6 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-08 — the **business URL structure** changed to `/{category}/{area}/{business}`: section 25. Every city-first business URL permanently redirects to it in one hop, deleted listings are now tombstoned at both addresses, and the sitemap, canonicals, social metadata and structured data all follow the API's one builder. `npm run verify` exit 0. No migration, no schema change and no Playwright suite. Previously 2026-12-08 — the **home page search row** corrected: section 24f, `02a29ba`, redeployed to the QA main website only, **not pushed**. Previously 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
+**Updated:** 2026-12-08 — the **business URL structure** changed to `/{category}/{area}/{business}`: section 25, committed as `56ba122`, **pushed** and **deployed to all three QA targets**, with the deployed redirects probed. Every city-first business URL permanently redirects to it in one hop, deleted listings are now tombstoned at both addresses, and the sitemap, canonicals, social metadata and structured data all follow the API's one builder. `npm run verify` exit 0. No migration, no schema change and no Playwright suite. Previously 2026-12-08 — the **home page search row** corrected: section 24f, `02a29ba`, redeployed to the QA main website only, **not pushed**. Previously 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
 and deployed to QA Vercel** (sections 23h–23i). The search box no longer opens a
 list of every category on click; from two characters it suggests matching businesses, categories and
 areas from one debounced lookup over the reads that already existed. `npm run verify` exit 0, and the
@@ -2437,6 +2437,72 @@ addresses, the capitalised forms of both and the `/{category}/{area}` parent.
 
 The builds log `ECONNREFUSED` because no API runs locally; that is the documented
 degrade-gracefully path, and both builds still exit 0.
+
+### Deployed — 2026-12-08
+
+Commit **`56ba122`**, pushed to `checkpoint/db-target-guard-enforcement`.
+
+| Target | How | Result |
+|---|---|---|
+| `hyderabad-links-qa-01-main-website` | Vercel, automatically from the push, then **redeployed** to rebuild the sitemap (below) | **Ready**, production, aliased to `https://hyderabad-links-qa-01-main-website.vercel.app` |
+| `hyderabad-links-qa-01-staff-website` | Vercel, automatically from the push | **Ready**, production |
+| `hyderabad-links-qa-api-01` | **`az webapp deploy`**, because GitHub Actions would not start — see below | `RuntimeSuccessful`, 1 instance successful, 0 failed; `/health/live` and `/health/ready` both **200** |
+
+Deployed as `devhydlinks-7658` (team `hyderabad-links`) and, for the API, under subscription
+`1aac81fb-e137-4f54-9cd8-15c9323d32ad` — the only App Service in it is
+`hyderabad-links-qa-api-01` in `hyderabad-links-qa-rg`, confirmed by `az webapp list` before
+deploying. The Vercel MCP connector, which reaches DEV, was not used. No `.vercel` directory was
+created and `git status` is clean.
+
+**GitHub Actions would not run.** The push touched 32 files under `backend/**`, which should have
+triggered `deploy-qa-api.yml`, and **no run was created at all**. A `workflow_dispatch` on the same
+ref did create run **`47900519103`**, which sat `queued` and then ended **`startup_failure` with no
+jobs ever created**; a re-run of it did the same, after about eight minutes queued. The workflow
+file is unchanged since `2cb52a4` and ran successfully from it as recently as the previous release,
+the repository is public with Actions `enabled`, and `actions/permissions` allows all actions — so
+this is a GitHub-side stall rather than anything in this repository, and it is **worth re-checking
+before the next release**. The API was therefore published the same way the workflow does it
+(`dotnet publish --configuration Release`, zipped, deployed to the same App Service and slot) rather
+than being left undeployed with the website already serving the new shape.
+
+**The sitemap needed a rebuild, and that is a finding worth keeping.** After the API deployment the
+website's `/sitemap.xml` kept serving the old addresses with `x-vercel-cache: HIT` and an `age` that
+climbed past **820 seconds** without ever resetting — well beyond the 300-second window declared on
+both the route and its API fetch, and a cache-busting query string did not move it either, because
+it is not part of the cache key. No sitemap function invocation appeared in the deployment's runtime
+logs in that window, so the background regeneration was not merely slow: it was not happening. Every
+other page refreshed on time. A `vercel redeploy` of the same commit rebuilt it, and the sitemap now
+lists both new addresses. **What this means for the next release:** a URL change does not reach
+`/sitemap.xml` by waiting, so a rebuild (or a `/api/revalidate` call) belongs in the deployment
+steps rather than being assumed.
+
+### The deployed redirects, probed
+
+Against `https://hyderabad-links-qa-01-main-website.vercel.app`, following redirects and counting
+hops. **No browser automation and no Playwright suite was run.**
+
+| Address | Hops | Ends at | Code |
+|---|---|---|---|
+| `/hyderabad/alwal/electricians/hyd-links` | **1** | `/electricians/alwal/hyd-links` | 200 |
+| `/hyderabad/nacharam/car-repair-and-service/rithik-automotives` | **1** | `/car-repair-and-service/nacharam/rithik-automotives` | 200 |
+| `/home-services/electricians/hyd-links` (pre-D61) | **1** | `/electricians/alwal/hyd-links` | 200 |
+| `/Hyderabad/Alwal/Electricians/Hyd-Links` | **1** | `/electricians/alwal/hyd-links` | 200 |
+| `/electricians/alwal` | **1** | `/hyderabad/alwal/electricians` | 200 |
+| `/areas/alwal` | **1** | `/hyderabad/alwal` | 200 |
+| `/electricians/alwal/no-such-business` | — | — | **404** |
+| `/electricians/alwal/hyd-links`, `/car-repair-and-service/nacharam/rithik-automotives` | — | themselves | 200 |
+| `/hyderabad`, `/hyderabad/alwal`, `/hyderabad/electricians`, `/hyderabad/alwal/electricians`, `/areas`, `/categories`, `/listings`, `/search?q=links` | — | themselves | 200 |
+| staff website `/` → `/login`, then `/login` | 1 | `/login` | 307 then 200 |
+
+Both business pages carry a canonical, an `og:url` and a `LocalBusiness` `url` that are the **new**
+address and nothing else, and their titles are the derived ones
+("Rithik automotives - Car Repair and Service in Nacharam, Hyderabad | HYDERABAD LINKS"). The
+sitemap lists the two new business addresses and the ten landing pages, `truncated: false`.
+
+Checked directly on the API as well (`/api/v1/public/resolve`), which is where the rules live:
+`listing` for both new addresses, `redirect` with the right target for the city-first, pre-city,
+capitalised and `/areas/**` forms, `notFound` for an unknown business slug, and `city`,
+`locality`, `subcategory` and `localityCategory` unchanged for the landing pages.
 
 ### Known limits carried forward
 
