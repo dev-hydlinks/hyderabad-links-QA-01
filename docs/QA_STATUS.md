@@ -1,6 +1,6 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
+**Updated:** 2026-12-08 — the **home page search row** corrected: section 24f, `02a29ba`, redeployed to the QA main website only, **not pushed**. Previously 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
 and deployed to QA Vercel** (sections 23h–23i). The search box no longer opens a
 list of every category on click; from two characters it suggests matching businesses, categories and
 areas from one debounced lookup over the reads that already existed. `npm run verify` exit 0, and the
@@ -2300,3 +2300,30 @@ apps/staff-website/src/lib/revalidate.ts               changed: and a save refre
 backend/.../Endpoints/AdminSeoEndpoints.cs             changed: one static page key
 backend/.../Listings/UrlSlugs.cs                       changed: one reserved first segment
 ```
+
+### 24f. The row under the home page search fields, corrected (2026-12-08)
+
+Commit **`02a29ba`**, 2 files, **not pushed**; the QA main website was redeployed from the working
+tree, and nothing else was.
+
+24a put "Show All Listings" in a section of its own with a rule above it, which made the white card
+taller for one line of text. It now shares one row with "Use my current location" — link left,
+button right, `mt-2`, no divider and no padding of its own.
+
+That button belongs to `LocalityCombobox`, which is one cell of the search bar's grid and so can
+only draw as wide as the location field. It takes an optional element to draw its button and status
+line into (`footerPortal`), so the home page lays both out across the whole card while the button
+keeps all of its own state and behaviour. **Everything else passes nothing and is unchanged** —
+verified on the deployed site: `/hyderabad` and `/hyderabad/home-services` still render the button
+inline and carry no "Show All Listings" link, and `/search` still renders it inline in the filter
+form.
+
+**One consequence, accepted deliberately.** `createPortal` runs only in the browser, so the button
+is no longer in the home page's server-rendered HTML; it appears when the page hydrates. It is a
+JavaScript-only control — geolocation, a fetch and component state — so it could never work without
+hydration anyway, and the row's height comes from the link beside it, so nothing moves when it
+arrives. The hydrated output matches the server's, so there is no mismatch warning.
+
+`npm run typecheck` and `npm run build` on `apps/main-website`: **exit 0**. No test suite was run,
+Playwright included, and no browser has driven this layout — the pixel alignment and the mobile wrap
+still want a human with a phone.
