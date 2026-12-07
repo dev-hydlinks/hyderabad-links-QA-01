@@ -500,13 +500,17 @@ export async function reportListing(
 }
 
 /**
- * One listing, addressed the way its public URL reads:
- * /hyderabad/beeramguda/restaurants/sri-krishna.
+ * One listing, by city, area, category and slug: `/api/v1/public/listings/{city}/{locality}/{category}/{slug}`.
  *
- * The API finds it by slug alone (unique since S0015) and then checks the other three segments, so
- * a wrong set is a 404 rather than a second URL for the same page. The resolver has already
- * established that they are right, so a 404 here means the listing went away between the two
- * calls.
+ * <b>This is an API address and not the page's public URL any more.</b> The public URL dropped its
+ * city segment at the D82 cutover (`/restaurants/beeramguda/sri-krishna`); this route kept all
+ * four, because the city is what lets the API tell apart an area name that two cities share, and
+ * because changing it would be renaming an endpoint for no reader's benefit.
+ *
+ * The API finds the listing by slug alone (unique since S0015) and then checks the other three
+ * segments, so a wrong set is a 404 rather than a second URL for the same page. The resolver has
+ * already established that they are right, so a 404 here means the listing went away between the
+ * two calls.
  */
 export async function getListing(
   citySlug: string,

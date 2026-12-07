@@ -6,17 +6,33 @@ undone. Decisions D61–D77 in `decisions.md` are the record of *why*; this is t
 ## The shapes
 
 ```
-/                                               the homepage (its own route)
-/hyderabad                                      the city
-/hyderabad/food                                 a segment
-/hyderabad/restaurants-and-food                 a category
-/hyderabad/restaurants                          a subcategory, city-wide
-/hyderabad/beeramguda                           a locality
-/hyderabad/beeramguda/restaurants               a subcategory in a locality
-/hyderabad/beeramguda/restaurants/sri-krishna   one listing
+/                                     the homepage (its own route)
+/hyderabad                            the city
+/hyderabad/food                       a segment
+/hyderabad/restaurants-and-food       a category
+/hyderabad/restaurants                a subcategory, city-wide
+/hyderabad/beeramguda                 a locality
+/hyderabad/beeramguda/restaurants     a subcategory in a locality
+/restaurants/beeramguda/sri-krishna   one listing
 ```
 
-Three things follow from that picture and are easy to miss.
+**A business address carries no city (D82).** Landing pages are city-first, because on those pages
+the city is the subject. The business page is not: it is the page that has to rank and the only
+address anybody types, prints or shares, and its three segments are what somebody actually searches
+— what the business does, where it is, which business. The city repeated what the area already
+said, in front of every listing URL in the directory, and it was the segment that stopped the
+scheme reaching a second city without either rewriting every business address or carrying a city
+word the locality already implies.
+
+Three more things follow from that picture and are easy to miss.
+
+**A business page and a category-in-area page are both three segments**, and the only thing that
+tells them apart is the first one: `/hyderabad/beeramguda/restaurants` is "restaurants in
+Beeramguda" and `/restaurants/beeramguda/sri-krishna` is one business. The resolver tries the city
+first at that depth, exactly as it already did at depth 1. It has to: `dbo.url_slugs` keeps a
+locality apart from a category inside a city (`city:<id>`) and cities in `root`, so the registry
+does not by itself refuse a category slugged like a city — the ordering decides that case rather
+than whichever lookup happened to run first.
 
 **All three taxonomy tiers sit at one depth.** A segment, a category and a subcategory are told
 apart by what their page lists, not by where it lives, because taxonomy slugs are unique across the
@@ -80,6 +96,15 @@ functions of the same row, so the resolver recognises an old shape and rebuilds 
 `/food/cafes/sri-krishna`, `/areas/beeramguda`, `/beeramguda/restaurants` typed without a prefix —
 all of these.
 
+The business cutover is one of them, and the one that carries the most: every listing URL this
+directory has ever published and had indexed is `/{city}/{area}/{category}/{business}`, and each
+one is now a 308 to `/{category}/{area}/{business}`. Depth 4 renders nothing at all any more, so
+the three leading segments are not even read — the slug identifies the listing (S0015) and the
+target is rebuilt from the row, which is also why a business refiled or moved since its URL was
+indexed still lands in the right place in one hop. The first two segments of a business address,
+`/{category}/{area}`, are not a page either; they 308 to the category-in-area page, because a 404
+for the parent of a page that exists is the sort of gap this file is otherwise about.
+
 **Data-driven.** A rename is not derivable, so `dbo.slug_history` records it. `/hyderabad/cafes`
 after "Cafes" became "Coffee Shops" resolves through a history row.
 
@@ -103,7 +128,10 @@ row is gone, so there is no identity for a history row to point at, and
 advertised in its own sitemap — became a bare 404.
 
 `dbo.url_tombstones` (S0040) records, at the moment of deletion, the one thing still true about the
-address: which area and category the business was in. The resolver reads it **last**, only for a
+address: which area and category the business was in. **Two rows per deletion since D82** — the
+canonical address and the city-first one — because the city-first address is the one in the index
+and on printed cards, and retiring only the new one would mean every listing deleted after the
+cutover 404ing where the links actually point. The resolver reads it **last**, only for a
 path that is otherwise 404, so a live page always wins and history still beats a tombstone. A 308 to
 "carpenters in Alwal" is more use to somebody than a 410, and it keeps the links pointing at that
 address counting for something. Both the read and the write are wrapped in `IF OBJECT_ID(...)`, so
@@ -238,7 +266,7 @@ that out from a report beats finding it out from a failed migration mid-deployme
 |---|---|
 | `BusinessDirectory.UnitTests/UrlResolverTests.cs` | the whole resolution table, including redirect chains |
 | `BusinessDirectory.UnitTests/IndexEligibilityTests.cs` | a gate that lets a thin page through |
-| `BusinessDirectory.UnitTests/PublicUrlTests.cs` | a handler building a path by hand |
+| `BusinessDirectory.UnitTests/PublicUrlTests.cs` | a handler building a path by hand, or a city segment back in a business address |
 | `scripts/check-url-parity.test.mjs` | `lib/urls.ts` and `PublicUrl.cs` drifting apart |
 | `scripts/check-reserved-slugs.test.mjs` | a new static route whose word a slug could shadow |
 | `scripts/check-cache-tags.test.mjs` | a tag declared, sent or allowed in only two of three places |

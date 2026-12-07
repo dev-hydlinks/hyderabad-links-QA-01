@@ -259,15 +259,22 @@ public static class UrlReports
 
                 var now = PublicUrl.ForListing(city, locality, category, slug);
                 var old = PublicUrl.Legacy.ForListing(parent, category, slug);
-                if (now is null || old is null)
+                var cityFirst = PublicUrl.Legacy.ForCityListing(city, locality, category, slug);
+                if (now is null || old is null || cityFirst is null)
                 {
                     Console.WriteLine($"listing\t(none)\t(none)\t{slug} has no primary category");
                     unmapped++;
                     continue;
                 }
 
+                /* Two old addresses per listing, both of which have to reach the new one in one
+                   hop: the pre-city `/{parent}/{category}/{business}` and the city-first
+                   `/{city}/{area}/{category}/{business}` this directory published between the D61
+                   and D82 cutovers. The second is the one in the index, so leaving it out of the
+                   map would be checking the migration nobody is relying on. */
                 Console.WriteLine($"listing\t{old}\t{now}");
-                rows++;
+                Console.WriteLine($"listing\t{cityFirst}\t{now}");
+                rows += 2;
             }
         }
 

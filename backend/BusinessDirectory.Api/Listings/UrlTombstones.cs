@@ -54,9 +54,20 @@ public static class UrlTombstones
     /// <para>
     /// Writes nothing, and reports false, when the listing has no public address to retire — no
     /// primary category, so <see cref="PublicUrl.ForListing"/> would have answered null and the
-    /// listing never had a page. Also writes nothing when the target would be the path itself,
-    /// which cannot happen for a listing (a listing path is four segments and its category page is
-    /// three) but is refused by <c>url_tombstones_not_self</c> rather than assumed away.
+    /// listing never had a page. Also writes nothing for a row whose target would be the path
+    /// itself: a business path begins with its category and the page it is being sent to begins
+    /// with the city, so the two cannot be equal, but <c>url_tombstones_not_self</c> refuses it
+    /// rather than it being assumed away.
+    /// </para>
+    ///
+    /// <para>
+    /// <b>Both of the listing's addresses are retired, not only its current one (D82).</b> The
+    /// canonical address is <c>/{category}/{area}/{business}</c>; the city-first
+    /// <c>/{city}/{area}/{category}/{business}</c> is the one that is in the index, printed on
+    /// cards and linked from other sites, because it is what this directory published for the
+    /// whole of its life before that cutover. Writing only the new one would mean a listing
+    /// deleted after this release had its <i>indexed</i> address 404 — reintroducing, for every
+    /// future deletion, the exact gap this file was written to close.
     /// </para>
     ///
     /// <para>
@@ -97,41 +108,50 @@ public static class UrlTombstones
             listingSlug = reader.GetString(3);
         }
 
-        var path = PublicUrl.ForListing(citySlug, localitySlug, categorySlug, listingSlug);
-        if (path is null)
-        {
-            return false;
-        }
-
         /* The listing's own category-in-area page: "carpenters in Alwal" for a carpenter in Alwal.
            The nearest page that is still true, rather than the city page, which would be true of
            every deletion and useful for none. */
         var target = PublicUrl.ForLocalityCategory(citySlug, localitySlug, categorySlug);
-        if (string.Equals(path, target, StringComparison.Ordinal))
+
+        /* Both addresses, newest first: the canonical one, and the city-first one that is what is
+           actually indexed and linked. One MERGE each, in the caller's transaction. */
+        string?[] paths =
+        [
+            PublicUrl.ForListing(citySlug, localitySlug, categorySlug, listingSlug),
+            PublicUrl.Legacy.ForCityListing(citySlug, localitySlug, categorySlug, listingSlug),
+        ];
+
+        var written = false;
+        foreach (var path in paths)
         {
-            return false;
+            if (path is null || string.Equals(path, target, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            /* Guarded on the table existing, like the read is: the API is deployed before S0040 is
+               applied (`SchemaContract.ToleratedAbove`), and in that window a delete must still
+               succeed. A listing deleted then simply has no tombstone, which is the behaviour this
+               whole file replaced -- not a failed delete, which would be worse than either. */
+            await using var write = new SqlCommand(
+                @"IF OBJECT_ID('dbo.url_tombstones', 'U') IS NOT NULL
+                  BEGIN
+                      MERGE dbo.url_tombstones AS t
+                      USING (SELECT @path AS path) AS s ON t.path = s.path
+                      WHEN MATCHED THEN
+                          UPDATE SET target = @target, reason = @reason, created_at = SYSDATETIMEOFFSET()
+                      WHEN NOT MATCHED THEN
+                          INSERT (path, target, reason) VALUES (@path, @target, @reason);
+                  END",
+                conn, tx);
+            write.Parameters.AddWithValue("path", path);
+            write.Parameters.AddWithValue("target", target);
+            write.Parameters.AddWithValue("reason", ListingDeleted);
+            await write.ExecuteNonQueryAsync(ct);
+            written = true;
         }
 
-        /* Guarded on the table existing, like the read is: the API is deployed before S0040 is
-           applied (`SchemaContract.ToleratedAbove`), and in that window a delete must still
-           succeed. A listing deleted then simply has no tombstone, which is the behaviour this
-           whole file replaced -- not a failed delete, which would be worse than either. */
-        await using var write = new SqlCommand(
-            @"IF OBJECT_ID('dbo.url_tombstones', 'U') IS NOT NULL
-              BEGIN
-                  MERGE dbo.url_tombstones AS t
-                  USING (SELECT @path AS path) AS s ON t.path = s.path
-                  WHEN MATCHED THEN
-                      UPDATE SET target = @target, reason = @reason, created_at = SYSDATETIMEOFFSET()
-                  WHEN NOT MATCHED THEN
-                      INSERT (path, target, reason) VALUES (@path, @target, @reason);
-              END",
-            conn, tx);
-        write.Parameters.AddWithValue("path", path);
-        write.Parameters.AddWithValue("target", target);
-        write.Parameters.AddWithValue("reason", ListingDeleted);
-        await write.ExecuteNonQueryAsync(ct);
-        return true;
+        return written;
     }
 
     /// <summary>

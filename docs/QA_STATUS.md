@@ -1,6 +1,6 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-08 — the **home page search row** corrected: section 24f, `02a29ba`, redeployed to the QA main website only, **not pushed**. Previously 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
+**Updated:** 2026-12-08 — the **business URL structure** changed to `/{category}/{area}/{business}`: section 25. Every city-first business URL permanently redirects to it in one hop, deleted listings are now tombstoned at both addresses, and the sitemap, canonicals, social metadata and structured data all follow the API's one builder. `npm run verify` exit 0. No migration, no schema change and no Playwright suite. Previously 2026-12-08 — the **home page search row** corrected: section 24f, `02a29ba`, redeployed to the QA main website only, **not pushed**. Previously 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
 and deployed to QA Vercel** (sections 23h–23i). The search box no longer opens a
 list of every category on click; from two characters it suggests matching businesses, categories and
 areas from one debounced lookup over the reads that already existed. `npm run verify` exit 0, and the
@@ -2327,3 +2327,129 @@ arrives. The hydrated output matches the server's, so there is no mismatch warni
 `npm run typecheck` and `npm run build` on `apps/main-website`: **exit 0**. No test suite was run,
 Playwright included, and no browser has driven this layout — the pixel alignment and the mobile wrap
 still want a human with a phone.
+
+## 25. The business URL structure: `/{category}/{area}/{business}` (2026-12-08)
+
+The business page's address lost its city segment. Landing pages are unchanged.
+
+```
+before   /hyderabad/madhapur/restaurants/abc-restaurant
+after    /restaurants/madhapur/abc-restaurant
+```
+
+Decision **D82** in `docs/decisions.md`; the map is `docs/seo-architecture.md`, updated with it.
+
+### Why, in one paragraph
+
+The business page is the one that has to rank and the only address anybody types, prints or shares,
+and its three segments are now exactly what somebody searches: what the business does, where it is,
+which business. The city segment said what the area already said, in front of every listing URL in
+the directory — and it was the segment that stopped the scheme reaching a second city without
+either rewriting every business address or carrying a city word the locality already implies. The
+architecture now expands by adding cities to the landing pages, not by lengthening every business
+URL.
+
+### What the shapes are now
+
+```
+/hyderabad                            the city
+/hyderabad/food                       a segment
+/hyderabad/restaurants-and-food       a category
+/hyderabad/restaurants                a subcategory, city-wide
+/hyderabad/beeramguda                 a locality
+/hyderabad/beeramguda/restaurants     a subcategory in a locality
+/restaurants/beeramguda/sri-krishna   one business
+```
+
+A business page and a category-in-area page are both three segments, and only the **first** segment
+tells them apart. The resolver tries the city first at that depth, exactly as it already did at
+depth 1 — it has to, because `dbo.url_slugs` keeps a locality apart from a category inside a city
+and holds cities in a different scope (D65), so the registry does not by itself refuse a category
+slugged like a city. The ordering decides that case rather than whichever lookup ran first.
+
+### The migration
+
+| Old address | Answer |
+|---|---|
+| `/{city}/{area}/{category}/{business}` | **308** to `/{category}/{area}/{business}` |
+| `/{parent}/{category}/{business}` (pre-D61) | **308**, as before, now to the new shape |
+| `/{category}/{area}` — a business URL with its last segment removed | **308** to `/{city}/{area}/{category}` |
+| a renamed business, at either old address | **308**, through `slug_history`, to the address it has now |
+| a deleted business, at either old address | **308** to its category-in-area page, through `url_tombstones` |
+| a business slug with no verified identity | **404**, unchanged (D76) |
+
+Depth 4 renders **no page at all** any more, so its three leading segments are not even read: the
+slug identifies the listing (S0015) and the target is rebuilt from the row. That is what keeps a
+business which has been refiled or relocated since its URL was indexed to **one hop** — and it is
+why `/hyderabad/nacharam/restaurants/hyd-links` answers with the address the listing has now rather
+than with the one the old URL described.
+
+`/{category}/{area}` is in the table because it is the parent of a business address: it is what a
+crawler asks for next and what somebody editing the address bar arrives at. It is not a new page —
+it 308s to the page that already means "restaurants in Beeramguda", so no second address for that
+page was created.
+
+### Tombstones: two rows per deletion, not one
+
+`UrlTombstones.RecordListingDeletionAsync` now writes the canonical address **and** the city-first
+one. The city-first address is the one in the index, on printed cards and in other sites' links,
+because it is what this directory published for its whole life before this release. Writing only
+the new one would have meant every listing deleted after today 404ing exactly where the links point
+— re-creating, for every future deletion, the gap S0040 exists to close. Rows already in
+`dbo.url_tombstones` are city-first paths and keep working untouched.
+
+### SEO, and what was deliberately left alone
+
+- **Canonicals, Open Graph, Twitter cards and `LocalBusiness` JSON-LD** all read the API's own
+  `url` field, which is `PublicUrl.ForListing` over the same row. They moved with it and could not
+  have disagreed.
+- **The sitemap** is built from the same builder, so it advertises only new addresses. Its caching,
+  its 50,000 cap and its invalidation tags are untouched.
+- **Duplicate indexing** is prevented the way it already was: one canonical per page, every old
+  variant a permanent redirect rather than a second live address, and nothing new serving a 200 at
+  two paths.
+- **Titles and descriptions** were already derived per listing from its own name, category, area
+  and city, with the staff override on top. Nothing was invented, no keyword list was introduced,
+  and no search-volume claim is made anywhere in this work.
+- **Eligibility, publication rules and the slug registry are untouched.** No migration, no schema
+  change, no new table and no second URL system: the shape is one expression in
+  `PublicUrl.ForListing`, which the fifteen handlers that emit a listing URL all call.
+- **Breadcrumbs were left as Home / city / area / category / business.** Every crumb is a real page
+  and `BreadcrumbList` does not require path nesting, so reordering them to mirror the URL would
+  have been churn on seventeen templates for no gain.
+
+### Verified by running it
+
+| Command | Result |
+|---|---|
+| `npm run test:scripts` | **416 passed, 0 failed** |
+| `npm run test:web` | **70 passed, 0 failed** |
+| `npm run typecheck` | passed, both websites |
+| `npm run build` | passed, both production builds |
+| `dotnet build backend/BusinessDirectory.sln` | succeeded, **0 warnings** |
+| `dotnet test backend/BusinessDirectory.sln` | **1,183 unit + 379 integration = 1,562 passed, 0 failed** |
+| `npm run verify` | **exit 0** |
+
+`scripts/check-url-parity.test.mjs` now pins the new shape on both sides and asserts that **no**
+business address contains a city segment, in `PublicUrl.cs` and in `lib/urls.ts`. New resolver
+tests cover the city-first redirect, the one-hop property, the moved-listing case, both tombstone
+addresses, the capitalised forms of both and the `/{category}/{area}` parent.
+
+The builds log `ECONNREFUSED` because no API runs locally; that is the documented
+degrade-gracefully path, and both builds still exit 0.
+
+### Known limits carried forward
+
+- **308, not 301.** Both are permanent and search engines consolidate on either; 308 is what
+  `permanentRedirect` in the Next.js App Router emits, and the redirect targets are decided by the
+  API per path, so they cannot be expressed as static `next.config` rules where a status code could
+  be chosen. Changing the number would mean adding middleware that re-resolves every request — a
+  second resolver, which is the defect this architecture exists to avoid.
+- The staff website derives two of the pages it asks to refresh from the first segments of
+  `listing.url`, which now name redirect paths rather than the city and locality pages. Nothing
+  breaks: the listing's own page is still refreshed by name, the area and category-in-area pages are
+  still refreshed through the `/areas/**` translation, and every other page catches up inside its
+  ordinary window. The staff site stays frozen (D74).
+- Everything listed under section 14's "known gaps" is unchanged, including the single sitemap file
+  and the two indexing gates that are configured off.
+

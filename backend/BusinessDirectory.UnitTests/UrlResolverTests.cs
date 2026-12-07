@@ -125,9 +125,31 @@ public class UrlResolverTests
     [Fact]
     public async Task A_listing_renders_on_its_own_path()
     {
-        var resolution = await Resolve("/hyderabad/alwal/electricians/hyd-links");
+        /* /{category}/{area}/{business} (D82): three segments, no city. */
+        var resolution = await Resolve("/electricians/alwal/hyd-links");
         Assert.Equal(UrlResolver.Outcome.Listing, resolution.Kind);
         Assert.Equal("hyd-links", resolution.ListingSlug);
+        Assert.Equal("electricians", resolution.CategorySlug);
+        Assert.Equal("alwal", resolution.LocalitySlug);
+
+        /* The city comes off the row even though the path does not carry it, because the page's
+           breadcrumb and its city link need it. */
+        Assert.Equal("hyderabad", resolution.CitySlug);
+    }
+
+    [Fact]
+    public async Task A_business_page_is_told_apart_from_a_category_in_area_page_by_its_first_segment()
+    {
+        /* Both are three segments. `/hyderabad/alwal/electricians` is "electricians in Alwal" and
+           `/electricians/alwal/hyd-links` is one business, and the only thing that distinguishes
+           them is whether the first segment is a city. The city is tried first, at this depth as
+           at depth 1. */
+        Assert.Equal(
+            UrlResolver.Outcome.LocalityCategory,
+            (await Resolve("/hyderabad/alwal/electricians")).Kind);
+        Assert.Equal(
+            UrlResolver.Outcome.Listing,
+            (await Resolve("/electricians/alwal/hyd-links")).Kind);
     }
 
     // ---- the legacy shapes ----------------------------------------------------------------------
@@ -145,15 +167,51 @@ public class UrlResolverTests
     // the courtesy forms, typed without any prefix
     [InlineData("/beeramguda", "/hyderabad/beeramguda")]
     [InlineData("/beeramguda/restaurants", "/hyderabad/beeramguda/restaurants")]
+    /* A business address with its last segment taken off -- what a crawler asks for next, and
+       what somebody editing the address bar arrives at. It is not a page of its own; it goes to
+       the page that already means "restaurants in Beeramguda". */
+    [InlineData("/restaurants/beeramguda", "/hyderabad/beeramguda/restaurants")]
+    // and the broader tiers in that position still go up rather than sideways (D70)
+    [InlineData("/food/beeramguda", "/hyderabad/food")]
     public async Task Every_legacy_shape_redirects_to_its_canonical_url(string from, string to) =>
         await Redirects(from, to);
 
     [Fact]
     public async Task The_old_listing_path_redirects_through_the_listing_itself()
     {
-        /* Rebuilt from the row, not from the segments: the new path needs a city and a locality
-           that the old path never carried. */
-        await Redirects("/home-services/electricians/hyd-links", "/hyderabad/alwal/electricians/hyd-links");
+        /* Rebuilt from the row, not from the segments: the canonical path needs a locality that
+           the pre-city path never carried. */
+        await Redirects("/home-services/electricians/hyd-links", "/electricians/alwal/hyd-links");
+    }
+
+    /// <summary>
+    /// The city-first business address — every listing URL this directory published and had
+    /// indexed before D82 — permanently redirects to the new one.
+    ///
+    /// <para>
+    /// The migration that matters. There is no page at that depth any more, so the three leading
+    /// segments are not even read: the slug identifies the listing and the target is rebuilt from
+    /// the row, which is also why a business refiled or moved since the URL was indexed still
+    /// lands in the right place in one hop.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task The_city_first_business_address_redirects_to_the_new_one()
+    {
+        await Redirects("/hyderabad/alwal/electricians/hyd-links", "/electricians/alwal/hyd-links");
+
+        // One hop: the target is a page, not another redirect.
+        var second = await Resolve("/electricians/alwal/hyd-links");
+        Assert.Equal(UrlResolver.Outcome.Listing, second.Kind);
+    }
+
+    [Fact]
+    public async Task A_city_first_business_address_whose_listing_has_moved_still_takes_one_hop()
+    {
+        /* The old URL describes where the business *was*. The slug is what identifies it, so the
+           answer is where it is now -- not a 308 to an address that would 308 again. */
+        await Redirects(
+            "/hyderabad/nacharam/restaurants/hyd-links", "/electricians/alwal/hyd-links");
     }
 
     [Fact]
@@ -161,8 +219,9 @@ public class UrlResolverTests
     {
         // Refiled or moved: the slug alone identifies it (S0015), so the other segments are
         // verified rather than searched on, and a wrong set is a redirect rather than a 404.
-        await Redirects(
-            "/hyderabad/nacharam/restaurants/hyd-links", "/hyderabad/alwal/electricians/hyd-links");
+        await Redirects("/restaurants/nacharam/hyd-links", "/electricians/alwal/hyd-links");
+        await Redirects("/restaurants/alwal/hyd-links", "/electricians/alwal/hyd-links");
+        await Redirects("/electricians/nacharam/hyd-links", "/electricians/alwal/hyd-links");
     }
 
     // ---- the broader tiers never redirect sideways ----------------------------------------------
@@ -205,8 +264,14 @@ public class UrlResolverTests
         var listings = new Listings();
         listings.Historical["sri-krishna"] = new("hyderabad", "alwal", "electricians", "hyd-links");
         await Redirects(
+            "/electricians/alwal/sri-krishna",
+            "/electricians/alwal/hyd-links",
+            listings: listings);
+
+        // And on the address it had before the D82 cutover, which is the one still linked to.
+        await Redirects(
             "/hyderabad/alwal/electricians/sri-krishna",
-            "/hyderabad/alwal/electricians/hyd-links",
+            "/electricians/alwal/hyd-links",
             listings: listings);
     }
 
@@ -279,6 +344,7 @@ public class UrlResolverTests
 
            A redirect to the one listing that happens to be in the same category would walk a
            visitor to a different company and tell Google the two URLs were one page. */
+        await NotFound("/electricians/alwal/rithik-automotives");
         await NotFound("/hyderabad/alwal/electricians/rithik-automotives");
         await NotFound("/home-services/electricians/rithik-automotives");
     }
@@ -384,7 +450,9 @@ public class UrlResolverTests
     [InlineData("/Hyderabad", "/hyderabad")]
     [InlineData("/HYDERABAD/ALWAL", "/hyderabad/alwal")]
     [InlineData("/Hyderabad/Alwal/Electricians", "/hyderabad/alwal/electricians")]
-    [InlineData("/Hyderabad/Alwal/Electricians/Hyd-Links", "/hyderabad/alwal/electricians/hyd-links")]
+    [InlineData("/Electricians/Alwal/Hyd-Links", "/electricians/alwal/hyd-links")]
+    // A capitalised *old* business address is still one hop, straight to the new shape.
+    [InlineData("/Hyderabad/Alwal/Electricians/Hyd-Links", "/electricians/alwal/hyd-links")]
     public Task A_capitalised_path_redirects_to_the_lower_case_one(string from, string to) =>
         Redirects(from, to);
 
@@ -429,6 +497,29 @@ public class UrlResolverTests
     public async Task A_deleted_listings_address_redirects_to_its_category_in_its_area()
     {
         var listings = new Listings();
+        listings.Tombstones["/electricians/alwal/gone-away"] = "/hyderabad/alwal/electricians";
+
+        await Redirects(
+            "/electricians/alwal/gone-away",
+            "/hyderabad/alwal/electricians",
+            listings: listings);
+    }
+
+    /// <summary>
+    /// A deleted listing's <i>city-first</i> address redirects too, which is the one that is in
+    /// the index and on printed cards.
+    ///
+    /// <para>
+    /// <c>UrlTombstones.RecordListingDeletionAsync</c> writes a row for both of a listing's
+    /// addresses for this reason. Retiring only the canonical one would have meant that every
+    /// listing deleted after the D82 cutover 404ed at its indexed address — the exact gap
+    /// tombstones exist to close, reintroduced by a URL change.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task A_deleted_listings_city_first_address_redirects_as_well()
+    {
+        var listings = new Listings();
         listings.Tombstones["/hyderabad/alwal/electricians/gone-away"] =
             "/hyderabad/alwal/electricians";
 
@@ -447,10 +538,9 @@ public class UrlResolverTests
     public async Task A_tombstone_never_shadows_a_listing_that_exists()
     {
         var listings = new Listings();
-        listings.Tombstones["/hyderabad/alwal/electricians/hyd-links"] = "/hyderabad/alwal";
+        listings.Tombstones["/electricians/alwal/hyd-links"] = "/hyderabad/alwal";
 
-        var resolution = await Resolve(
-            "/hyderabad/alwal/electricians/hyd-links", listings: listings);
+        var resolution = await Resolve("/electricians/alwal/hyd-links", listings: listings);
 
         Assert.Equal(UrlResolver.Outcome.Listing, resolution.Kind);
     }
@@ -461,11 +551,11 @@ public class UrlResolverTests
     {
         var listings = new Listings();
         listings.Historical["old-name"] = new("hyderabad", "alwal", "electricians", "hyd-links");
-        listings.Tombstones["/hyderabad/alwal/electricians/old-name"] = "/hyderabad/alwal";
+        listings.Tombstones["/electricians/alwal/old-name"] = "/hyderabad/alwal";
 
         await Redirects(
-            "/hyderabad/alwal/electricians/old-name",
-            "/hyderabad/alwal/electricians/hyd-links",
+            "/electricians/alwal/old-name",
+            "/electricians/alwal/hyd-links",
             listings: listings);
     }
 
@@ -474,11 +564,10 @@ public class UrlResolverTests
     public async Task A_capitalised_deleted_address_reaches_its_tombstone_in_one_hop()
     {
         var listings = new Listings();
-        listings.Tombstones["/hyderabad/alwal/electricians/gone-away"] =
-            "/hyderabad/alwal/electricians";
+        listings.Tombstones["/electricians/alwal/gone-away"] = "/hyderabad/alwal/electricians";
 
         await Redirects(
-            "/Hyderabad/Alwal/Electricians/Gone-Away",
+            "/Electricians/Alwal/Gone-Away",
             "/hyderabad/alwal/electricians",
             listings: listings);
     }

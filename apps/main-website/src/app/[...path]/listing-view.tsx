@@ -22,10 +22,10 @@ import type { ListingDetail } from "@/lib/types";
 import { cityPath, localityCategoryPath, localityPath } from "@/lib/urls";
 
 /**
- * One business: `/hyderabad/alwal/electricians/hyd-links`.
+ * One business: `/electricians/alwal/hyd-links` — `/{category}/{area}/{business}`, decision D82.
  *
  * <b>This page never redirects to itself any more.</b> `/api/v1/public/resolve` has already checked
- * that the city, locality and category in the path are the ones the listing carries now, and has
+ * that the category and area in the path are the ones the listing carries now, and has
  * already answered with a 308 to the canonical path when they are not — including the case the
  * directive calls out, a URL built from a *secondary* category, which redirects only after the
  * listing's identity is confirmed by its own unique slug. So by the time this renders, the path is
@@ -165,9 +165,10 @@ export async function ListingView({ target }: { target: Target }) {
      and "gone" is the truthful reply. */
   if (!listing) notFound();
 
-  /* Reviews, enquiries and reports address a listing by city + locality + slug on the API. Those
-     come from the listing itself rather than from the path — what the database says, not what
-     somebody typed. */
+  /* Reviews, enquiries and reports address a listing by city + locality + slug on the API, which
+     is unchanged by D82: that is an API address, not a public URL, and the city is how the API
+     disambiguates an area name two cities could share. These come from the listing itself rather
+     than from the path — what the database says, not what somebody typed. */
   const city = listing.citySlug;
   const locality = listing.localitySlug;
   const slug = listing.slug;

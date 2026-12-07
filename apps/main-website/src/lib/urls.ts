@@ -17,16 +17,16 @@ import { DEFAULT_CITY } from "./brand";
  * worked; and `categoryPath`'s own docstring records the homepage having had a copy whose
  * interpolations went missing, pointing every chip on the busiest page on the site at `//`.
  *
- * The shape is city-first (decision D61):
+ * Landing pages are city-first (decision D61); a business address is not (decision D82):
  *
  * ```
- *   /hyderabad                                      the city
- *   /hyderabad/food                                 a segment
- *   /hyderabad/restaurants-and-food                 a category
- *   /hyderabad/restaurants                          a subcategory, city-wide
- *   /hyderabad/beeramguda                           a locality
- *   /hyderabad/beeramguda/restaurants               a subcategory in a locality
- *   /hyderabad/beeramguda/restaurants/sri-krishna   one listing
+ *   /hyderabad                            the city
+ *   /hyderabad/food                       a segment
+ *   /hyderabad/restaurants-and-food       a category
+ *   /hyderabad/restaurants                a subcategory, city-wide
+ *   /hyderabad/beeramguda                 a locality
+ *   /hyderabad/beeramguda/restaurants     a subcategory in a locality
+ *   /restaurants/beeramguda/sri-krishna   one listing
  * ```
  */
 
@@ -62,20 +62,22 @@ export function localityCategoryPath(
 }
 
 /**
- * One listing's page.
+ * One listing's page: `/{category}/{area}/{business}` (decision D82).
  *
  * Almost nothing should call this: the API already puts the canonical `url` on every listing it
  * returns, built by `PublicUrl.ForListing` from the same row, and using that is one fewer place
  * for the two to disagree. This exists for the two cases that have the segments but not the DTO —
  * the resolver's own canonical tag, and the parity test.
+ *
+ * No city parameter, unlike every builder above it. The address does not carry one, and a
+ * defaulted argument that went nowhere would read as though it did.
  */
 export function listingPath(
-  localitySlug: string,
   categorySlug: string,
+  localitySlug: string,
   listingSlug: string,
-  city: string = DEFAULT_CITY,
 ): string {
-  return `/${city}/${localitySlug}/${categorySlug}/${listingSlug}`;
+  return `/${categorySlug}/${localitySlug}/${listingSlug}`;
 }
 
 /**
@@ -112,5 +114,21 @@ export const legacy = {
   /** The old listing page: `/restaurants-and-food/restaurants/sri-krishna`. */
   listingPath(parentSlug: string, categorySlug: string, listingSlug: string): string {
     return `/${parentSlug}/${categorySlug}/${listingSlug}`;
+  },
+
+  /**
+   * The city-first listing page: `/hyderabad/beeramguda/restaurants/sri-krishna`.
+   *
+   * What every business address in this directory's sitemap was until D82, so it is the shape the
+   * redirect map has to cover. Kept here to be compared against `PublicUrl.Legacy.ForCityListing`,
+   * which is what the API's `url-map` report and `UrlTombstones` build it from.
+   */
+  cityListingPath(
+    localitySlug: string,
+    categorySlug: string,
+    listingSlug: string,
+    city: string = DEFAULT_CITY,
+  ): string {
+    return `/${city}/${localitySlug}/${categorySlug}/${listingSlug}`;
   },
 };

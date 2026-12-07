@@ -143,15 +143,29 @@ test("the canonical shapes are the same on both sides", () => {
   }
 });
 
-test("the shapes are the ones decision D61 settled on", () => {
-  /* Pinned, not just compared. Two sides agreeing on the wrong thing is still wrong, and the point
-     of the city-first scheme is that a page's address says where it is: city, then area, then what
-     the business does, then which business. */
+test("the shapes are the ones decisions D61 and D82 settled on", () => {
+  /* Pinned, not just compared. Two sides agreeing on the wrong thing is still wrong.
+
+     A landing page's address says where it is -- city first, then the area or the kind of business
+     (D61). A *business* address does not carry the city (D82): it is the page that has to rank,
+     and its three segments are what somebody searches -- what the business does, where it is,
+     which business. The city in front of it repeated what the area already said, on every listing
+     URL in the directory. */
   assert.equal(cs("ForCity"), "/{city}");
   assert.equal(cs("ForCityCategory"), "/{city}/{category}");
   assert.equal(cs("ForLocality"), "/{city}/{locality}");
   assert.equal(cs("ForLocalityCategory"), "/{city}/{locality}/{category}");
-  assert.equal(cs("ForListing"), "/{city}/{locality}/{category}/{listing}");
+  assert.equal(cs("ForListing"), "/{category}/{locality}/{listing}");
+
+  // And no business address has a city segment left in it, which is the whole of D82.
+  assert.ok(
+    !cs("ForListing").includes("{city}"),
+    "a business address must not carry a city segment",
+  );
+  assert.ok(
+    !ts("listingPath").includes("{city}"),
+    "a business address must not carry a city segment",
+  );
 });
 
 test("a locality page and a taxonomy page are the same depth, which is why the registry exists", () => {
@@ -181,12 +195,18 @@ test("the legacy shapes still exist on both sides, so the redirect map can be pr
   assert.equal(csIn(csLegacy, "ForArea"), "/areas/{locality}");
   assert.equal(csIn(csLegacy, "ForAreaCategory"), "/areas/{locality}/{category}");
 
+  /* The city-first business address, which this directory published between the two cutovers and
+     which is therefore the shape that is actually indexed and linked. `url-map` proves it 308s to
+     the new one, and `UrlTombstones` retires it alongside the new one when a listing is deleted. */
+  assert.equal(csIn(csLegacy, "ForCityListing"), "/{city}/{locality}/{category}/{listing}");
+
   // And the website's own copies, which `/api/revalidate` reads the old shape from.
   assert.equal(tsIn(tsLegacy, "areaPath"), "/areas/{locality}");
   assert.equal(tsIn(tsLegacy, "areaCategoryPath"), "/areas/{locality}/{category}");
   assert.equal(tsIn(tsLegacy, "categoryPath"), "/{category}/{category}");
   assert.equal(tsIn(tsLegacy, "topCategoryPath"), "/{category}");
   assert.equal(tsIn(tsLegacy, "listingPath"), "/{category}/{category}/{listing}");
+  assert.equal(tsIn(tsLegacy, "cityListingPath"), "/{city}/{locality}/{category}/{listing}");
 });
 
 test("the reserved first segment is one word in one place", () => {

@@ -10,17 +10,27 @@ namespace BusinessDirectory.Api.Listings;
 /// against it — the second change was an edit to one method each.
 ///
 /// <para>
-/// <b>The shape is city-first (decision D61).</b>
+/// <b>Landing pages are city-first (D61); a business address is not (decision D82).</b>
 /// </para>
 /// <code>
-///   /hyderabad                                      the city
-///   /hyderabad/food                                 a segment
-///   /hyderabad/restaurants-and-food                 a category
-///   /hyderabad/restaurants                          a subcategory, city-wide
-///   /hyderabad/beeramguda                           a locality
-///   /hyderabad/beeramguda/restaurants               a subcategory in a locality
-///   /hyderabad/beeramguda/restaurants/sri-krishna   one listing
+///   /hyderabad                            the city
+///   /hyderabad/food                       a segment
+///   /hyderabad/restaurants-and-food       a category
+///   /hyderabad/restaurants                a subcategory, city-wide
+///   /hyderabad/beeramguda                 a locality
+///   /hyderabad/beeramguda/restaurants     a subcategory in a locality
+///   /restaurants/beeramguda/sri-krishna   one listing
 /// </code>
+///
+/// <para>
+/// <b>Why the business page carries no city segment.</b> It is the page that has to rank and the
+/// only shape here that anybody types, prints or shares, and its three segments are exactly what
+/// somebody searches: what the business does, where it is, which business. The city segment said
+/// the same thing as the area in front of every listing URL in the directory, and it is the
+/// segment that stopped the scheme reaching a second city without either rewriting every business
+/// address or repeating a city word the locality already implies. Landing pages keep the city,
+/// because on those pages the city is the subject.
+/// </para>
 ///
 /// <para>
 /// A category and a locality are both one segment under the city, which is why the slug registry
@@ -29,15 +39,14 @@ namespace BusinessDirectory.Api.Listings;
 /// </para>
 ///
 /// <para>
-/// <b>Why the parent category is not in a listing's path any more.</b> Category slugs are unique
-/// across all three tiers (decision D4), so <c>restaurants</c> identifies the subcategory on its
-/// own and <c>restaurants-and-food/restaurants</c> only made the URL longer. The locality took the
-/// segment it freed, which is what a visitor searching "electricians in alwal" is actually asking
-/// for.
+/// <b>Why the parent category is not in a listing's path.</b> Category slugs are unique across
+/// all three tiers (decision D4), so <c>restaurants</c> identifies the subcategory on its own and
+/// <c>restaurants-and-food/restaurants</c> only made the URL longer. What is left is the pair a
+/// visitor searching "electricians in alwal" actually asks for, in that order.
 /// </para>
 ///
 /// <para>
-/// <see cref="Legacy"/> holds the previous shape. It is not dead code: the resolver needs to build
+/// <see cref="Legacy"/> holds the previous shapes, both cutovers' worth. It is not dead code: the resolver needs to build
 /// the old path for a given row to prove the redirect map covers it (see the <c>url-map</c>
 /// command), and the migration matrix in <c>docs/seo-architecture.md</c> is checked against it.
 /// </para>
@@ -73,15 +82,20 @@ public static class PublicUrl
         $"/{citySlug}/{localitySlug}/{categorySlug}";
 
     /// <summary>
-    /// A listing's page, or null when it has no primary category yet: the path is built from one,
-    /// so a listing without it has no public page — which is also why the review queue shows such
-    /// a listing rather than hiding it.
+    /// A listing's page — <c>/{category}/{area}/{business}</c>, decision D82 — or null when the
+    /// listing has no primary category yet: the path is built from one, so a listing without it
+    /// has no public page, which is also why the review queue shows such a listing rather than
+    /// hiding it.
     ///
     /// <para>
-    /// Null for a missing city or locality too. Every listing has a locality (<c>locality_id</c> is
-    /// NOT NULL) and every locality has a city, so in practice only the category can be missing;
-    /// the other two are checked because a query that forgot to join them would otherwise build
-    /// <c>//alwal/...</c> and nothing would fail.
+    /// <b>The city is still required and still absent from the path.</b> It is a precondition
+    /// rather than a segment: a listing that cannot be placed in a city and an area is not placed
+    /// at all, and a query that forgot one of those joins would otherwise mint an address from
+    /// half a row. Every listing has a locality (<c>locality_id</c> is NOT NULL) and every
+    /// locality has a city, so in practice only the category is ever missing; the other two are
+    /// checked because that failure would be silent. Keeping the parameter is also what let the
+    /// D82 cutover change the shape without touching the fifteen handlers that call this, which is
+    /// the argument for the file.
     /// </para>
     /// </summary>
     public static string? ForListing(
@@ -92,7 +106,7 @@ public static class PublicUrl
         string.IsNullOrEmpty(citySlug) || string.IsNullOrEmpty(localitySlug)
         || string.IsNullOrEmpty(categorySlug) || string.IsNullOrEmpty(listingSlug)
             ? null
-            : $"/{citySlug}/{localitySlug}/{categorySlug}/{listingSlug}";
+            : $"/{categorySlug}/{localitySlug}/{listingSlug}";
 
     /// <summary>
     /// The paths this site served before the city-first cutover, built from the same rows.
@@ -108,6 +122,25 @@ public static class PublicUrl
             string.IsNullOrEmpty(parentCategorySlug) || string.IsNullOrEmpty(categorySlug)
                 ? null
                 : $"/{parentCategorySlug}/{categorySlug}/{listingSlug}";
+
+        /// <summary>
+        /// The city-first listing path, which this directory published between the D61 cutover and
+        /// the D82 one: <c>/hyderabad/beeramguda/restaurants/sri-krishna</c>.
+        ///
+        /// <para>
+        /// Every business address in the QA sitemap carried this shape before this release, so it
+        /// is the one the redirect map has to cover. Built here rather than written out at the two
+        /// places that need it: <c>url-map</c>, which proves the old address 308s to the new one,
+        /// and <see cref="UrlTombstones"/>, which has to retire both of a deleted listing's
+        /// addresses rather than only its newest.
+        /// </para>
+        /// </summary>
+        public static string? ForCityListing(
+            string? citySlug, string? localitySlug, string? categorySlug, string listingSlug) =>
+            string.IsNullOrEmpty(citySlug) || string.IsNullOrEmpty(localitySlug)
+            || string.IsNullOrEmpty(categorySlug) || string.IsNullOrEmpty(listingSlug)
+                ? null
+                : $"/{citySlug}/{localitySlug}/{categorySlug}/{listingSlug}";
 
         /// <summary>The old subcategory path: <c>/food/cafes</c>.</summary>
         public static string ForCategory(string parentCategorySlug, string categorySlug) =>

@@ -16,16 +16,16 @@ import { CategoryView, SegmentView, categoryMetadata, segmentMetadata } from "./
 import { NOT_FOUND_METADATA, must, pageNumber } from "./shared";
 
 /**
- * Every public page under a city, and every path that used to be one.
+ * Every public page the directory serves, and every path that used to be one.
  *
  * ```
- *   /hyderabad                                      the city
- *   /hyderabad/food                                 a segment
- *   /hyderabad/restaurants-and-food                 a category
- *   /hyderabad/restaurants                          a subcategory, city-wide
- *   /hyderabad/beeramguda                           a locality
- *   /hyderabad/beeramguda/restaurants               a subcategory in a locality
- *   /hyderabad/beeramguda/restaurants/sri-krishna   one listing
+ *   /hyderabad                            the city
+ *   /hyderabad/food                       a segment
+ *   /hyderabad/restaurants-and-food       a category
+ *   /hyderabad/restaurants                a subcategory, city-wide
+ *   /hyderabad/beeramguda                 a locality
+ *   /hyderabad/beeramguda/restaurants     a subcategory in a locality
+ *   /restaurants/beeramguda/sri-krishna   one listing (decision D82: no city segment)
  * ```
  *
  * <b>This route decides nothing.</b> It asks `/api/v1/public/resolve` what the path is and does as

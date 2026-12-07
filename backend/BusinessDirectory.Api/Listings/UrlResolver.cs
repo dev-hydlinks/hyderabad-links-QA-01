@@ -29,6 +29,16 @@ namespace BusinessDirectory.Api.Listings;
 /// <b>Current slugs always win.</b> Every depth tries the live tables before history, so a word
 /// that is in use now can never be captured by a word that used to be in use.
 /// </para>
+///
+/// <para>
+/// <b>A city slug wins its depth (decision D82).</b> Since a business lives at
+/// <c>/{category}/{area}/{business}</c> and a category-in-area page at
+/// <c>/{city}/{area}/{category}</c>, depth 3 has two shapes whose first segment decides which it
+/// is. The city is tried first, at depth 3 as at depth 1, so the shapes cannot be confused; the
+/// registry's two scopes (<c>root</c> for cities, <c>city:&lt;id&gt;</c> for localities and
+/// taxonomy, D65) do not by themselves refuse a category slugged like a city, and this ordering
+/// is what decides that case rather than leaving it to whichever lookup ran first.
+/// </para>
 /// </summary>
 public static class UrlResolver
 {
@@ -161,7 +171,17 @@ public static class UrlResolver
         public static Resolution To(string target) => new(Outcome.Redirect, Target: target);
     }
 
-    /// <summary>The most segments any public path has: /city/locality/category/business.</summary>
+    /// <summary>
+    /// The most segments any path the resolver answers for has.
+    ///
+    /// <para>
+    /// Still four, and no canonical page is that deep any more: a business address is three
+    /// segments (D82) and the deepest landing page is <c>/{city}/{area}/{category}</c>. The fourth
+    /// is kept for <c>/{city}/{area}/{category}/{business}</c>, which is the shape every business
+    /// URL this directory has published and indexed still has, and which must keep redirecting
+    /// rather than start 404ing.
+    /// </para>
+    /// </summary>
     public const int MaxDepth = 4;
 
     /// <summary>
@@ -277,7 +297,8 @@ public static class UrlResolver
         return Resolution.NotFound;
     }
 
-    // ---- depth 2: /hyderabad/beeramguda, /hyderabad/food, /areas/x, /food/cafes -----------------
+    // ---- depth 2: /hyderabad/beeramguda, /hyderabad/food, /areas/x, /food/cafes,
+    // ----          /restaurants/beeramguda ------------------------------------------------------
     private static Resolution Depth2(string a, string b, Snapshot snapshot)
     {
         // /areas/{locality} -- the old area page.
@@ -340,10 +361,27 @@ public static class UrlResolver
                 : Resolution.To(PublicUrl.ForCityCategory(area.CitySlug, sub.Slug));
         }
 
+        /* The other order: /restaurants/beeramguda, which is the first two segments of a business
+           address (D82). Nothing is published at that path, but it is what a crawler walking up
+           from /restaurants/beeramguda/sri-krishna asks for next, and what a person editing a URL
+           in the address bar arrives at. A 404 for the parent of a page that exists is the kind of
+           gap that this release is otherwise closing, so it goes to the page that *is* "restaurants
+           in Beeramguda" -- which is the city-first pair page, one hop, no new page and no second
+           address for it. */
+        if (FindCategory(snapshot, a) is { } ofCategory && FindLocality(snapshot, null, b) is { } inArea)
+        {
+            return ofCategory.Row.Level == CategoryTree.SubcategoryLevel
+                ? Resolution.To(
+                    PublicUrl.ForLocalityCategory(inArea.CitySlug, inArea.Slug, ofCategory.Slug))
+                // Again D70: a broader tier has no page in an area, so it goes up, not sideways.
+                : Resolution.To(PublicUrl.ForCityCategory(inArea.CitySlug, ofCategory.Slug));
+        }
+
         return Resolution.NotFound;
     }
 
-    // ---- depth 3 --------------------------------------------------------------------------------
+    // ---- depth 3: /hyderabad/beeramguda/restaurants (a page), /restaurants/beeramguda/sri-krishna
+    // ----          (a page), /areas/x/y and /food/cafes/sri-krishna (redirects) -----------------
     private static async Task<Resolution> Depth3(
         string a, string b, string c, Snapshot snapshot, IListingLookup listings, CancellationToken ct)
     {
@@ -396,20 +434,56 @@ public static class UrlResolver
                     CategorySlug: category.Slug);
         }
 
+        if (FindCategory(snapshot, a) is not { } first)
+        {
+            return Resolution.NotFound;
+        }
+
         /* The old listing path: /restaurants-and-food/restaurants/sri-krishna. Resolved through the
-           listing itself rather than rebuilt from the segments, because the new path needs a city
-           and a locality that the old one never carried. */
-        if (FindCategory(snapshot, a) is { } parent
-            && FindCategory(snapshot, b) is { } child
-            && child.Row.ParentSlug == parent.Slug)
+           listing itself rather than rebuilt from the segments, because the canonical path needs a
+           locality the old one never carried.
+
+           Tried before the canonical shape below, and it cannot be confused with it: the second
+           segment is a *category* here and a locality there, and dbo.url_slugs refuses one word
+           being both inside a city (D64). */
+        if (FindCategory(snapshot, b) is { } child && child.Row.ParentSlug == first.Slug)
         {
             return await RedirectToListing(c, listings, ct);
+        }
+
+        /* The canonical business address: /restaurants/beeramguda/sri-krishna (D82).
+
+           NamesLocality rather than FindLocality, because this is the one shape where an area
+           shared by two cities is *not* ambiguous: the listing carries its own city, so the path
+           does not have to pick one. D72 is about a path that would have to guess a city; this
+           one never guesses. */
+        if (NamesLocality(snapshot, b))
+        {
+            return await ResolveListing(a, b, c, listings, ct);
         }
 
         return Resolution.NotFound;
     }
 
-    // ---- depth 4: the canonical listing path ----------------------------------------------------
+    // ---- depth 4: the city-first listing path, which this directory used to publish -------------
+
+    /// <summary>
+    /// <c>/hyderabad/beeramguda/restaurants/sri-krishna</c> — every business address this site
+    /// advertised before D82, and now always a redirect.
+    ///
+    /// <para>
+    /// No page is rendered at this depth any more, so there is nothing to compare the three
+    /// leading segments against and they are not read: the slug alone identifies the listing
+    /// (S0015 made it unique directory-wide), and the target is rebuilt from the row. A listing
+    /// that has since been refiled or moved therefore still resolves, in one hop, to the address
+    /// it has now — rather than to the address the old URL described.
+    /// </para>
+    ///
+    /// <para>
+    /// The city is still required to match a real city, so a four-segment path that starts with
+    /// something else costs no lookup at all.
+    /// </para>
+    /// </summary>
     private static async Task<Resolution> Depth4(
         string a, string b, string c, string d,
         Snapshot snapshot, IListingLookup listings, CancellationToken ct)
@@ -419,22 +493,47 @@ public static class UrlResolver
             return Resolution.NotFound;
         }
 
-        /* The slug alone identifies the listing (S0015 made it unique directory-wide), so the three
-           segments in front of it are *verified* rather than searched on. A listing refiled under
-           another category, or moved to another area, is still found and the visitor is sent to the
-           path it has now -- rather than getting a 404 for a page that plainly exists. */
-        if (await listings.ByCurrentSlugAsync(d, ct) is { } listing)
+        return await RedirectToListing(d, listings, ct);
+    }
+
+    /// <summary>
+    /// The canonical business address: render it when the path is the one the listing carries now,
+    /// redirect to that one when it is not.
+    ///
+    /// <para>
+    /// The slug alone identifies the listing, so the two segments in front of it are
+    /// <i>verified</i> rather than searched on — which is what makes a refiled or relocated
+    /// business a one-hop redirect instead of a 404 for a page that plainly exists. The comparison
+    /// is against the segments as typed, not against the slugs
+    /// <see cref="FindCategory"/> resolved, so a retired category or area word redirects too.
+    /// </para>
+    ///
+    /// <para>
+    /// <see cref="Outcome.Listing"/> carries the city the listing is in even though the path does
+    /// not: the page's breadcrumb and its own city link need it, and it comes off the row rather
+    /// than out of the URL.
+    /// </para>
+    /// </summary>
+    private static async Task<Resolution> ResolveListing(
+        string categorySlug, string localitySlug, string listingSlug,
+        IListingLookup listings, CancellationToken ct)
+    {
+        if (await listings.ByCurrentSlugAsync(listingSlug, ct) is { } listing)
         {
-            if (listing.CitySlug == a && listing.LocalitySlug == b && listing.CategorySlug == c)
+            if (listing.CategorySlug == categorySlug && listing.LocalitySlug == localitySlug)
             {
                 return new Resolution(
-                    Outcome.Listing, CitySlug: a, LocalitySlug: b, CategorySlug: c, ListingSlug: d);
+                    Outcome.Listing,
+                    CitySlug: listing.CitySlug,
+                    LocalitySlug: listing.LocalitySlug,
+                    CategorySlug: listing.CategorySlug,
+                    ListingSlug: listing.Slug);
             }
             return Resolution.To(PublicUrl.ForListing(
                 listing.CitySlug, listing.LocalitySlug, listing.CategorySlug, listing.Slug)!);
         }
 
-        return await RedirectToListing(d, listings, ct);
+        return await RedirectToListing(listingSlug, listings, ct);
     }
 
     /// <summary>
@@ -532,6 +631,21 @@ public static class UrlResolver
         }
         return null;
     }
+
+    /// <summary>
+    /// Whether this word is an area's, in any city, now or formerly.
+    ///
+    /// <para>
+    /// A membership test and not a lookup, because the only caller is the business address, where
+    /// the listing supplies its own city and locality. It exists so that
+    /// <c>/restaurants/no-such-place/anything</c> costs no listing query, not to decide which area
+    /// is meant — <see cref="FindLocality"/> is for that, and it answers nothing when two cities
+    /// share an area name (D72), which must not make a business page a 404.
+    /// </para>
+    /// </summary>
+    private static bool NamesLocality(Snapshot snapshot, string slug) =>
+        snapshot.Localities.Any(l => l.Slug == slug)
+        || snapshot.History.Any(h => h.EntityType == SlugHistory.Locality && h.OldSlug == slug);
 
     /// <summary>
     /// A retired slug, only when exactly one entity claims it. Two claimants means no verified

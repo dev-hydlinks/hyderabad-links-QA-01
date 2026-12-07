@@ -53,11 +53,19 @@ public class PublicUrlTests
     }
 
     [Fact]
-    public void A_listing_sits_under_its_city_locality_and_category()
+    public void A_listing_sits_under_its_category_and_its_area_with_no_city_segment()
     {
+        /* Decision D82. The business page is the one that has to rank and the only address anybody
+           types or shares, and these three segments are what somebody searches: what the business
+           does, where it is, which business. The city said what the area already said, in front of
+           every listing URL in the directory. */
         Assert.Equal(
-            "/hyderabad/alwal/electricians/hyd-links",
+            "/electricians/alwal/hyd-links",
             PublicUrl.ForListing("hyderabad", "alwal", "electricians", "hyd-links"));
+
+        Assert.DoesNotContain(
+            "hyderabad",
+            PublicUrl.ForListing("hyderabad", "alwal", "electricians", "hyd-links")!);
     }
 
     [Theory]
@@ -112,8 +120,24 @@ public class PublicUrlTests
             "/hyderabad/beeramguda/restaurants",
             PublicUrl.ForLocalityCategory("hyderabad", "beeramguda", "restaurants"));
         Assert.Equal(
-            "/hyderabad/beeramguda/restaurants/sri-krishna",
+            "/restaurants/beeramguda/sri-krishna",
             PublicUrl.ForListing("hyderabad", "beeramguda", "restaurants", "sri-krishna"));
+    }
+
+    [Fact]
+    public void A_business_address_and_a_category_in_area_page_are_the_same_depth()
+    {
+        /* Both are three segments, and what tells them apart is the *first* one: a city for the
+           landing page, a category for the business. That is why UrlResolver tries the city before
+           anything else at depth 3, as it already did at depth 1 -- the registry's two scopes (D65)
+           keep a locality apart from a category, not a city apart from a category. */
+        var landing = PublicUrl.ForLocalityCategory("hyderabad", "beeramguda", "restaurants");
+        var business = PublicUrl.ForListing("hyderabad", "beeramguda", "restaurants", "sri-krishna")!;
+
+        Assert.Equal(3, landing.Split('/', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.Equal(3, business.Split('/', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.StartsWith("/hyderabad/", landing);
+        Assert.StartsWith("/restaurants/", business);
     }
 
     [Fact]
@@ -130,6 +154,14 @@ public class PublicUrlTests
         Assert.Equal("/food", PublicUrl.Legacy.ForTopCategory("food"));
         Assert.Equal("/areas/madhapur", PublicUrl.Legacy.ForArea("madhapur"));
         Assert.Equal("/areas/madhapur/cafes", PublicUrl.Legacy.ForAreaCategory("madhapur", "cafes"));
+
+        /* The city-first business address, published between the D61 and D82 cutovers. This is the
+           shape that is in the index and on printed cards, so it is the one the redirect map most
+           has to cover -- and the one `UrlTombstones` has to retire alongside the new address when
+           a listing is deleted. */
+        Assert.Equal(
+            "/hyderabad/beeramguda/restaurants/sri-krishna",
+            PublicUrl.Legacy.ForCityListing("hyderabad", "beeramguda", "restaurants", "sri-krishna"));
     }
 
     [Fact]
@@ -156,6 +188,7 @@ public class PublicUrlTests
             PublicUrl.ForLocality("hyderabad", "beeramguda"),
             PublicUrl.ForLocalityCategory("hyderabad", "beeramguda", "restaurants"),
             PublicUrl.ForListing("hyderabad", "beeramguda", "restaurants", "sri-krishna")!,
+            PublicUrl.Legacy.ForCityListing("hyderabad", "beeramguda", "restaurants", "sri-krishna")!,
             PublicUrl.Legacy.ForListing("food", "cafes", "garden-cafe")!,
             PublicUrl.Legacy.ForCategory("food", "cafes"),
             PublicUrl.Legacy.ForTopCategory("food"),
