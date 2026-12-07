@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { getBlogPage, getHighlights, getSitemap } from "@/lib/api";
+import { getBlogPageForSitemap, getHighlights, getSitemap } from "@/lib/api";
 import { DEFAULT_CITY } from "@/lib/brand";
 import { absoluteUrl } from "@/lib/format";
 import { unstable_rethrow } from "next/navigation";
@@ -23,6 +23,22 @@ import { unstable_rethrow } from "next/navigation";
  * tag. The two used to be an hour each and independent, so they stacked: for up to two hours after
  * a listing was approved the sitemap did not know, and nothing a staff member could press would
  * shorten it.
+ *
+ * <b>`revalidate` only applies if every read in this file is cacheable, and for a while one was
+ * not.</b> The blog's URLs were collected through `getBlogPage`, which reads `no-store` — correct
+ * for the blog's own pages, where a withdrawn post must stop being served immediately, and fatal
+ * here: a single uncached fetch opts the whole route out of the full-route cache. The declared
+ * window therefore did nothing. The deployed sitemap answered
+ * `cache-control: public, max-age=0, must-revalidate` with `x-vercel-cache: MISS` every time and
+ * was recomputed per caller, which cold was 27 to 34 seconds — long past the point a crawler waits,
+ * so the file that tells search engines what to read was in practice never read. It now goes
+ * through `getBlogPageForSitemap`, which is the same request with this route's own freshness and
+ * cache tag.
+ *
+ * Nothing is served stale as a result. The five-minute window is a ceiling, not a wait: every read
+ * here carries `SITEMAP_TAG`, and the staff site calls the website's `/api/revalidate` when a
+ * listing is published, archived, deleted or renamed, which drops the entry at once. The window
+ * only bounds a change nothing announced.
  */
 export const revalidate = 300;
 
@@ -47,7 +63,7 @@ async function blogUrls(): Promise<MetadataRoute.Sitemap> {
   const urls: MetadataRoute.Sitemap = [];
   try {
     for (let page = 1; page <= MAX_BLOG_PAGES; page += 1) {
-      const result = await getBlogPage(page);
+      const result = await getBlogPageForSitemap(page);
       if (!result) break;
 
       for (const post of result.items) {
@@ -63,16 +79,18 @@ async function blogUrls(): Promise<MetadataRoute.Sitemap> {
     }
   } catch (error) {
     /* Next's own control-flow errors must go back up, and this catch was swallowing one.
-       `getBlogPage` reads with `revalidate: 0`, which during static generation throws
+       `getBlogPage` read with `revalidate: 0`, which during static generation throws
        `DynamicServerError` -- not a failure, but Next's way of saying "this route has to be
        dynamic". Catching it logged `Could not list blog posts for the sitemap` on every build,
-       which is a sentence that is simply untrue: the served sitemap does contain the posts,
-       because the route then renders per request. A log line that reports a problem that is not
-       happening is worse than no log line, because the next real blog failure looks identical.
+       which was simply untrue: the served sitemap did contain the posts, because the route then
+       rendered per request. A log line reporting a problem that is not happening is worse than no
+       log line, because the next real blog failure looks identical.
 
-       `unstable_rethrow` is Next's documented way to let those through; it re-throws anything the
-       framework owns and returns for everything else, so a genuine API failure below still leaves
-       the sitemap standing. */
+       That read is now `getBlogPageForSitemap`, which is cached, so the framework error this was
+       written for should no longer arise here. `unstable_rethrow` stays: it is Next's documented
+       way to let any framework error through, it costs nothing, and removing it would reintroduce
+       the same class of bug the moment another read in this file changed its freshness. A genuine
+       API failure below still leaves the sitemap standing. */
     unstable_rethrow(error);
     console.error("Could not list blog posts for the sitemap; continuing without them", error);
   }
@@ -130,8 +148,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const [data, blog, groups] = await Promise.all([getSitemap(), blogUrls(), groupUrls()]);
   if (!data) {
-    // The API is unreachable. A short sitemap of the pages we know exist beats a 500, which some
-    // crawlers treat as the whole sitemap being broken.
+    /* The API is unreachable. A short sitemap of the pages we know exist beats a 500, which some
+       crawlers treat as the whole sitemap being broken, and every URL in it is one that does exist
+       and is indexable -- it is incomplete, never wrong.
+
+       <b>It is logged, and that is new.</b> This branch used to be silent, which was tolerable
+       while the route was recomputed per request: an incomplete answer lasted exactly one request.
+       Now that the route is genuinely cached (see `revalidate` above), an incomplete answer can be
+       served for up to five minutes, or baked in by a deployment whose build could not reach the
+       API. Five minutes is the ceiling and it self-corrects, but nobody should have to infer from a
+       crawl report that it happened. */
+    console.error(
+      "The sitemap could not be read from the API, so this one lists only the fixed pages. " +
+        `It is incomplete and will be rebuilt within ${revalidate} seconds.`,
+    );
     return [...fixed, ...blog, ...groups];
   }
 

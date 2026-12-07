@@ -97,8 +97,9 @@ public static class PublicSearchEndpoints
                       ORDER BY m.sort_order, m.id OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS photo_key,
                      li.location.STDistance(qry.point) AS distance_metres,
                      -- The badge the Verified plan buys, for the card. The same view the
-                     -- @verifiedOnly filter below reads, so a card's badge and the ?verified=1
-                     -- filter cannot disagree about who is paying.
+                     -- @verifiedOnly filter below reads, so a card's badge and the ?verified=true
+                     -- filter cannot disagree about who is paying. The filter binds as a bool, so
+                     -- ?verified=1 is a 400 and the working values are true and false.
                      e.is_verified,
                      {3} AS relevance
               FROM qry

@@ -92,8 +92,14 @@ public static class ReviewEndpoints
         SqlDatabase db,
         CancellationToken ct)
     {
-        // Only approved reviews, and only for a live listing. The average is computed over the same
-        // set the visitor can read, so the number and the list can never disagree.
+        /* Only approved reviews, and only for a live listing. The average is computed over the same
+           set the visitor can read, so the number and the list can never disagree.
+
+           The last column answers a different question from the rest: did the listing exist at all?
+           Without it this route answered 200 with an empty list for a slug that does not exist,
+           which made a typo indistinguishable from a business nobody has reviewed yet -- and every
+           sibling interaction route on the same slug (reporting a listing, sending an enquiry)
+           answers 404. It is on the end because this result set is read by position. */
         await using var command = db.CreateCommand(
             @"WITH target AS (
                   SELECT li.id
@@ -115,7 +121,8 @@ public static class ReviewEndpoints
                      /* The cast has to be inside the average, not outside it: AVG over a smallint
                         column does integer arithmetic in SQL Server, so 4 and 5 would average to 4. */
                      (SELECT AVG(CAST(rating AS float)) FROM approved),
-                     a.id, a.rating, a.body, a.author_name, a.created_at
+                     a.id, a.rating, a.body, a.author_name, a.created_at,
+                     (SELECT COUNT_BIG(*) FROM target) AS listing_exists
               FROM (SELECT 1 AS one) AS always_one_row
               LEFT JOIN (SELECT TOP (@limit) * FROM approved ORDER BY created_at DESC) a ON 1 = 1
               ORDER BY a.created_at DESC");
@@ -127,11 +134,13 @@ public static class ReviewEndpoints
         await using var reader = await command.ExecuteReaderAsync(ct);
         var items = new List<PublicReviewDto>();
         var count = 0;
+        var listingExists = false;
         double? average = null;
         while (await reader.ReadAsync(ct))
         {
             count = (int)reader.GetInt64(0);
             average = reader.IsDBNull(1) ? null : Math.Round(reader.GetDouble(1), 1);
+            listingExists = reader.GetInt64(7) > 0;
             if (reader.IsDBNull(2))
             {
                 continue;   // the placeholder row: nothing approved yet
@@ -143,6 +152,15 @@ public static class ReviewEndpoints
                 reader.GetString(4),
                 FirstNameOf(reader.IsDBNull(5) ? null : reader.GetString(5)),
                 reader.GetFieldValue<DateTimeOffset>(6)));
+        }
+
+        /* No such live listing: 404, the same answer the report and enquiry routes on this slug
+           give, and the same answer whether the slug is a typo or names a listing that is not
+           published -- which is what stops this route being used to discover unpublished ones.
+           `always_one_row` guarantees the column above was read even when nothing matched. */
+        if (!listingExists)
+        {
+            return Results.NotFound();
         }
 
         return Results.Ok(new ReviewSummaryDto(average, count, items));

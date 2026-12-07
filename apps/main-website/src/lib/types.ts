@@ -230,7 +230,9 @@ export type SearchListing = {
   photoUrl: string | null;
   /**
    * True while a paid Verified period is running. Computed by the API from the subscription period
-   * against the clock, so it is never stale — the same flag the `?verified=1` filter reads.
+   * against the clock, so it is never stale — the same flag the `?verified=true` filter reads.
+   * (`?verified=1` is a 400: the parameter binds as a boolean, so `true` and `false` are the only
+   * values it accepts.)
    */
   isVerified: boolean;
 };

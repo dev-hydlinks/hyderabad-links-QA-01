@@ -20,7 +20,17 @@ import { getMeIfSignedIn } from "@/lib/owner-api";
  * the area that answers a thumb grew. `inline-flex items-center` is what makes the padding count
  * on an inline element.
  */
-const TOP_LINK = "inline-flex items-center py-2 text-sm font-bold hover:opacity-70";
+/*
+ * `hover:opacity-80`, not `opacity-70`, and the same step is used on every dimmed element in this
+ * file. Every one of them is white text on the brand-700 teal `#05677d`, and white at 70% over that
+ * teal computes to `#b4d1d8`, which reads 4.02:1 -- under the 4.5:1 WCAG 2.1 AA minimum for body
+ * text (1.4.3). An automated audit found it on 72 nodes across the public pages: the four footer
+ * section headings, which carry it permanently rather than on hover. 80% computes to `#cde1e5` and
+ * reads 4.78:1. 75% was tried first and is 4.39:1, which still fails, so 80 is the smallest
+ * Tailwind step that passes. The headings and the hover states stay visibly subdued, which is the
+ * whole intent of the utility.
+ */
+const TOP_LINK = "inline-flex items-center py-2 text-sm font-bold hover:opacity-80";
 
 export async function SiteHeader() {
   /* All three in one round trip. Both "am I signed in?" calls answer rather than redirect, so a
@@ -148,15 +158,15 @@ export function SiteFooter() {
       <div className="bg-brand-700 px-5 py-9 text-white">
         <div className="mx-auto grid max-w-[1200px] gap-8 text-center sm:grid-cols-2 lg:grid-cols-4 lg:text-left">
           <div>
-            <h2 className="text-xs font-black tracking-[0.18em] opacity-70">DOCUMENTS</h2>
+            <h2 className="text-xs font-black tracking-[0.18em] opacity-80">DOCUMENTS</h2>
             <ul className="mt-3 space-y-2 text-sm font-bold">
               <li>
-                <Link href="/terms" className="hover:opacity-70">
+                <Link href="/terms" className="hover:opacity-80">
                   Terms of use
                 </Link>
               </li>
               <li>
-                <Link href="/privacy" className="hover:opacity-70">
+                <Link href="/privacy" className="hover:opacity-80">
                   Privacy policy
                 </Link>
               </li>
@@ -164,25 +174,25 @@ export function SiteFooter() {
           </div>
 
           <div>
-            <h2 className="text-xs font-black tracking-[0.18em] opacity-70">BROWSE</h2>
+            <h2 className="text-xs font-black tracking-[0.18em] opacity-80">BROWSE</h2>
             <ul className="mt-3 space-y-2 text-sm font-bold">
               <li>
-                <Link href="/categories" className="hover:opacity-70">
+                <Link href="/categories" className="hover:opacity-80">
                   All categories
                 </Link>
               </li>
               <li>
-                <Link href="/areas" className="hover:opacity-70">
+                <Link href="/areas" className="hover:opacity-80">
                   All areas
                 </Link>
               </li>
               <li>
-                <Link href="/trending" className="hover:opacity-70">
+                <Link href="/trending" className="hover:opacity-80">
                   Trending
                 </Link>
               </li>
               <li>
-                <Link href="/verified" className="hover:opacity-70">
+                <Link href="/verified" className="hover:opacity-80">
                   Verified businesses
                 </Link>
               </li>
@@ -190,25 +200,25 @@ export function SiteFooter() {
           </div>
 
           <div>
-            <h2 className="text-xs font-black tracking-[0.18em] opacity-70">HYDERABAD LINKS</h2>
+            <h2 className="text-xs font-black tracking-[0.18em] opacity-80">HYDERABAD LINKS</h2>
             <ul className="mt-3 space-y-2 text-sm font-bold">
               <li>
-                <Link href="/" className="hover:opacity-70">
+                <Link href="/" className="hover:opacity-80">
                   Home
                 </Link>
               </li>
               <li>
-                <Link href="/about" className="hover:opacity-70">
+                <Link href="/about" className="hover:opacity-80">
                   About
                 </Link>
               </li>
               <li>
-                <Link href="/pricing" className="hover:opacity-70">
+                <Link href="/pricing" className="hover:opacity-80">
                   Membership
                 </Link>
               </li>
               <li>
-                <Link href="/blog" className="hover:opacity-70">
+                <Link href="/blog" className="hover:opacity-80">
                   Blog
                 </Link>
               </li>
@@ -217,7 +227,7 @@ export function SiteFooter() {
                   href={WHATSAPP_CONTACT}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hover:opacity-70"
+                  className="hover:opacity-80"
                 >
                   Contact
                 </a>
@@ -226,7 +236,7 @@ export function SiteFooter() {
           </div>
 
           <div>
-            <h2 className="text-xs font-black tracking-[0.18em] opacity-70">FOLLOW US</h2>
+            <h2 className="text-xs font-black tracking-[0.18em] opacity-80">FOLLOW US</h2>
             {SOCIAL_LINKS.length > 0 ? (
               <nav
                 aria-label="Follow us"
@@ -238,7 +248,7 @@ export function SiteFooter() {
                     href={link.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="hover:opacity-70"
+                    className="hover:opacity-80"
                   >
                     {link.label}
                   </a>
@@ -247,12 +257,12 @@ export function SiteFooter() {
             ) : null}
 
             <p className="mt-4 text-sm">
-              <a href={`mailto:${SUPPORT_EMAIL}`} className="font-bold hover:opacity-70">
+              <a href={`mailto:${SUPPORT_EMAIL}`} className="font-bold hover:opacity-80">
                 {SUPPORT_EMAIL}
               </a>
             </p>
             <p className="mt-1 text-sm">
-              <Link href="/help" className="font-bold hover:opacity-70">
+              <Link href="/help" className="font-bold hover:opacity-80">
                 Help &amp; feedback
               </Link>
             </p>
@@ -276,7 +286,12 @@ export function SiteFooter() {
           &copy; {new Date().getFullYear()} {BRAND_NAME}. All rights reserved.
         </p>
 
-        <small className="text-neutral-500">{POWERED_BY}</small>
+        {/* `text-neutral-400`, not `text-neutral-500`. This strip is `bg-[#333]`, and
+            `#737373` on `#333333` reads 2.66:1 -- the worst contrast on the site and well under
+            half the 4.5:1 AA minimum (1.4.3), on 18 nodes, one per public page. `#a3a3a3` reads
+            5.01:1, and it is the colour the copyright line directly above already uses, so the
+            two lines now match instead of one being quietly darker than the other. */}
+        <small className="text-neutral-400">{POWERED_BY}</small>
       </div>
     </footer>
   );

@@ -24,7 +24,17 @@
 
   /* Neutrals. `ink` is body text, `muted` secondary text, `line` every hairline border. */
   --color-ink: #102a32;
-  --color-muted: #657b82;
+  /* `muted` was #657b82, which is 4.46:1 on white and 4.21:1 on the tinted panels at #f2fafb --
+     both below the 4.5:1 WCAG 2.1 AA minimum for body text (1.4.3). An automated audit found it on
+     74 elements across eight public pages: blog excerpts, by-lines, dates, FAQ answers and helper
+     text, which is most of the site's secondary copy.
+
+     This is the same colour three percentage points darker in lightness, with hue (194.5deg) and
+     saturation (12.6%) held exactly, so the neutral stays the same blue-grey it was. It now reads
+     4.99:1 on white and 4.72:1 on the darkest panel. The token is only ever used through
+     `text-muted` -- never as a background or a border -- and every element carrying it renders on
+     white or a near-white panel, so darkening it cannot reduce contrast anywhere. */
+  --color-muted: #5e7379;
   --color-line: #d9e8eb;
   --color-night: #050708; /* the dark band behind the business cards */
 

@@ -129,13 +129,17 @@ public static class SuperAdminListingEndpoints
 
         /* One statement returns the page and the total, so the two cannot disagree. The ORDER BY is
            repeated outside the CTE because ordering only inside it returns the right rows in an
-           arbitrary order -- the same lesson as the public search and the moderation queue. */
+           arbitrary order -- the same lesson as the public search and the moderation queue.
+
+           The total is a subquery over `matched` rather than `COUNT_BIG(*) OVER ()` on each row of
+           the page: carried on the rows, it vanishes when a page past the last one returns none, and
+           the screen then reports "0 listings" over an empty table instead of a page number out of
+           range. Same defect, same fix, as the blog list. */
         await using var command = db.CreateCommand(
             @"WITH matched AS (
                 SELECT li.id, li.name, li.slug, li.status, lo.name AS locality_name,
                        pc.name AS category_name, li.phone_primary, li.created_at,
-                       e.is_verified, e.paid_until, li.featured_at,
-                       COUNT_BIG(*) OVER () AS total
+                       e.is_verified, e.paid_until, li.featured_at
                 FROM dbo.listings li
                 JOIN dbo.listing_entitlements e ON e.listing_id = li.id
                 JOIN dbo.localities lo ON lo.id = li.locality_id
@@ -150,12 +154,18 @@ public static class SuperAdminListingEndpoints
                   AND (@q IS NULL OR li.name LIKE '%' + @q + '%' OR li.slug LIKE '%' + @q + '%')
                   AND (@category IS NULL OR pc.slug = @category)
                   AND (@verified IS NULL OR e.is_verified = @verified)
+              ),
+              page AS (
+                SELECT * FROM matched
+                ORDER BY created_at DESC
+                OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY
               )
-              SELECT id, name, slug, status, locality_name, category_name, phone_primary,
-                     is_verified, paid_until, created_at, featured_at, total
-              FROM matched
-              ORDER BY created_at DESC
-              OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY");
+              SELECT p.id, p.name, p.slug, p.status, p.locality_name, p.category_name,
+                     p.phone_primary, p.is_verified, p.paid_until, p.created_at, p.featured_at,
+                     (SELECT COUNT_BIG(*) FROM matched)
+              FROM (SELECT 1 AS one) AS always_one_row
+              LEFT JOIN page p ON 1 = 1
+              ORDER BY p.created_at DESC");
         command.Parameters.Add(new SqlParameter("status", SqlDbType.VarChar) { Value = (object?)status ?? DBNull.Value });
         command.Parameters.Add(new SqlParameter("q", SqlDbType.NVarChar) { Value = (object?)search ?? DBNull.Value });
         command.Parameters.Add(new SqlParameter("category", SqlDbType.VarChar) { Value = (object?)categorySlug ?? DBNull.Value });
@@ -172,6 +182,13 @@ public static class SuperAdminListingEndpoints
         {
             while (await reader.ReadAsync(ct))
             {
+                // On every row, the placeholder row included, so it is read before the skip below.
+                total = reader.GetInt64(11);
+                if (reader.IsDBNull(0))
+                {
+                    continue;   // the placeholder row: this page holds no listings
+                }
+
                 items.Add(new ListingRowDto(
                     reader.GetInt64(0),
                     reader.GetString(1),
@@ -184,7 +201,6 @@ public static class SuperAdminListingEndpoints
                     reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
                     reader.GetFieldValue<DateTimeOffset>(9),
                     reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10)));
-                total = reader.GetInt64(11);
             }
         }
 

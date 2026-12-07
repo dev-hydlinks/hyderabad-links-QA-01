@@ -6,12 +6,15 @@ import { PageTitle } from "@/components/minia/PageTitle";
 import {
   LISTING_STATUSES,
   PERMISSION_LISTINGS_CREATE,
+  PERMISSION_LISTINGS_DELETE,
   PERMISSION_LISTINGS_FEATURE,
   describeStatus,
   formatWhen,
   getProfile,
   listListings,
 } from "@/lib/super-admin-api";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { deleteListingAction } from "./actions";
 import { FeatureToggle } from "./FeatureToggle";
 
 export const metadata: Metadata = { title: "Listings" };
@@ -63,6 +66,10 @@ export default async function ListingsPage({ searchParams }: Props) {
 
   const mayAdd = me.ok && me.data.permissions.includes(PERMISSION_LISTINGS_CREATE);
   const mayFeature = me.ok && me.data.permissions.includes(PERMISSION_LISTINGS_FEATURE);
+  /* `listings.delete` is a super-admin-only permission (AdminPermissions.SuperAdminOnly), so an
+     administrator signing in here never holds it and the column is simply absent for them. The
+     column being absent is not the control: the API refuses the call. */
+  const mayRemove = me.ok && me.data.permissions.includes(PERMISSION_LISTINGS_DELETE);
 
   return (
     <>
@@ -172,6 +179,11 @@ export default async function ListingsPage({ searchParams }: Props) {
                               Featured
                             </th>
                           ) : null}
+                          {mayRemove ? (
+                            <th scope="col" className="text-end">
+                              Remove
+                            </th>
+                          ) : null}
                         </tr>
                       </thead>
                       <tbody>
@@ -211,6 +223,30 @@ export default async function ListingsPage({ searchParams }: Props) {
                                     live={listing.status === "active"}
                                     returnTo={returnTo}
                                   />
+                                </td>
+                              ) : null}
+                              {mayRemove ? (
+                                <td className="py-3 text-end">
+                                  {/* One form per row, so each row's own submit state disables its
+                                      own button and nothing else. `returnTo` brings you back to
+                                      this search, filter and page rather than to the top of the
+                                      list; the action refuses anything that is not a path on this
+                                      site. */}
+                                  <form action={deleteListingAction.bind(null, listing.id)}>
+                                    <input type="hidden" name="returnTo" value={returnTo} />
+                                    <ConfirmButton
+                                      label="Delete"
+                                      title="Delete this listing for good?"
+                                      subject={listing.name}
+                                      confirmLabel="Delete for good"
+                                      className="btn btn-sm btn-outline-danger text-nowrap"
+                                    >
+                                      The listing goes, and so do its photos, enquiries and reviews.
+                                      This cannot be undone. If the business has ever paid, the API
+                                      refuses it and says so — open the listing and archive it
+                                      instead.
+                                    </ConfirmButton>
+                                  </form>
                                 </td>
                               ) : null}
                             </tr>

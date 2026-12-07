@@ -218,19 +218,28 @@ public static class SuperAdminDirectoryEndpoints
                 )
               ),
               matched AS (
-                SELECT *, COUNT_BIG(*) OVER () AS total
+                SELECT *
                 FROM owners
                 WHERE (@status IS NULL OR status = @status)
                   AND (@q IS NULL
                        OR name LIKE '%' + @q + '%'
                        OR email LIKE '%' + @q + '%'
                        OR phone_e164 LIKE '%' + @q + '%')
+              ),
+              page AS (
+                SELECT * FROM matched
+                ORDER BY created_at DESC
+                OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY
               )
-              SELECT id, phone_e164, name, email, status, phone_verified_at, listing_count,
-                     created_at, total
-              FROM matched
-              ORDER BY created_at DESC
-              OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY");
+              /* The total is counted over matched, not carried on each row of the page by
+                 COUNT_BIG(*) OVER (): on a page past the last one there are no rows to read it
+                 off, and the screen then reports nought owners rather than a page out of range.
+                 The always_one_row join guarantees one row whatever the page holds. */
+              SELECT p.id, p.phone_e164, p.name, p.email, p.status, p.phone_verified_at,
+                     p.listing_count, p.created_at, (SELECT COUNT_BIG(*) FROM matched)
+              FROM (SELECT 1 AS one) AS always_one_row
+              LEFT JOIN page p ON 1 = 1
+              ORDER BY p.created_at DESC");
         command.Parameters.Add(new SqlParameter("status", SqlDbType.VarChar) { Value = (object?)status ?? DBNull.Value });
         command.Parameters.Add(new SqlParameter("q", SqlDbType.NVarChar) { Value = (object?)search ?? DBNull.Value });
         command.Parameters.AddWithValue("skip", Pagination.Offset(currentPage, size));
@@ -242,8 +251,14 @@ public static class SuperAdminDirectoryEndpoints
         {
             while (await reader.ReadAsync(ct))
             {
-                items.Add(ReadAccount(reader));
+                // On every row, the placeholder row included, so it is read before the skip below.
                 total = reader.GetInt64(8);
+                if (reader.IsDBNull(0))
+                {
+                    continue;   // the placeholder row: this page holds no owners
+                }
+
+                items.Add(ReadAccount(reader));
             }
         }
 

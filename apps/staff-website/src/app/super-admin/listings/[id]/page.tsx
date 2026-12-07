@@ -49,15 +49,11 @@ export default async function ListingPage({ params, searchParams }: Props) {
   ]);
 
   if (!result.ok) {
+    /* A listing that is not there -- a mistyped id, or one somebody deleted while this tab was
+       open -- is a 404 and gets the not-found screen next to this file, which says so and offers
+       the way back. Everything else is a failure of the call rather than of the id. */
     if (result.status === 404) notFound();
-    return (
-      <>
-        <PageTitle title="Listing" breadcrumb={[{ label: "Listings", href: "/super-admin/listings" }]} />
-        <div role="alert" className="alert alert-danger">
-          {result.message}
-        </div>
-      </>
-    );
+    return <ListingUnavailable status={result.status} message={result.message} id={id} />;
   }
 
   const listing = result.data;
@@ -243,6 +239,100 @@ export default async function ListingPage({ params, searchParams }: Props) {
 }
 
 /**
+ * What this screen says when the listing could not be read, as opposed to not existing.
+ *
+ * <b>Why this is more than the one alert it replaces.</b> That alert printed `result.message`, and
+ * for a 5xx with no JSON body `super-admin-api.ts` has nothing better to offer than "Something went
+ * wrong. Please try again." -- which is exactly what this page showed for every listing while
+ * `LoadDetail` was throwing on `location.Lat` (see `AdminListingEndpoints.LoadDetail`). A screen
+ * saying only that gives a staff member nothing to act on and no way out: they cannot tell whether
+ * the id is wrong, whether their session has gone, or whether the API is down, and the only link on
+ * the page is a breadcrumb.
+ *
+ * So the three cases that actually happen are named, the HTTP status is shown -- it is the one
+ * detail that makes a report to whoever maintains the API actionable -- and both a retry and a way
+ * back are offered. The API's own message is still shown when it had one, because when the API
+ * explains itself that explanation is better than anything written here.
+ *
+ * Nothing is faked and nothing is hidden: there is no mock listing behind this, and the screen does
+ * not pretend the listing loaded.
+ */
+function ListingUnavailable({
+  status,
+  message,
+  id,
+}: {
+  status: number;
+  message: string;
+  id: number;
+}) {
+  // status 0 is `send`'s own marker for a fetch that never got an answer: DNS, TLS, or the timeout.
+  const unreachable = status === 0;
+  const refused = status === 403;
+
+  return (
+    <>
+      <PageTitle
+        title="Listing"
+        breadcrumb={[{ label: "Listings", href: "/super-admin/listings" }, { label: "Unavailable" }]}
+        action={
+          <Link href="/super-admin/listings" className="btn btn-outline-secondary">
+            <i className="mdi mdi-arrow-left me-1" /> Back to listings
+          </Link>
+        }
+      />
+
+      <div className="row">
+        <div className="col-12">
+          <div className="card border border-danger-subtle mb-0">
+            <div className="card-body">
+              <h4 className="card-title text-danger mb-2" role="alert">
+                This listing could not be loaded
+              </h4>
+
+              <p className="card-title-desc mb-3">
+                {refused
+                  ? "Your account is not allowed to open listings. It needs the “Edit any listing” permission."
+                  : unreachable
+                    ? "The API did not answer. The listing itself is almost certainly fine — nothing has been changed."
+                    : "The API answered, but not with the listing. Nothing has been changed."}
+              </p>
+
+              <dl className="row mb-3 font-size-13">
+                <dt className="col-sm-3 fw-normal text-muted">Listing id</dt>
+                <dd className="col-sm-9 mb-2">{id}</dd>
+                <dt className="col-sm-3 fw-normal text-muted">What the API said</dt>
+                <dd className="col-sm-9 mb-2">
+                  {unreachable ? "No response" : `HTTP ${status}`} &mdash; {message}
+                </dd>
+              </dl>
+
+              <div className="d-flex flex-wrap gap-2">
+                {/* A plain link to this same address: the page is force-dynamic, so following it is
+                    a fresh read rather than a re-render of what failed. */}
+                <Link href={`/super-admin/listings/${id}`} className="btn btn-sm btn-primary">
+                  Try again
+                </Link>
+                <Link href="/super-admin/listings" className="btn btn-sm btn-outline-secondary">
+                  Back to listings
+                </Link>
+              </div>
+
+              {!refused && !unreachable ? (
+                <p className="text-muted font-size-12 mt-3 mb-0">
+                  If this keeps happening for every listing rather than this one, it is the API and
+                  not the listing. Quote the status above.
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/**
  * Whether this listing is on the homepage Featured shelf, and the one button that changes it.
  *
  * Only a live listing can be put on it — the API refuses the rest, because a card on the homepage
@@ -303,7 +393,10 @@ function FeaturedSection({ listing, mayFeature }: { listing: ListingDetail; mayF
  * exists — and says so. The page says it too, rather than letting someone find out by pressing it.
  */
 function RemoveSection({ listing }: { listing: ListingDetail }) {
-  // The public pages travel with the form: after a delete there is nothing left to read them from.
+  /* The public pages travel with the form: after a delete there is nothing left to read them from.
+     `deleteListingAction` falls back to reading them from the API when they are absent -- that is
+     how the Listings table's own Delete button works -- but this page already has them, so it
+     passes them and saves the extra call. */
   const hiddenPaths = (
     <>
       <input type="hidden" name="url" value={listing.url ?? ""} />

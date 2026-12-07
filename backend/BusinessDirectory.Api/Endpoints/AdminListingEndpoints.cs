@@ -539,7 +539,14 @@ public static class AdminListingEndpoints
             reader.IsDBNull(22) ? null : reader.GetString(22),
             reader.IsDBNull(23) ? null : reader.GetFieldValue<DateTimeOffset>(23),
             reader.IsDBNull(24) ? null : reader.GetString(24),
-            PublicUrl.ForListing(reader.GetString(11), reader.GetString(12), category, slug),
+            /* `city` and `locality`, not columns 11 and 12. Those two are `location.Lat` and
+               `location.Long` -- `float` in SQL Server -- so `reader.GetString(11)` threw
+               `InvalidCastException: Unable to cast object of type 'System.Double' to type
+               'System.String'` on every row, and LoadDetail is what every listing detail read and
+               every moderation decision ends with. The city and locality slugs are columns 13 and
+               14, already read into the two locals above. See the regression test in
+               scripts/check-listing-detail-url.test.mjs. */
+            PublicUrl.ForListing(city, locality, category, slug),
             reader.GetBoolean(25),
             reader.IsDBNull(26) ? null : reader.GetFieldValue<DateTimeOffset>(26),
             reader.IsDBNull(27) ? null : reader.GetFieldValue<DateTimeOffset>(27));

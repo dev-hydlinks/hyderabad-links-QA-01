@@ -7,6 +7,7 @@ import {
   createListing,
   deleteListing,
   featureListing,
+  getListing,
   sendListingAlert,
   unfeatureListing,
   updateListing,
@@ -67,7 +68,10 @@ export async function saveListingAction(
 
 /** Takes a listing off the public site, keeping its photos, enquiries, reviews and payments. */
 export async function archiveListingAction(listingId: number, formData: FormData): Promise<void> {
-  const listing = readPublicPaths(formData);
+  /* Archive is only offered from the listing's own page, which puts the paths in the form, so the
+     fallback read inside `readPublicPaths` is not expected to run here. It is awaited rather than
+     assumed: the listing still exists either way, so a null simply costs the immediate refresh. */
+  const listing = await readPublicPaths(formData, listingId);
   const result = await archiveListing(listingId);
 
   if (!result.ok) {
@@ -75,39 +79,95 @@ export async function archiveListingAction(listingId: number, formData: FormData
   }
 
   // It has just left the public site, so refresh the pages that were showing it.
-  await revalidatePublicPages(pagesAffectedBy(listing));
+  if (listing) await revalidatePublicPages(pagesAffectedBy(listing));
   revalidatePath("/super-admin/listings");
   redirect(`/super-admin/listings/${listingId}?done=${encodeURIComponent("Archived. It is off the public site.")}`);
 }
 
 /**
- * Removes a listing outright. The API refuses this when a subscription or payment is attached and
- * says so; that refusal is shown on the listing's own page rather than swallowed.
+ * Removes a listing outright, from the listing's own page or from a row of the Listings table.
+ *
+ * <b>Authorisation is not checked here, and that is deliberate.</b> The API checks
+ * `listings.delete` against a *super-admin* token on every call, which an admin, staff, owner or
+ * customer token cannot satisfy — an admin token fails audience validation before the handler
+ * runs. A server action is just another caller of that endpoint, so a request forged against this
+ * action reaches the same refusal. Hiding the button is presentation; the API is the control
+ * (CLAUDE.md).
+ *
+ * <b>The public paths.</b> The listing is gone by the time the public site is refreshed, so its
+ * addresses have to be known first. From the detail page they travel with the form, because the
+ * page already has them. The table does not — `ListingRow` carries the locality's *name*, not the
+ * slugs that form a URL — so there they are read back with one `getListing` call before the
+ * delete. That read is not allowed to stop the deletion: if it fails, the delete still happens and
+ * the public pages catch up inside their own five-minute window instead of at once.
+ *
+ * <b>Where it goes afterwards.</b> Back to the table, with `returnTo` preserving the search, filter
+ * and page so a deletion does not lose your place in a list of hundreds — the same rule
+ * `setFeaturedAction` follows, and with the same open-redirect guard. Never back to the deleted
+ * listing's own page, which would now 404.
  */
 export async function deleteListingAction(listingId: number, formData: FormData): Promise<void> {
-  const listing = readPublicPaths(formData);
+  const returnTo = safeReturnTo(formData, "/super-admin/listings");
+  const joiner = returnTo.includes("?") ? "&" : "?";
+
+  const listing = await readPublicPaths(formData, listingId);
   const result = await deleteListing(listingId);
 
   if (!result.ok) {
-    redirect(`/super-admin/listings/${listingId}?error=${encodeURIComponent(result.message)}`);
+    /* 404 means somebody has already deleted it — two tabs, or a second click that got past the
+       disabled button. Said plainly rather than as "Something went wrong", because nothing did:
+       the listing is gone, which is what was being asked for. */
+    const message =
+      result.status === 404
+        ? "That listing is already gone. Somebody may have deleted it already."
+        : result.message;
+    redirect(`${returnTo}${joiner}error=${encodeURIComponent(message)}`);
   }
 
-  await revalidatePublicPages(pagesAffectedBy(listing));
+  if (listing) await revalidatePublicPages(pagesAffectedBy(listing));
   revalidatePath("/super-admin/listings");
-  redirect(`/super-admin/listings?done=${encodeURIComponent("Deleted.")}`);
+  revalidatePath(`/super-admin/listings/${listingId}`);
+  redirect(`${returnTo}${joiner}done=${encodeURIComponent("Deleted.")}`);
+}
+
+/** The listing's public addresses: from the form where the page has them, else read back once. */
+async function readPublicPaths(
+  formData: FormData,
+  listingId: number,
+): Promise<{
+  url: string | null;
+  citySlug: string;
+  localitySlug: string;
+  categorySlug: string | null;
+} | null> {
+  const citySlug = String(formData.get("citySlug") ?? "");
+  if (citySlug !== "") {
+    return {
+      url: (formData.get("url") as string) || null,
+      citySlug,
+      localitySlug: String(formData.get("localitySlug") ?? ""),
+      categorySlug: (formData.get("categorySlug") as string) || null,
+    };
+  }
+
+  const detail = await getListing(listingId);
+  return detail.ok
+    ? {
+        url: detail.data.url,
+        citySlug: detail.data.citySlug,
+        localitySlug: detail.data.localitySlug,
+        categorySlug: detail.data.categorySlug,
+      }
+    : null;
 }
 
 /**
- * The listing is gone by the time we refresh the public site, so the pages it was on travel with
- * the form rather than being read back from the API.
+ * A `returnTo` read from a form is caller-supplied, so only a path on this site is accepted.
+ * Following an arbitrary one would be an open redirect.
  */
-function readPublicPaths(formData: FormData) {
-  return {
-    url: (formData.get("url") as string) || null,
-    citySlug: String(formData.get("citySlug") ?? ""),
-    localitySlug: String(formData.get("localitySlug") ?? ""),
-    categorySlug: (formData.get("categorySlug") as string) || null,
-  };
+function safeReturnTo(formData: FormData, fallback: string): string {
+  const raw = String(formData.get("returnTo") ?? "");
+  return raw.startsWith("/") && !raw.startsWith("//") ? raw : fallback;
 }
 
 /**

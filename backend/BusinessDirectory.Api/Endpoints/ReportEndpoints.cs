@@ -126,10 +126,20 @@ public static class ReportEndpoints
         SqlDatabase db,
         CancellationToken ct)
     {
-        var reason = request.Reason?.Trim().ToLowerInvariant();
-        if (reason is null || !Reasons.Contains(reason))
+        /* Matched exactly against the published set, with no trimming and no case folding.
+           `Trim().ToLowerInvariant()` used to run first, which meant `OTHER` and `'spam '` were
+           both accepted -- values `GET /public/report-reasons` does not offer and the UI cannot
+           produce. On a route that needs no session, anything accepted can be submitted at volume
+           by anyone, and each submission is a moderation record a person has to work through, so
+           the set this endpoint accepts should be exactly the set it publishes and no wider.
+           `StringComparer.Ordinal` says that in the code rather than leaving it to the default. */
+        var reason = request.Reason;
+        if (reason is null || !Reasons.Contains(reason, StringComparer.Ordinal))
         {
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["Choose a reason."] });
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["reason"] = [$"Choose one of: {string.Join(", ", Reasons)}."],
+            });
         }
 
         var details = request.Details?.Trim();

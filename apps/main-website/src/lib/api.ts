@@ -538,6 +538,30 @@ export async function getBlogPage(page: number): Promise<BlogPage | null> {
 }
 
 /**
+ * The same page of the blog index, for the sitemap, cached rather than `no-store`.
+ *
+ * <b>This exists because one uncached fetch makes a whole route dynamic.</b> `app/sitemap.ts`
+ * declares `revalidate = 300`, but it collected the blog's URLs through `getBlogPage`, and
+ * `cache: "no-store"` opts the render out of the full-route cache altogether. So the declared
+ * five-minute window never applied: the deployed sitemap answered
+ * `cache-control: public, max-age=0, must-revalidate` with `x-vercel-cache: MISS` on *every*
+ * request, recomputing the whole thing — one API read per blog page, plus the sitemap and
+ * highlights reads — for each caller. Cold, that was measured at 27 to 34 seconds, which is past
+ * the point where a crawler gives up, so the sitemap was effectively unreadable.
+ *
+ * The `no-store` on `getBlogPage` is right for the blog's own pages, where a withdrawn post must
+ * stop being served on the next request; it is not right for a sitemap, which is a hint rather
+ * than a page and is already recomputed every five minutes. Same path, same shape, different
+ * freshness — hence a second function rather than a parameter nobody would set correctly.
+ *
+ * Tagged with `SITEMAP_TAG`, so publishing a post invalidates it together with the rest of the
+ * sitemap instead of leaving the two to expire independently.
+ */
+export async function getBlogPageForSitemap(page: number): Promise<BlogPage | null> {
+  return getJson<BlogPage>(`/api/v1/public/blog?page=${page}`, 300, [SITEMAP_TAG]);
+}
+
+/**
  * One published post. A draft answers 404, exactly as a post that does not exist does.
  *
  * <b>Never cached, for the sharper version of the same reason.</b> A cached post page does not just

@@ -54,16 +54,28 @@ public static class BlogEndpoints
 
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var command = new SqlCommand(
+            /* The total is a subquery over `matched`, not `COUNT_BIG(*) OVER ()` carried on each
+               row of the page. The window function answered correctly only while the page had rows
+               in it: `?page=99` returned none, so there was no row to read the count off and the
+               endpoint reported `total: 0, totalPages: 0` -- a paging control built from that would
+               conclude the blog is empty the moment a reader stepped past the last page. The
+               `always_one_row` join guarantees one row whatever the page holds, which is the shape
+               the listings search and the moderation queue already use. */
             @"WITH matched AS (
-                SELECT id, slug, title, excerpt, cover_image_url, author_name, published_at, status,
-                       COUNT_BIG(*) OVER () AS total
+                SELECT id, slug, title, excerpt, cover_image_url, author_name, published_at, status
                 FROM dbo.blog_posts
                 WHERE status = 'published' AND published_at <= SYSDATETIMEOFFSET()
+              ),
+              page AS (
+                SELECT * FROM matched
+                ORDER BY published_at DESC, id DESC
+                OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY
               )
-              SELECT id, slug, title, excerpt, cover_image_url, author_name, published_at, status, total
-              FROM matched
-              ORDER BY published_at DESC, id DESC
-              OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY", conn);
+              SELECT p.id, p.slug, p.title, p.excerpt, p.cover_image_url, p.author_name,
+                     p.published_at, p.status, (SELECT COUNT_BIG(*) FROM matched)
+              FROM (SELECT 1 AS one) AS always_one_row
+              LEFT JOIN page p ON 1 = 1
+              ORDER BY p.published_at DESC, p.id DESC", conn);
         command.Parameters.AddWithValue("skip", Pagination.Offset(currentPage, DefaultPageSize));
         command.Parameters.AddWithValue("take", DefaultPageSize);
 
@@ -126,15 +138,22 @@ public static class BlogEndpoints
 
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var command = new SqlCommand(
+            // The same shape as the public list above, and for the same reason.
             @"WITH matched AS (
                 SELECT id, slug, title, excerpt, cover_image_url, author_name, published_at, status,
-                       updated_at, COUNT_BIG(*) OVER () AS total
+                       updated_at
                 FROM dbo.blog_posts
+              ),
+              page AS (
+                SELECT * FROM matched
+                ORDER BY updated_at DESC, id DESC
+                OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY
               )
-              SELECT id, slug, title, excerpt, cover_image_url, author_name, published_at, status, total
-              FROM matched
-              ORDER BY updated_at DESC, id DESC
-              OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY", conn);
+              SELECT p.id, p.slug, p.title, p.excerpt, p.cover_image_url, p.author_name,
+                     p.published_at, p.status, (SELECT COUNT_BIG(*) FROM matched)
+              FROM (SELECT 1 AS one) AS always_one_row
+              LEFT JOIN page p ON 1 = 1
+              ORDER BY p.updated_at DESC, p.id DESC", conn);
         command.Parameters.AddWithValue("skip", Pagination.Offset(currentPage, DefaultPageSize));
         command.Parameters.AddWithValue("take", DefaultPageSize);
 
@@ -421,6 +440,13 @@ public static class BlogEndpoints
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
+            // The total is on every row, the placeholder row included, so it is read first.
+            total = reader.GetInt64(8);
+            if (reader.IsDBNull(0))
+            {
+                continue;   // the placeholder row: this page holds no posts
+            }
+
             items.Add(new PostSummaryDto(
                 reader.GetInt64(0),
                 reader.GetString(1),
@@ -430,7 +456,6 @@ public static class BlogEndpoints
                 reader.GetString(5),
                 reader.IsDBNull(6) ? null : reader.GetDateTimeOffset(6),
                 reader.GetString(7)));
-            total = reader.GetInt64(8);
         }
 
         return (items, total);
