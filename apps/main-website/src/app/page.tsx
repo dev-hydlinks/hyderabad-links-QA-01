@@ -197,7 +197,7 @@ export default async function HomePage() {
           </p>
 
           <div className="mx-auto mt-7 max-w-3xl text-left">
-            <SearchBox categories={toSearchCategories(tree)} placeholders={placeholders} />
+            <SearchBox categories={toSearchCategories(tree)} placeholders={placeholders} showAllListings />
           </div>
 
           {/* The original's category chips under the search box. This row already did that job —

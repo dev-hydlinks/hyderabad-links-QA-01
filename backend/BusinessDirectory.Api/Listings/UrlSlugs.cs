@@ -100,6 +100,7 @@ public static class UrlSlugs
         "health",
         "help",
         "list-your-business",
+        "listings",
         "login",
         "my",
         "onboarding",

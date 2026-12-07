@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { LocalityCombobox, type LocalityChoice } from "@/components/LocalityCombobox";
@@ -16,6 +17,14 @@ type Props = {
    * built-in wording below -- an empty search box would be worse than an opinionated one.
    */
   placeholders?: string[];
+  /**
+   * Shows the "Show All Listings" link under the fields.
+   *
+   * Only the homepage asks for it. The same box also sits on the city, category and area pages,
+   * and each of those already *is* a list of businesses — offering "show all" there would be a
+   * link to a wider version of the page you are reading, which is not the same promise.
+   */
+  showAllListings?: boolean;
 };
 
 /**
@@ -36,7 +45,12 @@ const ALL_CATEGORIES = "All";
 /** The wording used when staff have not configured any. */
 const DEFAULT_PLACEHOLDER = "Enter a business name or category";
 
-export function SearchBox({ categories, initialQuery = "", placeholders = [] }: Props) {
+export function SearchBox({
+  categories,
+  initialQuery = "",
+  placeholders = [],
+  showAllListings = false,
+}: Props) {
   const router = useRouter();
   const listId = useId();
   const [query, setQuery] = useState(initialQuery);
@@ -139,6 +153,21 @@ export function SearchBox({ categories, initialQuery = "", placeholders = [] }: 
           Search
         </button>
       </div>
+      {/* Directly under the search bar, inside the same white card and in the same quiet style as
+          "Use my current location" above it: a visitor who does not know what to type gets one
+          obvious way into the whole directory. It is a real link, not a button that calls the
+          router, so it opens in a new tab and is readable by a crawler. */}
+      {showAllListings ? (
+        <div className="mt-3 border-t border-brand-100 pt-3">
+          <Link
+            href="/listings"
+            className="text-sm font-medium text-brand-700 underline-offset-2 hover:underline"
+          >
+            Show All Listings <span aria-hidden="true">&rarr;</span>
+          </Link>
+        </div>
+      ) : null}
+
       {message ? (
         <p role="alert" className="mt-3 text-sm text-red-700">
           {message}

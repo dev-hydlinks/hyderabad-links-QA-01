@@ -130,7 +130,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
    *
    * /search is deliberately absent: its page sets robots noindex, because a filtered result page is
    * not a destination. /privacy and /terms are absent for the same reason while they hold
-   * placeholder text. /areas, /categories, /trending and /verified are here — they are real browse
+   * placeholder text. /areas, /categories, /listings, /trending and /verified are here — they are real browse
    * pages with content of their own, and they were missing from this list until now.
    */
   const fixed: MetadataRoute.Sitemap = [
@@ -142,6 +142,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: absoluteUrl("/blog"), changeFrequency: "weekly", priority: 0.6 },
     { url: absoluteUrl("/areas"), changeFrequency: "weekly", priority: 0.6 },
     { url: absoluteUrl("/categories"), changeFrequency: "weekly", priority: 0.6 },
+    { url: absoluteUrl("/listings"), changeFrequency: "daily", priority: 0.6 },
     { url: absoluteUrl("/trending"), changeFrequency: "daily", priority: 0.5 },
     { url: absoluteUrl("/verified"), changeFrequency: "daily", priority: 0.5 },
   ];

@@ -18,7 +18,12 @@ import {
 import { DEFAULT_CITY, DEFAULT_CITY_NAME } from "@/lib/brand";
 import { findCategory } from "@/lib/categories";
 import { absoluteUrl } from "@/lib/format";
-import { MAX_PAGE } from "@/lib/pagination";
+import {
+  linkWithout,
+  toCriteria,
+  withAreaAsCentre,
+  type RawListingParams,
+} from "@/lib/listing-criteria";
 import type { SearchCriteria, SearchResults } from "@/lib/types";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -39,43 +44,7 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-type RawParams = {
-  q?: string;
-  category?: string;
-  locality?: string;
-  sort?: string;
-  lat?: string;
-  lng?: string;
-  radiusKm?: string;
-  page?: string;
-};
-
-type Props = { searchParams: Promise<RawParams> };
-
-/** Only values the API accepts reach it; anything else is dropped so a stray URL cannot 400 the page. */
-function toCriteria(raw: RawParams): SearchCriteria {
-  const lat = Number(raw.lat);
-  const lng = Number(raw.lng);
-  const hasCoordinates = raw.lat !== undefined && raw.lng !== undefined && Number.isFinite(lat) && Number.isFinite(lng);
-  const radiusKm = Number(raw.radiusKm);
-  const page = Number(raw.page);
-
-  return {
-    q: raw.q?.trim() || undefined,
-    city: DEFAULT_CITY,
-    category: raw.category || undefined,
-    locality: raw.locality || undefined,
-    lat: hasCoordinates ? lat : undefined,
-    lng: hasCoordinates ? lng : undefined,
-    radiusKm: hasCoordinates && Number.isFinite(radiusKm) ? radiusKm : undefined,
-    sort:
-      raw.sort === "distance" && hasCoordinates ? "distance"
-      : raw.sort === "name" ? "name"
-      : raw.sort === "relevance" ? "relevance"
-      : undefined,
-    page: Number.isFinite(page) && page > 0 ? Math.min(Math.floor(page), MAX_PAGE) : undefined,
-  };
-}
+type Props = { searchParams: Promise<RawListingParams> };
 
 function headingFor(criteria: SearchCriteria, categoryName: string | null, localityName: string | null): string {
   const what = criteria.q ? `"${criteria.q}"` : categoryName ?? "Businesses";
@@ -85,16 +54,8 @@ function headingFor(criteria: SearchCriteria, categoryName: string | null, local
 }
 
 /** The same search with one parameter dropped. Used by the "remove this filter" chips. */
-function searchWithout(raw: RawParams, ...drop: (keyof RawParams)[]): string {
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (value === undefined || value === "") continue;
-    if (drop.includes(key as keyof RawParams)) continue;
-    if (key === "page") continue; // removing a filter starts again at the first page
-    query.set(key, value);
-  }
-  const text = query.toString();
-  return text ? `/search?${text}` : "/search";
+function searchWithout(raw: RawListingParams, ...drop: (keyof RawListingParams)[]): string {
+  return linkWithout("/search", raw, ...drop);
 }
 
 export default async function SearchPage({ searchParams }: Props) {
@@ -121,32 +82,8 @@ export default async function SearchPage({ searchParams }: Props) {
   ]);
   const areas = localities ?? [];
 
-  /*
-   * An area names a place to search *from*, not a fence to search inside.
-   *
-   * `locality` is a hard filter in the API: it returns only businesses whose own area is that one
-   * (or that list it as somewhere they serve). On a directory with a handful of listings that
-   * almost always means nothing at all -- searching Habsiguda returned no results while a
-   * supermarket sat 300m away in Sainikpuri, which is not what anybody meant by choosing an area.
-   *
-   * So the slug is swapped for the area's own centre: the filter is dropped, every business is
-   * returned, and they are ordered by how far they are from there. The slug stays in the URL, so
-   * the picker and the "near X" chip still work and the search is still shareable.
-   *
-   * Coordinates already in the URL win -- "use my current location" is a better centre than an
-   * area someone picked -- and so does a sort the visitor chose for themselves.
-   */
-  const chosenArea = criteria.locality ? areas.find((area) => area.slug === criteria.locality) : undefined;
-  const searchCriteria: SearchCriteria =
-    chosenArea && criteria.lat === undefined
-      ? {
-          ...criteria,
-          locality: undefined,
-          lat: chosenArea.latitude,
-          lng: chosenArea.longitude,
-          sort: criteria.sort ?? "distance",
-        }
-      : criteria;
+  // An area is a centre to measure from rather than a fence to search inside: see the helper.
+  const searchCriteria: SearchCriteria = withAreaAsCentre(criteria, areas);
 
   let results: SearchResults | null = null;
   /*
@@ -201,6 +138,15 @@ export default async function SearchPage({ searchParams }: Props) {
       removeHref: searchWithout(raw, "lat", "lng", "radiusKm", "sort"),
     });
   }
+  if (criteria.radiusKm !== undefined) {
+    filters.push({
+      kind: "Within",
+      label: `${criteria.radiusKm} km`,
+      removeHref: searchWithout(raw, "radiusKm"),
+    });
+  }
+  /* `sort=name` is no longer offered -- distance is the only ordering this page presents -- but an
+     older link can still carry it, so the chip that removes it stays. */
   if (criteria.sort === "name") {
     filters.push({ kind: "Sorted by", label: "Name (A to Z)", removeHref: searchWithout(raw, "sort") });
   }
@@ -228,7 +174,7 @@ export default async function SearchPage({ searchParams }: Props) {
 
       <main className="mx-auto max-w-[1500px] px-5 pt-8 pb-20 sm:px-8 lg:px-12">
       <div className="mx-auto max-w-4xl">
-        <SearchFilters criteria={criteria} categories={tree} localityName={localityName} />
+        <SearchFilters criteria={criteria} categories={tree} localityName={localityName} raw={raw} />
       </div>
 
       {filters.length > 0 ? (

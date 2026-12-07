@@ -41,13 +41,14 @@ const REVALIDATE_TOKEN = process.env.REVALIDATE_TOKEN;
 const STATIC_PAGE_PATHS: Record<string, string> = {
   home: "/",
   search: "/search",
+  listings: "/listings",
   blog: "/blog",
   about: "/about",
   help: "/help",
   pricing: "/pricing",
   privacy: "/privacy",
   terms: "/terms",
-  // The four index pages. Without a path here the save fell back to refreshing the home page,
+  // The index pages. Without a path here the save fell back to refreshing the home page,
   // which is not the page whose title just changed.
   categories: "/categories",
   areas: "/areas",

@@ -27,7 +27,7 @@ public static class AdminSeoEndpoints
            entity_type of "page", which this table's CHECK does not allow, so the lookup could never
            match and the panel had no way to address them either. Both sides now say "static".
            Every key here must be read by a public page: scripts/check-seo-coverage.test.mjs. */
-        "categories", "areas", "trending", "verified",
+        "categories", "areas", "trending", "verified", "listings",
     ];
 
     public static readonly string[] EntityTypes = ["listing", "category", "locality", "static"];

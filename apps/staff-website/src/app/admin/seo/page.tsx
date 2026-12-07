@@ -41,6 +41,7 @@ type Props = {
 const STATIC_PAGES: { key: string; label: string; path: string }[] = [
   { key: "home", label: "Home page", path: "/" },
   { key: "search", label: "Search results", path: "/search" },
+  { key: "listings", label: "All listings", path: "/listings" },
   { key: "categories", label: "All categories", path: "/categories" },
   { key: "areas", label: "All areas", path: "/areas" },
   { key: "trending", label: "Trending", path: "/trending" },
