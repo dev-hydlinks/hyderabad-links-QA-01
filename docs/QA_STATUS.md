@@ -1,6 +1,6 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
+**Updated:** 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
 and deployed to QA Vercel** (sections 23h–23i). The search box no longer opens a
 list of every category on click; from two characters it suggests matching businesses, categories and
 areas from one debounced lookup over the reads that already existed. `npm run verify` exit 0, and the
@@ -2198,4 +2198,105 @@ apps/main-website/src/app/api/suggest/route.ts      one lookup, three existing r
 apps/main-website/src/components/SearchSuggest.tsx  the field and the dropdown
 apps/main-website/src/components/SearchBox.tsx      changed: the datalist is gone
 scripts/check-search-suggest.test.mjs               14 checks on the arrangement a browser would be needed to see
+```
+
+## 24. All Listings, and distance filters on both result pages (2026-12-07)
+
+Commit **`a3a7532`** on `checkpoint/db-target-guard-enforcement`, 13 files. **Not pushed.** The
+main website was deployed to QA from the working tree with the Vercel CLI; the QA API and the staff
+site were **not** deployed — see 24d.
+
+### 24a. What was asked for, and what it turned into
+
+Three things: a "Show All Listings" button under the homepage search bar, an All Listings page, and
+category + distance filters with nearest-first as the only sort on the search results page.
+
+The search page **already had** a filter form — category, area, and a sort offering Best match,
+Nearest first and Name (A to Z). So this is mostly an extension of what existed rather than new
+machinery: one filter form, one query-string parser and one area-as-centre rule now serve both
+pages. `apps/main-website/src/lib/listing-criteria.ts` is where the parser and the rule moved to,
+out of `search/page.tsx`.
+
+**No new API endpoint, no new database read, no migration.** `/listings` calls the same
+`/api/v1/public/listings/search` the search page calls, through the same `searchListings` helper,
+with the same cards and the same pagination component. Which listings are eligible is decided by
+that endpoint, which is the one place the rule lives.
+
+### 24b. Distance, and the promise about it
+
+`radiusKm` is offered **only** when the visitor's own `lat`/`lng` are in the URL. That is not a
+style choice: the API refuses `radiusKm` without coordinates (`ListingSearchQuery.TryCreate`), and
+an area centre reaches the API as coordinates without being in the form's URL, so a radius chosen
+against one could not survive the next submission.
+
+With no point to measure from there is **no sort control, no radius control and no distance badge
+at all** — the API returns `distanceMetres: null` and `ListingCard` renders nothing. A refused or
+unavailable location leaves the page exactly as it was and says so in one line. Nothing invents a
+position and nothing falls back to the middle of the city.
+
+**Distance is now the only sort offered.** "Name (A to Z)" was removed from the dropdown, as
+specified. `sort=name` is still accepted by the API and still has its remove-chip, so an older link
+keeps working; `/verified` still sorts by name through its own API call. It is simply no longer
+presented as a choice.
+
+### 24c. The two backend lines, and why they are not optional
+
+| Change | Why |
+|---|---|
+| `"listings"` → `UrlSlugs.ReservedFirstSegments` | Next.js prefers a static route, so `/listings` wins regardless — but without this the panel could mint a city, area or category slug that the route shadows, which is the drift `CLAUDE.md` names |
+| `"listings"` → `AdminSeoEndpoints.StaticPageKeys` | `scripts/check-seo-coverage.test.mjs` **failed the first verify run** on exactly this: the page reads `static/listings` and no admin could write it. It enforces both directions, so a key with no reader fails too |
+
+The staff SEO screen and `revalidate.ts` name the route for the same reason: without a path there,
+saving a title for this page refreshes the home page instead.
+
+### 24d. Verified, deployed and probed
+
+`npm run verify` → **exit 0**: 416 script tests, 70 web tests, both production builds compiled,
+.NET build succeeded, 1,175 unit + 379 integration tests, 0 failures. **No Playwright suite was
+run** — it was explicitly withheld pending instruction.
+
+Deployed as `devhydlinks-7658`, team `hyderabad-links`, confirmed with `vercel whoami` and
+`vercel teams ls` first. The MCP connector, which reaches DEV, was not used. The CLI's `.vercel`,
+and the `.env*` line it appends to `.gitignore`, were removed afterwards; `git status` is clean.
+
+| Target | How | Result |
+|---|---|---|
+| `hyderabad-links-qa-01-main-website` | `vercel deploy --prod` from the working tree | **Ready**, production, aliased to `https://hyderabad-links-qa-01-main-website.vercel.app` |
+| `hyderabad-links-qa-01-staff-website` | **not deployed** | Its two lines are inert until the API carries the new SEO key |
+| `hyderabad-links-qa-api-01` | **not deployed** | Not approved. The push that would deploy it was not made |
+
+Probed against the deployed site:
+
+- `/`, `/listings`, `/listings?category=…`, `/listings?lat=…&lng=…&sort=distance&radiusKm=5`,
+  `/search?q=links`, `/verified` → **all 200**.
+- The homepage serves `href="/listings">Show All Listings`.
+- `/listings` → "All listings in Hyderabad", "2 businesses listed".
+- `/listings?lat=17.44&lng=78.50&sort=distance&radiusKm=5` → radius select `defaultValue="5"`, sort
+  select `defaultValue="distance"`, and **0 results**: both QA listings are in Alwal, about 7 km
+  out, so the radius genuinely narrows rather than decorating.
+- `/search?q=links&lat=17.50&lng=78.50&sort=distance` → sort select holds exactly two entries,
+  "Best match" and "Distance (Nearest First)"; "Name (A to Z)" is **absent**; the count line reads
+  "closest first"; a card carries a real **1.1 km** badge.
+- `/search?q=links` with no coordinates → no sort control, no radius control, **no distance badge**,
+  and "Use my location to sort by distance" offered in their place.
+
+**Not driven by a browser.** Pressing "Use my location", a denied permission prompt, the mobile
+layout and keyboard behaviour in the pickers all need a real browser session.
+
+### 24e. The files
+
+```
+apps/main-website/src/lib/listing-criteria.ts          new: the shared parser, the area-as-centre rule, the filter-removal links
+apps/main-website/src/app/listings/page.tsx            new: the All Listings page
+apps/main-website/src/app/listings/loading.tsx         new: the same skeleton /search uses
+apps/main-website/src/components/UseMyLocationButton.tsx  new: geolocation for a page with no area picker of its own
+apps/main-website/src/components/SearchFilters.tsx     changed: shared by both pages, radius filter, distance-only sort
+apps/main-website/src/components/SearchBox.tsx         changed: the opt-in "Show All Listings" link
+apps/main-website/src/app/page.tsx                     changed: asks for that link
+apps/main-website/src/app/search/page.tsx              changed: parsing moved out, radius chip added
+apps/main-website/src/app/sitemap.ts                   changed: /listings listed
+apps/staff-website/src/app/admin/seo/page.tsx          changed: the page is addressable
+apps/staff-website/src/lib/revalidate.ts               changed: and a save refreshes it
+backend/.../Endpoints/AdminSeoEndpoints.cs             changed: one static page key
+backend/.../Listings/UrlSlugs.cs                       changed: one reserved first segment
 ```
