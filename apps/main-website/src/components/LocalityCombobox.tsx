@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import type { LocalitySuggestion, NearestLocality } from "@/lib/types";
 
 /** What the visitor settled on. Coordinates are present only when their own location produced it. */
@@ -25,6 +26,19 @@ type Props = {
   initialName?: string;
   /** Called with the choice, or null once the visitor edits the text again. */
   onChange?: (choice: LocalityChoice | null) => void;
+  /**
+   * Where to draw "use my current location" and the status line beneath it.
+   *
+   * This field is one cell of its parent's grid, so anything it renders is as narrow as that cell.
+   * The home page search bar wants that button on the right of a row spanning the whole card, with
+   * its own link on the left — which it cannot be from in here. So the parent may hand over an
+   * element to draw into instead, and the button keeps every bit of its state and behaviour.
+   *
+   * Three states, deliberately: `undefined` (the default) draws it under the field as it always
+   * has; an element draws it there; `null` means a parent is going to supply one and has not
+   * mounted it yet, so nothing is drawn rather than flashing under the field for a frame.
+   */
+  footerPortal?: HTMLElement | null;
 };
 
 /** How long to wait after the last keystroke before asking the server. */
@@ -73,6 +87,7 @@ export function LocalityCombobox({
   initialSlug,
   initialName,
   onChange,
+  footerPortal,
 }: Props) {
   const baseId = useId();
   const listId = `${baseId}-list`;
@@ -244,6 +259,35 @@ export function LocalityCombobox({
   const showList = open && (suggestions.length > 0 || failed || (!loading && text.trim().length >= 2));
   const unconfirmed = text.trim().length > 0 && !chosen;
 
+  /* The gap above it belongs to this row only while the row sits under the field. In a parent's own
+     row the parent spaces it, and keeping `mt-2` here would push that row down twice over. */
+  const footer = (
+    <div
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-sm ${
+        footerPortal === undefined ? "mt-2" : ""
+      }`}
+    >
+      <button
+        type="button"
+        onClick={useMyLocation}
+        disabled={locating}
+        className="cursor-pointer font-medium text-brand-700 underline-offset-2 hover:underline disabled:opacity-60"
+      >
+        {locating ? "Finding your location..." : "Use my current location"}
+      </button>
+      {/* One live region for everything a screen reader should hear about this field. */}
+      <p id={statusId} aria-live="polite" className={notice ? "text-red-700" : "text-neutral-500"}>
+        {notice
+          ? notice
+          : loading
+            ? "Looking for areas..."
+            : unconfirmed
+              ? "Choose an area from the list to filter by it."
+              : ""}
+      </p>
+    </div>
+  );
+
   return (
     <div
       className="relative"
@@ -339,26 +383,9 @@ export function LocalityCombobox({
         </ul>
       ) : null}
 
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <button
-          type="button"
-          onClick={useMyLocation}
-          disabled={locating}
-          className="font-medium text-brand-700 underline-offset-2 hover:underline disabled:opacity-60"
-        >
-          {locating ? "Finding your location..." : "Use my current location"}
-        </button>
-        {/* One live region for everything a screen reader should hear about this field. */}
-        <p id={statusId} aria-live="polite" className={notice ? "text-red-700" : "text-neutral-500"}>
-          {notice
-            ? notice
-            : loading
-              ? "Looking for areas..."
-              : unconfirmed
-                ? "Choose an area from the list to filter by it."
-                : ""}
-        </p>
-      </div>
+      {/* Drawn here by default, or into the parent's own row when it supplies one. `aria-describedby`
+          on the field names the status line by id, which holds wherever in the document it sits. */}
+      {footerPortal === undefined ? footer : footerPortal ? createPortal(footer, footerPortal) : null}
     </div>
   );
 }

@@ -56,6 +56,9 @@ export function SearchBox({
   const [query, setQuery] = useState(initialQuery);
   const [place, setPlace] = useState<LocalityChoice | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /* The right-hand half of the row below the fields. It is state rather than a ref because the
+     combobox only draws into it once it exists, and a ref alone would not re-render to say so. */
+  const [locationSlot, setLocationSlot] = useState<HTMLDivElement | null>(null);
 
   /* <b>There is no list of defaults any more, and that is the point.</b> This box used to hand a
      `<datalist>` of every category name and every search term to the browser, so clicking into the
@@ -145,7 +148,13 @@ export function SearchBox({
             className="w-full rounded-lg border border-neutral-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-500 caret-slate-900 outline-none transition focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
           />
         </div>
-        <LocalityCombobox hideLabel onChange={setPlace} />
+        <LocalityCombobox
+          hideLabel
+          onChange={setPlace}
+          /* Only the home page moves it: everywhere else this box appears, the button stays under
+             the location field exactly as it was. */
+          footerPortal={showAllListings ? locationSlot : undefined}
+        />
         <button
           type="submit"
           className="h-[46px] cursor-pointer rounded-full bg-brand-700 px-7 text-base font-extrabold text-white hover:bg-brand-800"
@@ -153,18 +162,22 @@ export function SearchBox({
           Search
         </button>
       </div>
-      {/* Directly under the search bar, inside the same white card and in the same quiet style as
-          "Use my current location" above it: a visitor who does not know what to type gets one
-          obvious way into the whole directory. It is a real link, not a button that calls the
-          router, so it opens in a new tab and is readable by a crawler. */}
+      {/*
+        One compact row under the fields, not a section of its own: the way into the whole directory
+        on the left, and the location field's own button — drawn in here through `footerPortal` —
+        on the right. No rule above it and no padding of its own, so the card is no taller than the
+        row it gained; `flex-wrap` drops the right-hand side onto its own line on a narrow phone
+        rather than overflowing.
+      */}
       {showAllListings ? (
-        <div className="mt-3 border-t border-brand-100 pt-3">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <Link
             href="/listings"
             className="text-sm font-medium text-brand-700 underline-offset-2 hover:underline"
           >
             Show All Listings <span aria-hidden="true">&rarr;</span>
           </Link>
+          <div ref={setLocationSlot} className="flex min-w-0 justify-end" />
         </div>
       ) : null}
 
