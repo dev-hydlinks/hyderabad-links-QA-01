@@ -11,8 +11,9 @@ exit 0 (80 web tests, 1,562 .NET tests, 0 warnings). **Committed as `66fdb4e`, p
 to the QA API and the QA main website**, with both deployed surfaces probed: the API answers 403 to
 a valid enquiry on an unverified listing and the website serves no form on one. The staff site was
 not deployed and did not need to be. Two test enquiries were stored by a probe that caught the old
-build mid-swap — section 26c, which also notes that up to two notification emails may have reached
-the QA owner's own inbox. No Playwright and no database check.
+build mid-swap; they were **deleted on instruction** afterwards, verified gone, with the two
+notification rows kept — sections 26c and 26d, which also record that exactly **one** real email
+reached the QA owner's own inbox. No Playwright and no database check.
 Previously 2026-12-08 — the **business URL structure** changed to `/{category}/{area}/{business}`: section 25, committed as `56ba122`, **pushed** and **deployed to all three QA targets**, with the deployed redirects probed. Every city-first business URL permanently redirects to it in one hop, deleted listings are now tombstoned at both addresses, and the sitemap, canonicals, social metadata and structured data all follow the API's one builder. `npm run verify` exit 0. No migration, no schema change and no Playwright suite. Previously 2026-12-08 — the **home page search row** corrected: section 24f, `02a29ba`, redeployed to the QA main website only, **not pushed**. Previously 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
 and deployed to QA Vercel** (sections 23h–23i). The search box no longer opens a
 list of every category on click; from two characters it suggests matching businesses, categories and
@@ -2635,19 +2636,72 @@ being written, and it hit the **old build**: two valid enquiries returned **201*
 one against each QA listing. One of them is **`id 52`**. The re-probe minutes later returned 403 on
 both, which is what proves the gate is live rather than the first result.
 
-So the QA database now holds **two test enquiries that the deployed rules would refuse today.** They
-are harmless rows with a made-up name and number, and they are *useful* ones — the locked owner
-dashboard shows its "enquiries already received stay" path because of them. They have not been
-deleted: that is a destructive database operation and needs the owner's approval.
+So the QA database held **two test enquiries that the deployed rules would refuse today** — ids
+**52** (listing 133, `hyd-links`) and **53** (listing 194, `rithik-automotives`), both with the
+fabricated name "QA Probe" and phone `+919876543210`. **They were deleted on the owner's
+instruction; see section 26d.**
 
-**Email.** `Email__Provider` on the QA App Service is **`resend`** and `Email__AllowedRecipients`
-is set, so each of those two 201s wrote an `EnquiryReceived` notification and attempted a real send.
-Whether either was delivered depends on whether the listing owner's address is on that allow-list;
-the allow-list's value was not read. **Assume up to two "new enquiry" emails may have reached the
-QA owner's own inbox.** Nothing was sent to any address outside that allow-list, because
-`AllowListedEmailSender` fails closed.
+**Email, now measured rather than assumed.** `Email__Provider` on the QA App Service is
+**`resend`**, so each of those two 201s wrote an `EnquiryReceived` notification and attempted a real
+send. Reading `dbo.notifications` settles what actually happened:
+
+| notification | enquiry | status |
+|---|---|---|
+| `143` | 52 | **`sent`** — one real "new enquiry" email was delivered |
+| `144` | 53 | **`failed`** — not delivered |
+
+So **exactly one** email reached the QA owner's own inbox, not two. Nothing was sent to any address
+outside `Email__AllowedRecipients`, because `AllowListedEmailSender` fails closed. Both notification
+rows were **kept** when the enquiries were deleted: the email history is the record of what this
+environment actually sent, and it is worth more than its tidiness.
 
 The lesson, for the next deployment: the App Service deployment record is written *before* the new
 build is serving. Probing a behaviour change needs a wait, or a probe repeated until it flips —
 reading the first answer as the verdict is how a working change gets called broken, and how a broken
 one gets called working.
+
+### 26d. The two probe enquiries deleted — 2026-12-08
+
+Authorised by the owner, scoped to those two rows only. **No schema change, no migration, no
+application-code change, no commit to `backend/**` and no deployment.** Guard verdict on every run:
+`db target: approved QA server`, catalogue `hyderab3_qa2_hl_db`, resolved from user-secrets.
+
+**Identified before deleting.** A read-only check listed every row matching the probe's exact
+signature — name `QA Probe`, phone `+919876543210`, and that message, all three — and separately
+listed anything sharing only the name *or* the phone, so the signature could be shown to be
+specific enough to delete by:
+
+| | id | listing_id | listing | status | created (UTC) |
+|---|---|---|---|---|---|
+| probe | **52** | 133 | `hyd-links` | new | 2026-12-08 03:00:06.934 |
+| probe | **53** | 194 | `rithik-automotives` | new | 2026-12-08 03:00:16.496 |
+| genuine | 43 | 135 | — | replied | 2026-12-06 11:40:29 |
+| genuine | 42 | 135 | — | replied | 2026-12-06 11:38:34 |
+| genuine | 33 | 194 | — | read | 2026-12-04 16:55:23 |
+
+Two matched, nothing else shared even the name or the phone, and the three genuine enquiries all
+predate the probe by days. `dbo.enquiries` is referenced by **no** foreign key and carries **no**
+trigger, so a delete there fans out to nothing.
+
+**How it was deleted.** The `db-check` runner executes a file batch by batch on one connection and
+the *file* owns the transaction — which is why every file in `database/sqlserver/checks/` ends in
+`ROLLBACK`. A one-off file was written that commits instead, in a single batch so the `COMMIT` is
+unreachable unless every assertion holds:
+
+- the `DELETE` matched on the two ids **and** the full signature, so an id that is not a probe row
+  could not be caught by it;
+- it had to affect exactly 2 rows, or roll back and raise;
+- enquiries 33, 42 and 43 had to still be present, and the total had to be 3;
+- the two notification rows had to still be present.
+
+All four held and it committed. **The three temporary check files were deleted afterwards**; the
+working tree is clean and nothing was committed or pushed by this cleanup.
+
+**Verified after.** Re-running the read-only probe: **3 enquiries total** (was 5), **0** rows
+matching the probe signature, and 43, 42 and 33 all present with their original statuses and
+timestamps. Notifications `143` and `144` confirmed still present by a separate read.
+
+**The method is worth keeping.** A `checks/` file that commits, guarded by `with-db-guard.mjs`, is
+how to do a scoped one-off write to the QA database without a migration, without an ad-hoc SQL
+client and without ever reading the connection string. It must not be left in that folder, because
+everything else there is safe to re-run and this kind of file is not.
