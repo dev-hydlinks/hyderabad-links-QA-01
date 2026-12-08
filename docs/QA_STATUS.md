@@ -7,7 +7,12 @@ listing with 403 — so a direct request cannot get round either. One source of 
 `dbo.listing_entitlements.is_verified`, which the Verified badge already reads, so verification
 arriving or being revoked moves the gate with nothing to run. **No migration and no schema change.**
 Existing enquiry rows, the owner's inbox and the email notification are untouched. `npm run verify`
-exit 0 (80 web tests, 1,562 .NET tests, 0 warnings). No Playwright and no database check.
+exit 0 (80 web tests, 1,562 .NET tests, 0 warnings). **Committed as `66fdb4e`, pushed, and deployed
+to the QA API and the QA main website**, with both deployed surfaces probed: the API answers 403 to
+a valid enquiry on an unverified listing and the website serves no form on one. The staff site was
+not deployed and did not need to be. Two test enquiries were stored by a probe that caught the old
+build mid-swap — section 26c, which also notes that up to two notification emails may have reached
+the QA owner's own inbox. No Playwright and no database check.
 Previously 2026-12-08 — the **business URL structure** changed to `/{category}/{area}/{business}`: section 25, committed as `56ba122`, **pushed** and **deployed to all three QA targets**, with the deployed redirects probed. Every city-first business URL permanently redirects to it in one hop, deleted listings are now tombstoned at both addresses, and the sitemap, canonicals, social metadata and structured data all follow the API's one builder. `npm run verify` exit 0. No migration, no schema change and no Playwright suite. Previously 2026-12-08 — the **home page search row** corrected: section 24f, `02a29ba`, redeployed to the QA main website only, **not pushed**. Previously 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
 and deployed to QA Vercel** (sections 23h–23i). The search box no longer opens a
 list of every category on click; from two characters it suggests matching businesses, categories and
@@ -2590,3 +2595,59 @@ assert the gate against real rows, and running it connects to the QA database, w
 did not need and was not approved for. **The 403 itself is therefore unexercised against a
 database**: the .NET integration suite runs without one by design, so what is proven is that the
 code builds, the query is the one the badge already uses, and every existing test still passes.
+
+### 26a. Committed, pushed and deployed — 2026-12-08
+
+Commit **`66fdb4e`** (`feat: enquiries follow listing verification`), pushed to
+`checkpoint/db-target-guard-enforcement` as `dev-hydlinks`, remote
+`dev-hydlinks/hyderabad-links-QA-01`. Identity, directory, branch and remote were checked first.
+
+| Target | How | Result |
+|---|---|---|
+| `hyderabad-links-qa-api-01` | GitHub Actions, triggered by the push (`backend/**`) | run **`47975013251`**, jobs `test`, `build`, `deploy` **all success**; App Service deployment record `a62ed425…` status 4 at **02:59:05Z** |
+| `hyderabad-links-qa-01-main-website` | Vercel, automatically from the same push | **Ready**, production, `…-kkk4187aw-hyderabad-links.vercel.app`. Confirmed as `devhydlinks-7658`, team `hyderabad-links` |
+| `hyderabad-links-qa-01-staff-website` | **not deployed, and not needed** | No file in `apps/staff-website` changed |
+
+The QA database was **not** migrated, seeded or altered — this change needed no schema work.
+
+### 26b. Probed on the deployed environment
+
+Both QA listings are **unverified** (`isVerified: false` from `/api/v1/public/listings/search`), so
+the locked side of every rule is what the live environment can show. There is no verified listing in
+QA, so **the open side — a 201 on a verified listing — is still unexercised against a database.**
+
+| Probe | Result |
+|---|---|
+| `/health/live`, `/health/ready` | **200** |
+| `/api/v1/public/plans` | **200** — the deployed API is reading the QA database |
+| `POST …/hyderabad/alwal/hyd-links/enquiries`, valid body | **403**, `detail` = "This business is not verified yet…". Nothing stored |
+| `POST …/hyderabad/nacharam/rithik-automotives/enquiries`, valid body | **403** |
+| `POST …/hyderabad/alwal/no-such-business/enquiries` | **404** — the new `listing_entitlements` join did not break the not-found path |
+| `POST` with an invalid body | **400** — validation still runs before the gate, so bad input never reaches SQL |
+| `GET /api/v1/me/enquiries` anonymously | **401** — the inbox boundary is unchanged |
+| `/plumbers/alwal/hyd-links` on the website | **200**, and **no `id="enquiry"` section**: the form is gone from an unverified listing |
+| `/automotive/nacharam/rithik-automotives` | **200**, same |
+
+### 26c. Two stray enquiry rows, and how they got there — must be read
+
+The first probe was fired at **02:59–03:00Z**, within a minute of the App Service deployment record
+being written, and it hit the **old build**: two valid enquiries returned **201** and were stored,
+one against each QA listing. One of them is **`id 52`**. The re-probe minutes later returned 403 on
+both, which is what proves the gate is live rather than the first result.
+
+So the QA database now holds **two test enquiries that the deployed rules would refuse today.** They
+are harmless rows with a made-up name and number, and they are *useful* ones — the locked owner
+dashboard shows its "enquiries already received stay" path because of them. They have not been
+deleted: that is a destructive database operation and needs the owner's approval.
+
+**Email.** `Email__Provider` on the QA App Service is **`resend`** and `Email__AllowedRecipients`
+is set, so each of those two 201s wrote an `EnquiryReceived` notification and attempted a real send.
+Whether either was delivered depends on whether the listing owner's address is on that allow-list;
+the allow-list's value was not read. **Assume up to two "new enquiry" emails may have reached the
+QA owner's own inbox.** Nothing was sent to any address outside that allow-list, because
+`AllowListedEmailSender` fails closed.
+
+The lesson, for the next deployment: the App Service deployment record is written *before* the new
+build is serving. Probing a behaviour change needs a wait, or a probe repeated until it flips —
+reading the first answer as the verdict is how a working change gets called broken, and how a broken
+one gets called working.
