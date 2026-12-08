@@ -13,6 +13,10 @@ namespace BusinessDirectory.Api.Endpoints;
 ///
 /// The two halves live together because they are two views of one table, but they sit in different
 /// route groups: sending is public and unauthenticated, reading is strictly the owner's.
+///
+/// Sending is only open on a *verified* listing. Reading is not gated: enquiries already received
+/// stay readable and answerable whatever the listing's plan does afterwards, because they are the
+/// owner's own records and taking them away would be deleting history to express a billing state.
 /// </summary>
 public static class EnquiryEndpoints
 {
@@ -92,13 +96,20 @@ public static class EnquiryEndpoints
 
         // Only a live listing can be contacted: a draft or rejected one is not public, so an enquiry
         // to it would be an enquiry to something the sender cannot have seen.
+        //
+        // `is_verified` comes from dbo.listing_entitlements, the same view the badge is read from.
+        // It works the paid period out against the clock at read time, so this gate opens the moment
+        // a listing is verified and closes again the moment that verification lapses or is revoked,
+        // with nothing to run and no second copy of the rule to keep in step.
         long listingId;
         string listingName;
+        bool isVerified;
         await using (var find = new SqlCommand(
-            @"SELECT li.id, li.name
+            @"SELECT li.id, li.name, e.is_verified
               FROM dbo.listings li
               JOIN dbo.localities lo ON lo.id = li.locality_id
               JOIN dbo.cities ci ON ci.id = lo.city_id
+              JOIN dbo.listing_entitlements e ON e.listing_id = li.id
               WHERE ci.slug = @city AND lo.slug = @locality AND li.slug = @slug AND li.status = 'active'", conn, tx))
         {
             find.Parameters.AddWithValue("city", citySlug);
@@ -111,6 +122,19 @@ public static class EnquiryEndpoints
             }
             listingId = reader.GetInt64(0);
             listingName = reader.GetString(1);
+            isVerified = reader.GetBoolean(2);
+        }
+
+        // The enquiry channel belongs to a verified listing. The websites hide or lock the form, but
+        // hiding a form is never the control (CLAUDE.md): a direct POST is refused here, which is
+        // the only place that decides. 403 and not 404, because the listing itself is public and
+        // findable -- it is this one way of contacting it that is not open.
+        if (!isVerified)
+        {
+            return Results.Problem(
+                "This business is not verified yet, so it is not taking enquiries through the site. "
+                + "Please call or message them directly.",
+                statusCode: StatusCodes.Status403Forbidden);
         }
 
         IPAddress? ip = http.Connection.RemoteIpAddress;

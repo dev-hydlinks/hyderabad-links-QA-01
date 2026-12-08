@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { AccountDrawerNav, AccountSidebarNav } from "@/components/account/AccountNav";
-import { getMe } from "@/lib/owner-api";
+import { enquiriesLocked } from "@/lib/enquiry-access";
+import { getMe, listMyListings } from "@/lib/owner-api";
 import { signOutAction } from "./actions";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -22,7 +23,13 @@ export const dynamic = "force-dynamic";
  * email does not require finishing onboarding first.
  */
 export default async function AccountLayout({ children }: { children: React.ReactNode }) {
-  const me = await getMe();
+  /* In parallel: the gate, and the one thing the sidebar needs that getMe does not carry.
+     Enquiries are a Verified-plan feature, so the item is locked until one of this owner's
+     listings is verified -- and the lock is a label only. The /account/enquiries page refuses
+     by itself and the API refuses the post, so a failed call here costs nothing: it leaves the
+     item unlocked and the page says what the lock would have said. */
+  const [me, listings] = await Promise.all([getMe(), listMyListings()]);
+  const lockEnquiries = listings.ok ? enquiriesLocked(listings.data) : false;
 
   const signOutButton = (
     <form action={signOutAction}>
@@ -39,7 +46,7 @@ export default async function AccountLayout({ children }: { children: React.Reac
     <div className="mx-auto w-full max-w-6xl px-5 py-8 sm:px-8 lg:py-12">
       {/* Narrow screens: the nav collapses into a drawer above the content. */}
       <div className="lg:hidden">
-        <AccountDrawerNav>{signOutButton}</AccountDrawerNav>
+        <AccountDrawerNav enquiriesLocked={lockEnquiries}>{signOutButton}</AccountDrawerNav>
       </div>
 
       <div className="mt-4 gap-10 lg:mt-0 lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
@@ -50,7 +57,7 @@ export default async function AccountLayout({ children }: { children: React.Reac
             <p className="px-3 pt-1 pb-3 text-xs font-black tracking-[0.12em] text-muted uppercase">
               Your account
             </p>
-            <AccountSidebarNav />
+            <AccountSidebarNav enquiriesLocked={lockEnquiries} />
             <div className="mt-2 border-t border-line pt-2">{signOutButton}</div>
           </div>
         </aside>

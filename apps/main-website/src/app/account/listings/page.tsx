@@ -267,6 +267,42 @@ export default async function MyListingsPage({ searchParams }: Props) {
                     isDraft={listing.isPlaceholder || listing.status === "draft"}
                   />
                 </div>
+
+                {/* Whether *this* listing can be contacted through the site.
+
+                    The enquiry channel is a Verified-plan feature: the API reads
+                    `listing_entitlements.is_verified` and refuses a post to anything else, so an
+                    unverified listing has no contact form on its public page and can never produce
+                    a row in the inbox. The card says which it is, per listing, because the plan is
+                    per listing -- an owner with one verified business and one free one would
+                    otherwise have no way to tell which of their pages people can write from.
+
+                    Shown only on a live listing. On a draft or a listing in review there is no
+                    public page yet, so nobody could be contacting it through one either way, and a
+                    lock there would be noise about the wrong problem. */}
+                {listing.status === "active" && !listing.isPlaceholder ? (
+                  listing.verified ? (
+                    <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-3 text-xs text-muted">
+                      <span className="font-black text-green-800">
+                        <span aria-hidden="true">&#10003;</span> Enquiries on
+                      </span>
+                      <span>The contact form is live on this page.</span>
+                      <Link href="/account/enquiries" className="font-black text-brand-700 hover:underline">
+                        Open inbox <span aria-hidden="true">&rarr;</span>
+                      </Link>
+                    </p>
+                  ) : (
+                    <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-3 text-xs text-muted">
+                      <span className="font-black text-neutral-600">
+                        <span aria-hidden="true">&#128274;</span> Enquiries locked
+                      </span>
+                      <span>Verify this listing to put a contact form on its page.</span>
+                      <Link href="/account/subscription" className="font-black text-brand-700 hover:underline">
+                        Get Verified <span aria-hidden="true">&rarr;</span>
+                      </Link>
+                    </p>
+                  )
+                ) : null}
               </li>
             ))}
           </ul>

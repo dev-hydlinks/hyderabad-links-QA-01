@@ -3,7 +3,8 @@ import Link from "next/link";
 import { Pagination } from "@/components/Pagination";
 import { ButtonLink } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { listEnquiries, type OwnerEnquiry } from "@/lib/owner-api";
+import { enquiriesLocked, listingsMissingEnquiries } from "@/lib/enquiry-access";
+import { listEnquiries, listMyListings, type OwnerEnquiry } from "@/lib/owner-api";
 import { telHref, whatsappHref } from "@/lib/format";
 import { MAX_PAGE } from "@/lib/pagination";
 import { setStatusAction } from "./actions";
@@ -15,6 +16,14 @@ export const metadata: Metadata = { title: "Enquiries" };
  *
  * Everything here is private customer data, which is why the API scopes every row to listings this
  * owner is a member of. The filters are plain links, so the state lives in the URL.
+ *
+ * <b>The lock.</b> A listing takes enquiries only while it is verified: the API reads
+ * `listing_entitlements.is_verified` and refuses a post to anything else, so an unverified listing
+ * never produces a row here. With no verified listing at all this page therefore has nothing to
+ * show and nothing to wait for, and says so instead of an empty inbox that reads as nobody having
+ * got in touch. Enquiries already received stay readable whatever happens to the plan afterwards —
+ * they are the owner's own records, and hiding them would be deleting history to express a billing
+ * state.
  */
 
 const FILTERS = [
@@ -115,10 +124,26 @@ type Props = { searchParams: Promise<{ status?: string; page?: string }> };
 export default async function EnquiriesPage({ searchParams }: Props) {
   const { status, page } = await searchParams;
   const pageNumber = Number(page);
-  const result = await listEnquiries({
-    status: status || undefined,
-    page: Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(Math.floor(pageNumber), MAX_PAGE) : 1,
-  });
+
+  /* Both in parallel. The listings decide whether the feature is open; the enquiries are read
+     either way, because a lapsed plan must not hide messages that already arrived. */
+  const [result, listings] = await Promise.all([
+    listEnquiries({
+      status: status || undefined,
+      page: Number.isFinite(pageNumber) && pageNumber > 0 ? Math.min(Math.floor(pageNumber), MAX_PAGE) : 1,
+    }),
+    listMyListings(),
+  ]);
+
+  const locked = listings.ok && enquiriesLocked(listings.data);
+  const unverified = listings.ok ? listingsMissingEnquiries(listings.data) : [];
+
+  /* `total` is the count *after* the status filter, so it cannot answer "has anything ever
+     arrived?" on its own: a locked owner with three enquiries opening ?status=spam would look
+     like an owner with none, lose the filter row with it, and have no way back. So the
+     whole-page lock is only for the unfiltered view, where total really is everything. */
+  const nothingEverArrived = result.ok && !status && result.data.total === 0;
+  const lockWholePage = locked && nothingEverArrived;
 
   return (
     <>
@@ -132,13 +157,64 @@ export default async function EnquiriesPage({ searchParams }: Props) {
       </div>
       <p className="mt-1 text-muted">People who contacted you through your listings.</p>
 
+      {/* Locked, and nothing has ever arrived: the whole page is the explanation. There is no
+          filter row and no empty inbox, because neither would be true -- nobody failed to get in
+          touch, the form is not on the page for them to use. */}
+      {lockWholePage ? (
+        <div className="mt-6">
+          <EmptyState
+            mark="&#128274;"
+            title="Enquiries are part of the Verified plan"
+            action={<ButtonLink href="/account/subscription">Get Verified</ButtonLink>}
+          >
+            <p>
+              The contact form only appears on a verified listing. Verify a business and the form
+              goes live on its page; every message then arrives here, with the sender&rsquo;s number,
+              so you can call or WhatsApp them back.
+            </p>
+          </EmptyState>
+        </div>
+      ) : null}
+
+      {/* Locked, but enquiries have arrived before. They stay: what is closed is the channel, not
+          the record, and saying only "locked" over a list of real messages would be a lie. */}
+      {locked && !lockWholePage ? (
+        <p className="mt-5 rounded-xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm text-amber-900">
+          <span className="font-black">
+            <span aria-hidden="true">&#128274;</span> No listing of yours is verified right now,
+          </span>{" "}
+          so the contact form is off and no new enquiry can arrive. Everything you have already
+          received is still here and still yours to answer.{" "}
+          <Link href="/account/subscription" className="font-black underline">
+            Verify a listing
+          </Link>{" "}
+          to turn the form back on.
+        </p>
+      ) : null}
+
+      {/* Some verified, some not. Naming the ones that are missing out is more use than a generic
+          upsell: these are live pages with no contact form on them. */}
+      {!locked && unverified.length > 0 ? (
+        <p className="mt-5 rounded-xl border border-line bg-brand-50 px-5 py-4 text-sm text-brand-800">
+          The contact form is live on your verified listings only. No form, so no enquiries, on{" "}
+          <span className="font-black">
+            {unverified.map((listing) => listing.name).filter(Boolean).join(", ")}
+          </span>
+          .{" "}
+          <Link href="/account/subscription" className="font-black underline">
+            Verify {unverified.length === 1 ? "it" : "them"} too
+          </Link>
+          .
+        </p>
+      ) : null}
+
       {!result.ok ? (
         <div className="mt-6">
           <EmptyState mark="!" title="We could not load your enquiries" tone="error">
             <p>{result.message}</p>
           </EmptyState>
         </div>
-      ) : (
+      ) : lockWholePage ? null : (
         <>
           <nav aria-label="Filter enquiries" className="mt-5 flex flex-wrap gap-2">
             {FILTERS.map((filter) => {
@@ -168,7 +244,7 @@ export default async function EnquiriesPage({ searchParams }: Props) {
                 <p>
                   {status
                     ? "Try another filter."
-                    : "When someone fills in the contact form on one of your live listings, it will appear here."}
+                    : "When someone fills in the contact form on one of your verified listings, it will appear here."}
                 </p>
               </EmptyState>
             </div>

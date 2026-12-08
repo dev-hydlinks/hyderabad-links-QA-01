@@ -18,9 +18,15 @@ import { activeNavHref } from "@/lib/account-nav";
  *
  * Logout is not here either. It is a server action that has to revoke the refresh token, so it
  * lives in the layout as a plain form rather than a link.
+ *
+ * Enquiries is the one item that can be locked. The recorded enquiry channel is a Verified-plan
+ * feature, so an owner with no verified listing has nothing behind that link and no way to get
+ * anything there. It is shown greyed with a padlock rather than removed, because a feature that
+ * vanishes looks like a bug and a feature that is locked reads as something to buy. The lock is
+ * only a label: the page itself and the API decide.
  */
 
-type NavItem = { href: string; label: string; icon: ReactNode };
+type NavItem = { href: string; label: string; icon: ReactNode; locked?: boolean };
 
 const ICON_CLASS = "h-[18px] w-[18px] shrink-0";
 
@@ -35,7 +41,11 @@ const iconProps = {
   className: ICON_CLASS,
 };
 
-const NAV_ITEMS: NavItem[] = [
+/**
+ * `enquiriesLocked` is worked out once in the account layout, from whether any listing this owner
+ * holds is verified, and threaded down so the sidebar and the drawer cannot disagree.
+ */
+const navItems = (enquiriesLocked: boolean): NavItem[] => [
   {
     href: "/account",
     label: "Overview",
@@ -70,6 +80,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/account/enquiries",
     label: "Enquiries",
+    locked: enquiriesLocked,
     icon: (
       <svg {...iconProps}>
         <rect x="3" y="5" width="18" height="14" rx="2" />
@@ -111,15 +122,56 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-/** The hrefs alone, for the matching rule — which lives in lib so it can be tested. */
-const NAV_HREFS = NAV_ITEMS.map((item) => item.href);
+/** The hrefs alone, for the matching rule — which lives in lib so it can be tested. The lock
+    changes none of them, so this is worked out from the unlocked list once. */
+const NAV_HREFS = navItems(false).map((item) => item.href);
 
-function NavList({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
+const PadlockIcon = () => (
+  <svg {...iconProps} className="ml-auto h-4 w-4 shrink-0 opacity-70">
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" />
+  </svg>
+);
+
+function NavList({
+  pathname,
+  enquiriesLocked,
+  onNavigate,
+}: {
+  pathname: string;
+  enquiriesLocked: boolean;
+  onNavigate?: () => void;
+}) {
   const active = activeNavHref(pathname, NAV_HREFS);
   return (
     <ul className="grid gap-1">
-      {NAV_ITEMS.map((item) => {
+      {navItems(enquiriesLocked).map((item) => {
         const isActive = item.href === active;
+
+        /* A locked item is still a link, deliberately. The page it opens explains what the lock
+           is and how to lift it, which is more use than a dead element an owner can only wonder
+           about -- and it keeps the keyboard and screen-reader behaviour of every other item. */
+        if (item.locked) {
+          return (
+            <li key={item.href}>
+              <Link
+                href={item.href}
+                onClick={onNavigate}
+                aria-current={isActive ? "page" : undefined}
+                title="Enquiries are part of the Verified plan"
+                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold transition ${
+                  isActive ? "bg-neutral-200 text-neutral-700" : "text-muted hover:bg-neutral-50"
+                }`}
+              >
+                {item.icon}
+                {item.label}
+                <PadlockIcon />
+                <span className="sr-only">(locked — part of the Verified plan)</span>
+              </Link>
+            </li>
+          );
+        }
+
         return (
           <li key={item.href}>
             <Link
@@ -143,13 +195,19 @@ function NavList({ pathname, onNavigate }: { pathname: string; onNavigate?: () =
 }
 
 /** The sidebar as it appears on a wide screen. */
-export function AccountSidebarNav() {
+export function AccountSidebarNav({ enquiriesLocked = false }: { enquiriesLocked?: boolean }) {
   const pathname = usePathname();
-  return <NavList pathname={pathname} />;
+  return <NavList pathname={pathname} enquiriesLocked={enquiriesLocked} />;
 }
 
 /** The toggle and drawer for narrow screens. */
-export function AccountDrawerNav({ children }: { children?: ReactNode }) {
+export function AccountDrawerNav({
+  enquiriesLocked = false,
+  children,
+}: {
+  enquiriesLocked?: boolean;
+  children?: ReactNode;
+}) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
@@ -171,7 +229,7 @@ export function AccountDrawerNav({ children }: { children?: ReactNode }) {
 
       {open ? (
         <div id="account-drawer" className="mt-3 rounded-xl border border-line bg-white p-3 shadow-sm lg:hidden">
-          <NavList pathname={pathname} onNavigate={() => setOpen(false)} />
+          <NavList pathname={pathname} enquiriesLocked={enquiriesLocked} onNavigate={() => setOpen(false)} />
           {children ? <div className="mt-2 border-t border-line pt-2">{children}</div> : null}
         </div>
       ) : null}

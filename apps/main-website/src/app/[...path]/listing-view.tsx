@@ -387,22 +387,31 @@ export async function ListingView({ target }: { target: Target }) {
         {/*
           Call and WhatsApp reach the owner immediately but leave no record. This form does: it
           becomes an enquiry in the owner's dashboard, so a missed call is not a lost customer.
+
+          Verified listings only, and hidden rather than disabled: a locked form on a public page
+          advertises a feature the visitor cannot use and reads as the site being broken. Call and
+          WhatsApp above are untouched, so an unverified business is still contactable -- it is only
+          the recorded channel that the plan buys. `isVerified` is the API's own answer, computed
+          from the paid period against the clock, so this appears and disappears with the badge and
+          the API refuses a post either way.
         */}
-        <section
-          id="enquiry"
-          aria-labelledby="enquiry-heading"
-          className="mt-10 rounded-2xl border border-line bg-white p-6 shadow-[0_8px_28px_#002a3412] sm:p-8"
-        >
-          <h2 id="enquiry-heading" className="text-xl font-black text-ink">
-            Send {listing.name} a message
-          </h2>
-          <p className="mt-1 text-sm text-muted">
-            They will see your number and can call or message you back. No account needed.
-          </p>
-          <div className="mt-5 max-w-xl">
-            <EnquiryForm city={city} locality={locality} slug={slug} businessName={listing.name} />
-          </div>
-        </section>
+        {listing.isVerified ? (
+          <section
+            id="enquiry"
+            aria-labelledby="enquiry-heading"
+            className="mt-10 rounded-2xl border border-line bg-white p-6 shadow-[0_8px_28px_#002a3412] sm:p-8"
+          >
+            <h2 id="enquiry-heading" className="text-xl font-black text-ink">
+              Send {listing.name} a message
+            </h2>
+            <p className="mt-1 text-sm text-muted">
+              They will see your number and can call or message you back. No account needed.
+            </p>
+            <div className="mt-5 max-w-xl">
+              <EnquiryForm city={city} locality={locality} slug={slug} businessName={listing.name} />
+            </div>
+          </section>
+        ) : null}
 
         {/* Reviews sit after the enquiry form: someone who has read the details wants to contact
             the business, and what other people thought is what they check on the way out. */}

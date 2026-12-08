@@ -1,6 +1,14 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-08 — the **business URL structure** changed to `/{category}/{area}/{business}`: section 25, committed as `56ba122`, **pushed** and **deployed to all three QA targets**, with the deployed redirects probed. Every city-first business URL permanently redirects to it in one hop, deleted listings are now tombstoned at both addresses, and the sitemap, canonicals, social metadata and structured data all follow the API's one builder. `npm run verify` exit 0. No migration, no schema change and no Playwright suite. Previously 2026-12-08 — the **home page search row** corrected: section 24f, `02a29ba`, redeployed to the QA main website only, **not pushed**. Previously 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
+**Updated:** 2026-12-08 — **enquiries now follow verification**: section 26. The enquiry channel is
+a verified listing's. The public contact form is hidden on an unverified listing, the owner's
+dashboard shows it locked per listing and account-wide, and the API refuses a post to an unverified
+listing with 403 — so a direct request cannot get round either. One source of truth,
+`dbo.listing_entitlements.is_verified`, which the Verified badge already reads, so verification
+arriving or being revoked moves the gate with nothing to run. **No migration and no schema change.**
+Existing enquiry rows, the owner's inbox and the email notification are untouched. `npm run verify`
+exit 0 (80 web tests, 1,562 .NET tests, 0 warnings). No Playwright and no database check.
+Previously 2026-12-08 — the **business URL structure** changed to `/{category}/{area}/{business}`: section 25, committed as `56ba122`, **pushed** and **deployed to all three QA targets**, with the deployed redirects probed. Every city-first business URL permanently redirects to it in one hop, deleted listings are now tombstoned at both addresses, and the sitemap, canonicals, social metadata and structured data all follow the API's one builder. `npm run verify` exit 0. No migration, no schema change and no Playwright suite. Previously 2026-12-08 — the **home page search row** corrected: section 24f, `02a29ba`, redeployed to the QA main website only, **not pushed**. Previously 2026-12-07 — the **All Listings page and distance filters**: section 24, committed as `a3a7532` and **deployed to the QA main website** from the working tree; **not pushed**, and the QA API and staff site were not deployed. `npm run verify` exit 0, and the deployed pages were probed. **No Playwright suite was run.** Previously 2026-12-07 — the **search autocomplete**: section 23, **committed as `d32bd0a`, pushed
 and deployed to QA Vercel** (sections 23h–23i). The search box no longer opens a
 list of every category on click; from two characters it suggests matching businesses, categories and
 areas from one debounced lookup over the reads that already existed. `npm run verify` exit 0, and the
@@ -2519,3 +2527,66 @@ capitalised and `/areas/**` forms, `notFound` for an unknown business slug, and 
 - Everything listed under section 14's "known gaps" is unchanged, including the single sitemap file
   and the two indexing gates that are configured off.
 
+
+---
+
+## 26. Enquiries follow verification (2026-12-08)
+
+**What was asked.** The enquiry channel should belong to a verified listing: locked in the owner's
+dashboard and hidden on the public site for an unverified one, enabled for a verified one, and
+enforced in the API so a direct request cannot get round either.
+
+**The rule, and where it lives.** There is one source of truth and it already existed:
+`dbo.listing_entitlements.is_verified`, the view the Verified badge is read from. It derives the
+answer from the active subscription period against the clock at read time, which is what makes the
+last two requirements free rather than features:
+
+- **Verification arrives** — the subscription becomes active, the view answers 1 on the next read,
+  the form appears and the API accepts. Nothing runs.
+- **Verification is revoked or lapses** — the period ends or the subscription stops being active,
+  the view answers 0 on the next read, the form disappears and the API refuses. Nothing runs.
+
+No migration, no schema change, no new column and no second copy of the rule.
+
+**What changed.**
+
+| Where | Change |
+|---|---|
+| `backend/.../Endpoints/EnquiryEndpoints.cs` | `Send` joins `dbo.listing_entitlements` into the listing lookup it already did and refuses an unverified listing with **403**, before the rate-limit count and before the insert. One query, no extra round trip. 403 rather than 404 because the listing is public and findable; it is this one channel that is closed |
+| `apps/main-website/src/lib/enquiry-access.ts` | New. The same rule as the websites need it, as a pure function with no imports — so it is loadable by the test runner, in the idiom of `account-nav.ts` |
+| `apps/main-website/src/lib/enquiry-access.test.mts` | New. 11 tests: placeholders, staged copies and non-live listings do not count; one verified listing unlocks the account-wide inbox; a lapsed plan locks it again |
+| `apps/main-website/src/app/[...path]/listing-view.tsx` | The public enquiry section renders only when `listing.isVerified`. **Hidden, not disabled** — a locked form on a public page advertises something the visitor cannot use and reads as a broken site. Call and WhatsApp are untouched, so an unverified business is still contactable |
+| `apps/main-website/src/app/account/listings/page.tsx` | Each live listing's card now says which it is: "Enquiries on" with a link to the inbox, or "Enquiries locked" with a link to Get Verified. Per listing, because the plan is per listing (S0009) — an owner with one verified business and one free one could not otherwise tell which of their pages people can write from. Not shown on a draft or a listing in review: there is no public page yet, so the lock would be noise about the wrong problem |
+| `apps/main-website/src/components/account/AccountNav.tsx` | The Enquiries sidebar/drawer item is greyed with a padlock when no listing of the owner's is verified. Still a link: the page it opens explains the lock and how to lift it, which is more use than a dead element |
+| `apps/main-website/src/app/account/layout.tsx` | Works the lock out once, from `listMyListings()` run in parallel with the existing `getMe()`, and threads it to both navs so they cannot disagree. A failed call leaves the item unlocked, which costs nothing — the page and the API both refuse by themselves |
+| `apps/main-website/src/app/account/enquiries/page.tsx` | Locked with nothing ever received: the page is the explanation, with a Get Verified button, instead of an empty inbox that reads as nobody having got in touch. Locked with older enquiries: an amber banner and **the enquiries stay** |
+
+**What was deliberately *not* gated.** Reading and answering the inbox, and the email notification.
+Enquiries already received are the owner's own records; hiding them when a plan lapses would be
+deleting history to express a billing state. `ListForOwner`, `UpdateStatus`, the
+`NotificationKinds.EnquiryReceived` email and the `dbo.enquiries` rows are untouched — a stored
+enquiry is still stored, still readable and still emailed exactly as before.
+
+**One defect found and fixed while writing it.** The locked page first keyed its "nothing has ever
+arrived" state off `result.data.total`, which is the count *after* the status filter. A locked owner
+with three enquiries opening `?status=spam` would have seen the full-page lock, lost the filter row
+with it and had no way back. The whole-page lock is now only for the unfiltered view.
+
+**Verification — `npm run verify` in full, 2026-12-08, exit 0 on every step.**
+
+| Step | Result |
+|---|---|
+| `check:migrations` | passed |
+| `test:scripts` | 416 tests, 0 failures |
+| `test:web` | **80** tests, 0 failures (69 before; 11 new) |
+| `typecheck` | both websites clean |
+| `build` | both production builds succeeded |
+| `dotnet build` | **0 warnings**, 0 errors |
+| `dotnet test` | **1,562** tests, 0 failures (1,183 unit + 379 integration) |
+
+**Not run, and why.** No Playwright or browser automation, and no `qa:*` test — not authorised for
+this change. No database check: `database/sqlserver/checks/enquiry_smoke.sql` would be the place to
+assert the gate against real rows, and running it connects to the QA database, which this change
+did not need and was not approved for. **The 403 itself is therefore unexercised against a
+database**: the .NET integration suite runs without one by design, so what is proven is that the
+code builds, the query is the one the badge already uses, and every existing test still passes.
