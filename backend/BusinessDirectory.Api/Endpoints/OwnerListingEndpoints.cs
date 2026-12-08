@@ -138,14 +138,33 @@ public static class OwnerListingEndpoints
              locality are already selected above. */
           LEFT JOIN dbo.listing_categories lc ON lc.listing_id = li.id AND lc.is_primary = 1
           LEFT JOIN dbo.categories pc ON pc.id = lc.category_id
-          /* Not the staged copies (S0034). A staged listing is a real row in this table -- the
-             owner's proposed next version of a published listing -- and it belongs to the same
-             business, so without this it would appear in My Listings as a second business. It is
-             reachable by its own id, which is how the editor opens it.
+          /* A placeholder *is* listed: it is an unsaved new listing, and the card is how its owner
+             gets back to it. It is kept out of the five-listing limit instead.
 
-             A placeholder *is* listed: it is an unsaved new listing, and the card is how its owner
-             gets back to it. It is kept out of the five-listing limit instead. */
-          WHERE li.status <> 'archived' AND li.staged_for_listing_id IS NULL";
+             <b>Staged copies are NOT filtered here, and that is the point.</b> This constant feeds
+             two queries that want different things, and for a long time it imposed the list's
+             answer on both: it ended `AND li.staged_for_listing_id IS NULL`, so every lookup by id
+             through LoadOwned could not see a staged copy -- the one row the editor exists to open.
+
+             What that cost, all from this one clause:
+
+               * `GET /me/listings/{stagedId}` answered 404, so /account/listings/{id}/edit was
+                 Page not found for every listing with an edit in progress, both from the Edit
+                 button's redirect and from 'Carry on editing' on the card;
+               * `POST /me/listings/{id}/pending-changes` returned `Ok(null)` -- a 200 with an empty
+                 body -- from BOTH of its branches, because each loads the staged copy it just made
+                 or found through LoadOwned.
+
+             That second symptom is the one this file already describes for placeholders a few lines
+             up ('LoadOwned returned null, StartNewListing returned Results.Ok(null), and that is a
+             200 with an empty body'). Same shape, different cause: that one was inner joins, this
+             one was the WHERE.
+
+             So the filter now lives on the List query alone, which is the only caller that wants
+             it -- a staged copy belongs to the same business, and listing it would show the owner a
+             second business they do not have. Every other caller reaches a staged row by its own
+             id, which is exactly what the editor, Submit and Discard all do. */
+          WHERE li.status <> 'archived'";
 
     public static RouteGroupBuilder MapOwnerListingEndpoints(this RouteGroupBuilder me)
     {
@@ -188,7 +207,11 @@ public static class OwnerListingEndpoints
         await using var conn = await db.OpenConnectionAsync(ct);
 
         var listings = new List<OwnerListingDto>();
-        await using (var command = new SqlCommand(OwnedListingSelect + " ORDER BY li.created_at DESC", conn))
+        /* The staged filter is this query's own (see OwnedListingSelect): My Listings shows the
+           businesses the owner has, and a staged copy is a pending edit to one of them, not
+           another one. It is reachable by its own id, which is how the editor opens it. */
+        await using (var command = new SqlCommand(
+            OwnedListingSelect + " AND li.staged_for_listing_id IS NULL ORDER BY li.created_at DESC", conn))
         {
             command.Parameters.AddWithValue("user", userId);
             await using var reader = await command.ExecuteReaderAsync(ct);

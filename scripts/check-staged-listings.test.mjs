@@ -283,3 +283,52 @@ test("the superseded staging table is gone from the code as well as the schema",
     "its test was replaced by this file",
   );
 });
+
+/**
+ * The other half of the rule, and the one that was wrong for three weeks.
+ *
+ * A staged copy must be kept out of every *list* of businesses — that is what the checklist above
+ * enforces. It must equally be **reachable by its own id**, because that row is the one the editor
+ * opens, Submit sends and Discard throws away.
+ *
+ * `OwnedListingSelect` feeds both needs, and it used to end
+ * `WHERE li.status <> 'archived' AND li.staged_for_listing_id IS NULL`. `LoadOwned` appends
+ * `AND li.id = @id` to it, so a lookup by id could never see a staged copy. The result:
+ *
+ *   * `GET /me/listings/{stagedId}` → 404, so `/account/listings/{id}/edit` was Page not found for
+ *     every listing with an edit in progress;
+ *   * `POST /me/listings/{id}/pending-changes` → `Ok(null)`, a 200 with an empty body, from both
+ *     branches, because each loads the staged copy through `LoadOwned`.
+ *
+ * Nothing failed a build or a typecheck. These assertions are what would have.
+ */
+test("a staged copy is reachable by its own id, and filtered only from the list", () => {
+  const source = read(api, "Endpoints", "OwnerListingEndpoints.cs");
+
+  const start = source.indexOf("private const string OwnedListingSelect =");
+  assert.ok(start > 0, "OwnedListingSelect should have been found");
+  const constant = code(source.slice(start, source.indexOf(';', source.indexOf('WHERE li.status', start))));
+
+  assert.doesNotMatch(
+    constant,
+    /staged_for_listing_id IS NULL/,
+    "OwnedListingSelect must not filter staged copies: LoadOwned appends `AND li.id = @id` to it, " +
+      "and a lookup by id has to reach the staged row the editor opens",
+  );
+  assert.match(constant, /WHERE li\.status <> 'archived'/, "archived listings stay out of both queries");
+
+  /* The filter belongs to the list, which is the only caller that wants it. Pinned together with
+     the ORDER BY so this reads as the one query it is. */
+  assert.match(
+    code(source),
+    /OwnedListingSelect \+ " AND li\.staged_for_listing_id IS NULL ORDER BY li\.created_at DESC"/,
+    "My Listings must still exclude staged copies, or an owner sees a second copy of their business",
+  );
+
+  // LoadOwned narrows by id and adds nothing else: no status or staging filter of its own.
+  assert.match(
+    code(source),
+    /OwnedListingSelect \+ " AND li\.id = @id"/,
+    "LoadOwned should reach any owned row by id",
+  );
+});
