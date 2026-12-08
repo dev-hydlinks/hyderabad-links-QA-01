@@ -2705,3 +2705,58 @@ timestamps. Notifications `143` and `144` confirmed still present by a separate 
 how to do a scoped one-off write to the QA database without a migration, without an ad-hoc SQL
 client and without ever reading the connection string. It must not be left in that folder, because
 everything else there is safe to re-run and this kind of file is not.
+
+---
+
+## 27. The editor could not open a staged copy — found and fixed 2026-12-08
+
+**Reported from the deployed QA site:** `/account/listings/303/edit` showed **Page not found**,
+signed in as the owner of that listing. Clicking **Edit** on a live listing should land in the
+editor.
+
+**It is not related to the enquiry work in section 26.** `OwnerListingEndpoints.cs` was not touched
+by `66fdb4e`, and `git log -S` dates the offending clause to **`71b17d5`, the 2026-11-24 import**.
+It has been broken for three weeks; nothing exercised it.
+
+**What listing 303 is.** A read-only probe of the QA database (rolled back, file removed afterwards)
+answered it in one line: `id=303 business_id=69 name="HYUNDAI" status=draft is_placeholder=0
+staged_for=302 created_by_user_id=97`. A **staged copy** of published listing 302 (S0034), created
+at 03:15Z when the owner pressed Edit. Owner `97` *is* a member of business 69; the locality, city,
+entitlement row and primary category all resolve. Nothing about the row was wrong.
+
+**The cause — one clause serving two queries.** `OwnedListingSelect` ended:
+
+```sql
+WHERE li.status <> 'archived' AND li.staged_for_listing_id IS NULL
+```
+
+`List` appends `ORDER BY …` to it and genuinely wants that filter: a staged copy belongs to the same
+business, so listing it would show the owner a second copy of their own shop. `LoadOwned` appends
+`AND li.id = @id` and does **not** want it — the staged row is the one the editor opens, Submit
+sends and Discard throws away. Two consequences, both from that one clause:
+
+| | |
+|---|---|
+| `GET /me/listings/{stagedId}` | **404** → `/account/listings/{id}/edit` was Page not found, from the Edit redirect *and* from "Carry on editing" on the card |
+| `POST /me/listings/{id}/pending-changes` | **`Ok(null)`** — a 200 with an empty body — from **both** branches, since each loads the staged copy through `LoadOwned` |
+
+The second is the symptom this file already documents for placeholders ("LoadOwned returned null,
+StartNewListing returned Results.Ok(null), and that is a 200 with an empty body"). Same shape,
+different cause: that one was inner joins, this one was the `WHERE`.
+
+**The fix.** The filter moves to the `List` query, its only real owner. `OwnedListingSelect` now
+ends `WHERE li.status <> 'archived'`. Archived listings stay out of both. Every other list, count
+and queue that excludes staged rows is untouched — `check-staged-listings.test.mjs` counts the
+occurrences per file and still requires 2 here, which the move preserves.
+
+**A regression test was added** to that same checklist, and **confirmed to fail against the old
+shape before being kept** — it asserts that the constant does *not* carry the staged filter, that
+`List` does, and that `LoadOwned` narrows by id alone. A build and a typecheck both passed on the
+broken version, which is why it survived; this is the thing that would have caught it.
+
+**Verification.** `npm run verify` **exit 0** — 417 script tests (416 + the new one), 80 web tests,
+both typechecks, both production builds, 0 .NET warnings, 1,562 .NET tests, 0 failures.
+
+**Not yet deployed.** Commit **`71501ca`**, local only. It changes `backend/**`, so pushing it to
+`checkpoint/db-target-guard-enforcement` *is* a deployment to `hyderabad-links-qa-api-01` — that
+needs the owner's approval, and until it is given `/account/listings/303/edit` stays 404 on QA.
