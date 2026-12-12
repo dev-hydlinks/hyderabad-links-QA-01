@@ -48,6 +48,27 @@ export function describeBytes(bytes: number): string {
 const trim = (value: number): string =>
   value.toFixed(1).replace(/\.0$/, "");
 
+/**
+ * Why the file is refused for its size.
+ *
+ * At the boundary the owner's units collapse: 512,001 bytes and the 512,000-byte limit both read
+ * "500 KB", so the message said the file is exactly the size it is allowed to be. When the two
+ * round to the same text, give the bytes instead. The API says the same thing the same way --
+ * MediaFile.TooBigMessage -- so the browser and the server never disagree about one file.
+ */
+export function tooBig(size: number, limit: number, video: boolean): string {
+  const noun = video ? "video" : "image";
+  const measured = describeBytes(size);
+  const allowed = describeBytes(limit);
+
+  const sentence =
+    measured === allowed
+      ? `That ${noun} is ${size.toLocaleString("en-IN")} bytes. The limit is ${limit.toLocaleString("en-IN")} bytes`
+      : `That ${noun} is ${measured}. The limit is ${allowed}`;
+
+  return video ? `${sentence}.` : `${sentence}, so resize or re-export it first.`;
+}
+
 /** The line under the file picker: what is allowed, in the owner's units. */
 export function limitLabel(kind: MediaKind): string {
   return isVideoKind(kind)
@@ -71,9 +92,7 @@ export function describeFileProblem(file: File, kind: MediaKind): string | null 
   }
 
   if (file.size > limit) {
-    return video
-      ? `That video is ${describeBytes(file.size)}. The limit is ${describeBytes(limit)}.`
-      : `That image is ${describeBytes(file.size)}. The limit is ${describeBytes(limit)}, so resize or re-export it first.`;
+    return tooBig(file.size, limit, video);
   }
 
   const extensions: readonly string[] = video ? VIDEO_EXTENSIONS : IMAGE_EXTENSIONS;

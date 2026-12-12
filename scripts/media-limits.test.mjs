@@ -122,3 +122,21 @@ test("the storage cap is 8 GiB and below R2's 10 GB free allowance", () => {
   assert.equal(cap, 8_589_934_592);
   assert.ok(cap < 10_000_000_000, "the cap must sit below R2's 10 GB-month free allowance");
 });
+
+test("the too-big message falls back to bytes at the boundary, on both sides", () => {
+  /* 512,001 bytes against a 512,000-byte limit rounds to "500 KB" on both sides, so the refusal
+     used to read "That image is 500 KB. The limit is 500 KB." The API and the websites each have
+     to escape that, and they have to escape it the same way: an owner who is refused in the
+     browser and then refused again by the API must not be told two different things. */
+  const csharp = read(CSHARP);
+  assert.match(csharp, /measured == allowed/, "the API has no boundary fallback");
+  assert.match(csharp, /bytes. The limit is \{limit\.ToString\("N0", grouped\)\} bytes/);
+  assert.match(csharp, /GetCultureInfo\("en-IN"\)/, "the API's grouping is not pinned");
+
+  for (const file of TS_COPIES) {
+    const ts = read(file);
+    assert.match(ts, /measured === allowed/, `${file} has no boundary fallback`);
+    assert.match(ts, /toLocaleString\("en-IN"\)/, `${file} does not pin the grouping`);
+    assert.match(ts, /resize or re-export it first/, `${file} lost the image advice`);
+  }
+});

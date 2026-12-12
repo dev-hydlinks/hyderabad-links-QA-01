@@ -3189,3 +3189,254 @@ is 574, and section 28's "653" was simply wrong.
 **No migration was created.** `is_hidden` has existed since S0005, so the new feature needed no
 schema change, and a migration written only to record that would be a migration. Schema version
 stays **44** and `SchemaContract.MinimumSchemaVersion` is unchanged.
+
+## 31. R2 media storage: strict upload limits, the 8 GiB budget, and live verification — 2026-12-12
+
+Media uploads were infrastructure-blocked for the whole of sections 30a and before: no bucket, no
+credentials, `UnconfiguredMediaStorage`, 503. That is now closed. This section records what was
+built, what was configured, and — separately and deliberately — which of it was *measured* against
+the live QA environment rather than only covered by tests.
+
+### 31a. The bucket
+
+| | |
+|---|---|
+| Name | `hyderabad-links-qa-media` |
+| Storage class | **Standard** |
+| Location | APAC |
+| Jurisdiction | default |
+| Created | 2026-12-12T13:27:24.627Z |
+| Other buckets in the account | none; this is the only one |
+| Infrequent Access | **not enabled**, and no lifecycle rule transitions to it |
+| Lifecycle rules | one, Cloudflare's own "Default Multipart Abort Rule": incomplete multipart uploads are abandoned after 7 days. It deletes no stored object |
+| CORS | not configured (`GET .../cors` → 404, "The CORS configuration does not exist"), so no browser-side direct write |
+| Custom domains | none |
+| Public delivery | the managed development domain `pub-275b08e6fce9499c905daad1052132f6.r2.dev`, read-only |
+
+The S3 endpoint is used only server-to-server. It is never an image URL: `Media:PublicBaseUrl` is
+the r2.dev host, and `R2MediaStorage` builds every public URL from that.
+
+### 31b. File limits and formats
+
+| Kind | Maximum | Accepted |
+|---|---|---|
+| `photo`, `logo`, `award` | **512,000 bytes** (500 KiB) | `image/png`, `image/jpeg` |
+| `video` | **5,242,880 bytes** (5 MiB) | `video/mp4` |
+
+Everything else is refused, SVG, GIF, WebP, MOV, 3GP, AVI and MKV included. WebP was *removed*
+rather than hidden: `MediaFile.ExtensionFor("image/webp")` now answers `.bin`, and a script test
+fails if the string "webp" appears in an accept list anywhere.
+
+Three layers, and the API is the control:
+
+1. **Browser** — `accept` attributes, a size check, and a 12-byte header sniff before submit.
+2. **Server action**, in both Next.js apps — size plus the first 12 bytes, so a post with
+   JavaScript disabled cannot skip the first layer.
+3. **API** — the container is parsed, not sniffed. A PNG must carry the signature, an `IHDR`, and
+   an `IEND` whose twelve bytes include the specification's fixed CRC `0xAE426082`. A JPEG is walked
+   marker segment by marker segment to SOS, and must hold a real SOF and an EOI; the walk reads the
+   stream rather than a head buffer, because a camera's APP1 EXIF block is routinely larger than
+   64 KiB. An MP4 is walked box by box: `ftyp` with an allow-listed major brand, a `moov`, an
+   `mdat` or `moof`, and box lengths that tile the file exactly.
+
+Refusal codes: **400** empty or declared-length mismatch, **413** too big, **415** wrong format,
+**422** structurally broken, **429** rate-limited, **503** storage unconfigured or paused,
+**507** storage full.
+
+Nothing trusts the filename, the browser's MIME type or the client's reported length. The declared
+length is compared against the real stream and a mismatch is a 400.
+
+This also closed a weakness that predated the work: the old MP4 check looked only for `ftyp` at
+offset 4, so a QuickTime `.mov` renamed `.mp4` was stored and served as `video/mp4`.
+
+**The per-listing media-count limits are untouched.** They still come from the `plans` columns
+through the same `MediaAllowanceDto` query — the diff changes neither — and the count gate still
+runs before the budget, so a full gallery is refused on count rather than on storage.
+
+### 31c. Storage cap and accounting
+
+| | |
+|---|---|
+| Cap | **8,589,934,592 bytes** (8 GiB), `Media:StorageCapBytes` |
+| Migration | `S0045__media_storage_budget.sql`, purely additive. Schema version **45**; `SchemaContract.MinimumSchemaVersion` raised 44 → 45 |
+| Tables | `dbo.media_storage_account` (single row, `id = 1`) and `dbo.media_storage_reservations` |
+| Mechanism | the ledger row is locked, headroom is tested, a reservation is written, the bytes go to R2, and the reservation is committed in the same transaction as the `listing_media` row |
+| Headroom test | `committed + SUM(pending, unexpired) + this file ≤ cap`, so two concurrent uploads cannot both see the same headroom |
+| Expiry | 10 minutes (`Media:ReservationMinutes`); an expired reservation stops counting and is swept |
+| Failure | released with a reason, and the stored object deleted, by `Abandon` |
+| Deletion | credits the ledger in the same statement that removes the row (`OUTPUT deleted.storage_key, deleted.byte_size`), clamped at zero |
+| Accounting unit | **DISTINCT `storage_key`**, because a staged listing copy shares its original's key (S0034) and must not be counted twice |
+| Rate limits | 12 uploads a minute and 120 an hour per owner, counted from reservation rows; 20 a minute per IP on the two upload routes, which is what catches the cheap refusals that never reach a reservation |
+| Kill switch | `Media:UploadsDisabled` |
+
+No DB lock is held across the network upload. The trade is an orphaned object when a request dies
+between the PUT and the commit, which is what `media-reconcile` exists for.
+
+### 31d. Credential scope, measured — no value is recorded anywhere
+
+The S3 credential is an R2 API token restricted to this one bucket with object read and object
+write only. Its two halves live in the App Service and nowhere else. Rather than take the token's
+stated scope on trust, the scope was probed with SigV4 **from inside the App Service container**, so
+the secret never left Azure:
+
+| Operation against `hyderabad-links-qa-media` | Result |
+|---|---|
+| `PUT` an object | **200** |
+| `HEAD` the object | **200**, `text/plain` |
+| `GET` the object through the S3 endpoint | **200**, SHA-256 identical to the bytes sent |
+| `GET ?list-type=2` (list this bucket) | **200**, the one key |
+| `DELETE` the object | **204**, then `GET` → **404** |
+| `GET /` — **ListBuckets**, account-wide | **403 AccessDenied** |
+| `GET /<another bucket>` | **403 AccessDenied** |
+| `DELETE` the bucket itself | **403 AccessDenied** |
+| Anonymous `PUT` to the r2.dev domain | **401**, and a follow-up `GET` → **404**: it did not land |
+
+So the credential can read and write objects in one bucket and can do nothing else, and public
+delivery is read-only in fact and not merely in intention.
+
+### 31e. Azure configuration key names — values deliberately absent
+
+`Media__Provider` · `Media__R2AccountId` · `Media__R2AccessKeyId` · `Media__R2SecretAccessKey` ·
+`Media__BucketName` · `Media__PublicBaseUrl` · `Media__StorageCapBytes` ·
+`Media__ReservationMinutes` · `Media__UploadsPerMinute` · `Media__UploadsPerHour` ·
+`Media__UploadsDisabled` · `RateLimiting__MediaUploadPermitPerMinute`
+
+No R2 credential is in Git, in a frontend bundle, or in any Vercel environment variable. The
+websites never see one: they call their own Next.js server, which calls the API, and only the API
+holds the keys. The public base URL is the only R2 value that reaches a browser.
+
+### 31f. The API's own view of R2
+
+On startup the API probes the bucket and says so. From the deployed package, run in the container:
+
+```
+info: BusinessDirectory.Api.Media.R2MediaStorage[0]
+      Cloudflare R2 is reachable. Bucket: hyderabad-links-qa-media
+      | public base: https://pub-275b08e6fce9499c905daad1052132f6.r2.dev | objects seen: 0
+```
+
+Before the credentials were added the same line read
+`Media storage is not usable: Media:Provider is 'r2' but Media:R2AccessKeyId and/or
+Media:R2SecretAccessKey is not set. Uploads will be refused.` — both states observed, in order.
+
+### 31g. The rejection matrix, measured against the running API
+
+Real bytes, over HTTP, through the authenticated owner route. Fixtures were built by porting
+`backend/BusinessDirectory.UnitTests/MediaFixtures.cs` so each file hits an exact byte length.
+
+| Case | Kind | Declared type | Result |
+|---|---|---|---|
+| exactly 512,000 bytes, valid PNG | photo | `image/png` | passed validation (then refused by the plan allowance) |
+| 512,001 bytes, valid PNG | photo | `image/png` | **413** |
+| exactly 5,242,880 bytes, valid MP4 | video | `video/mp4` | passed validation (then refused by the plan allowance) |
+| 5,242,881 bytes, valid MP4 | video | `video/mp4` | **413** |
+| GIF bytes named `.png` | photo | `image/png` | **415** |
+| WebP bytes named `.jpg` | photo | `image/jpeg` | **415** |
+| executable bytes named `.png` | photo | `image/png` | **415** |
+| valid PNG declared `video/mp4` | video | `video/mp4` | **415** |
+| valid MP4 declared `image/png` | photo | `image/png` | **415** |
+| SVG | photo | `image/svg+xml` | **415** |
+| GIF | photo | `image/gif` | **415** |
+| WebP | photo | `image/webp` | **415** |
+| MOV (QuickTime `qt  ` brand) | video | `video/mp4` | **415** |
+| 3GP (`3gp4` brand) | video | `video/3gpp` | **415** |
+| AVI | video | `video/x-msvideo` | **415** |
+| MKV | video | `video/x-matroska` | **415** |
+| PNG truncated before `IEND` | photo | `image/png` | **422** |
+| MP4 with no `moov` | video | `video/mp4` | **422** |
+
+Eighteen cases, eighteen expected answers. The two "passed validation" rows matter as much as the
+refusals: they are what proves the limit is *inclusive*, since the only thing that stopped them was
+the plan.
+
+Authorisation on the same route, measured: no token **401**; a malformed token **401**; a valid
+owner token against three listings belonging to other owners **404** each (not 403 — the route does
+not confirm that a listing it will not serve exists).
+
+### 31h. Reconciliation, run three times
+
+`media-reconcile` was run from the deployed package inside the container, in report-only mode.
+
+| State | What it said |
+|---|---|
+| Empty bucket, empty ledger | `listing_media: 0 keys, 0 bytes` · `reservations: 0 pending` · `bucket: 0 objects, 0 bytes` · drift 0 · "The ledger, the rows and the bucket all agree." |
+| One unreferenced object present | `bucket: 1 object, 41 bytes` · drift **+41** · `ORPHANS: 1 object ... 41 byte(s)`, and it declined to touch it: "1 of them are newer than 2 hour(s) and are left alone: an upload in flight stores its object before its row exists." |
+| After the object was deleted | back to full agreement, headroom 8,589,934,592 |
+
+The grace period is the point of the middle row. A reconciler that deleted anything it could not
+find a row for would delete the object of every upload currently in flight.
+
+It also refuses to run blind: with no provider configured it answers "media storage is not
+configured, so there is no bucket to compare against" and changes nothing, rather than reading an
+empty listing as "every object is an orphan" and zeroing the ledger.
+
+### 31i. What was *not* uploaded, and why
+
+**No file was stored through the application's own upload path, and no `listing_media` row was
+created.** The blocker is entitlement, not infrastructure:
+
+- A disposable test owner was registered through the ordinary OTP flow, and a disposable listing
+  ("QA MEDIA TEST - DELETE ME", id 1032) was created through the ordinary onboarding endpoint.
+- Every upload to it was refused **409 — "The Free plan does not include photos."** The `free` plan
+  carries `photoLimit 0, videoLimit 0, logoLimit 0, awardLimit 0`; only `verified` includes media.
+- Putting the listing on `verified` needs either a Cashfree payment or a Super Admin grant. Neither
+  was available: payments are forbidden here, and no staff session exists. Creating a staff account
+  with the `create-admin` verb would have worked and was deliberately not done — self-granting
+  privilege to make a test pass is not a test result.
+- The listing was deleted afterwards (`DELETE /api/v1/me/listings/1032` → 200, then 404). The test
+  owner and its business row remain, named so they are obvious.
+
+So the ledger-to-R2 round trip — reserve, store, commit, credit on delete — is covered by the unit
+tests, by the 16-assertion `media_storage_budget` database check, and by the reconciler against the
+real bucket, but **not** by an upload that an owner's browser could have made. That is the one gap
+in this section.
+
+### 31j. A defect this found
+
+The 413 message was built from rounded units, so one byte over the limit read:
+
+> That image is 500 KB. The limit is 500 KB, so resize or re-export it first.
+
+True of nothing: 512,001 bytes and the 512,000-byte limit both round to "500 KB". It took uploading
+a one-byte-over file against the running API to see it. `MediaFile.TooBigMessage` and both copies
+of `media-limits.ts` now fall back to exact bytes when the two round to the same text, and pin the
+grouping to `en-IN` so a container's locale cannot change a sentence a person reads. Three tests
+hold it: two in `MediaFileTests`, one in `scripts/media-limits.test.mjs` keeping the API and the
+websites saying the same thing.
+
+### 31k. Verification
+
+`npm run verify` exit 0: **628 script tests**, 80 web tests, **1,285 unit tests**, **387 integration
+tests**, two production builds, 0 warnings, 0 errors. `npm run db:check`: **39 of 39** pass against
+`hyderab3_qa2_hl_db`, including the new `media_storage_budget` check's 16 assertions.
+
+`MediaUploadRateLimitTests` is worth naming. `RequireRateLimiting` on a route is wiring that fails
+silently — a policy registered under one name and required under another compiles and limits
+nothing — so it is asserted over real HTTP: twenty-five unauthenticated posts answer 401 twenty
+times and then 429 five times. The same probe against the deployed API returned 4 × 401 and
+26 × 429 on a 30-request parallel burst, the 401 count being low only because a sequential probe had
+already spent most of that minute's allowance.
+
+Deployments: `e948e85` (the implementation) via workflow run **48980280703**, and `dd6f030` (the
+rate-limit test) via run **48981526254**, both `test`, `build` and `deploy` green, both websites
+Ready on the same SHA. `/health/live` and `/health/ready` Healthy throughout.
+
+### 31l. Cost, stated honestly
+
+Account-level usage at the time of writing: **0 bytes stored, 0 objects, and zero Infrequent Access
+of any kind**. Operations in the preceding 24 hours were in the tens — one `PutObject`, six
+`GetObject`, twelve `ListObjects` — against free allowances of a million Class A and ten million
+Class B a month.
+
+What the 8 GiB cap is: a limit on what *this application* will store in *this bucket*, enforced by
+our own ledger at the moment of upload. What it is not:
+
+- **Not a guarantee of a zero Cloudflare bill.** The free allowance is account-level, not
+  per-bucket, and this cap knows nothing about any other bucket or any future one.
+- **Not a refund mechanism.** Deleting an object frees ledger headroom; it does not rewind the
+  GB-hours already accrued in the billing month.
+- **Not an operations cap.** Storage and operations are billed separately, and Cloudflare offers no
+  hard operation-spend ceiling, so none is claimed. What bounds operations here is the rate limits
+  and the kill switch.
+- **Not a production delivery story.** `r2.dev` is a development domain, rate-limited by Cloudflare
+  by design. It is right for QA and would need a custom domain for production.

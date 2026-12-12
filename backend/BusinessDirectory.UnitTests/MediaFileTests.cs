@@ -418,6 +418,41 @@ public class MediaFileTests
         Assert.Contains("585.9 KB", tooBig);   // the owner's file, measured the same way as the limit
     }
 
+    /// <summary>
+    /// The boundary case the deployed API actually produced: 512,001 bytes against a 512,000-byte
+    /// limit rounded to "500 KB" on both sides, so the refusal read "That image is 500 KB. The
+    /// limit is 500 KB." -- true of nothing. One byte over has to be describable.
+    /// </summary>
+    [Fact]
+    public void One_byte_over_the_limit_is_described_in_bytes_not_in_rounded_units()
+    {
+        // en-IN grouping, pinned in the message so the host's locale cannot change it.
+        var photo = MediaFile.TooBigMessage(MediaKind.Photo, MediaFile.MaxPhotoBytes + 1, MediaFile.MaxPhotoBytes);
+        Assert.Contains("5,12,001 bytes", photo);
+        Assert.Contains("5,12,000 bytes", photo);
+        Assert.DoesNotContain("KB", photo);
+        Assert.Contains("resize or re-export", photo);
+
+        var video = MediaFile.TooBigMessage(MediaKind.Video, MediaFile.MaxVideoBytes + 1, MediaFile.MaxVideoBytes);
+        Assert.Contains("52,42,881 bytes", video);
+        Assert.Contains("52,42,880 bytes", video);
+        Assert.DoesNotContain("MB", video);
+    }
+
+    /// <summary>
+    /// And the ordinary case keeps the units an owner thinks in. The byte form is for the boundary
+    /// only: "that video is 12,582,912 bytes" is worse than "12 MB" for a file nobody is surprised
+    /// to hear is too big.
+    /// </summary>
+    [Fact]
+    public void A_file_far_over_the_limit_keeps_the_rounded_units()
+    {
+        var video = MediaFile.TooBigMessage(MediaKind.Video, 12L * 1024 * 1024, MediaFile.MaxVideoBytes);
+        Assert.Contains("12 MB", video);
+        Assert.Contains("5 MB", video);
+        Assert.DoesNotContain("bytes", video);
+    }
+
     [Fact]
     public void The_accept_lists_offer_only_what_the_api_takes()
     {

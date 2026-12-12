@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Buffers.Text;
+using System.Globalization;
 using System.Security.Cryptography;
 
 namespace BusinessDirectory.Api.Media;
@@ -236,11 +237,34 @@ public static class MediaFile
         return MediaValidation.Accept(contentType, size);
     }
 
-    /// <summary>The limit in the units the owner thinks in, with their file measured the same way.</summary>
-    public static string TooBigMessage(MediaKind kind, long length, long limit) =>
-        kind == MediaKind.Video
-            ? $"That video is {Describe(length)}. The limit is {Describe(limit)}."
-            : $"That image is {Describe(length)}. The limit is {Describe(limit)}, so resize or re-export it first.";
+    /// <summary>
+    /// The limit in the units the owner thinks in, with their file measured the same way.
+    ///
+    /// <para>
+    /// Except at the boundary, where those units collapse. 512,001 bytes and the 512,000-byte limit
+    /// both read "500 KB", so the refusal said the file is exactly the size it is allowed to be --
+    /// found by uploading a one-byte-over file against the deployed API. When the two round to the
+    /// same text the message gives the bytes instead, which is the only form that still tells the
+    /// owner something true.
+    /// </para>
+    /// </summary>
+    public static string TooBigMessage(MediaKind kind, long length, long limit)
+    {
+        var noun = kind == MediaKind.Video ? "video" : "image";
+        var measured = Describe(length);
+        var allowed = Describe(limit);
+
+        /* en-IN, pinned. Not the host's culture: this string is read by a person in Hyderabad, and
+           it must not change grouping because a container came up with a different locale. It is
+           the same culture the websites already use for the numbers they show (lib/format.ts), and
+           the same one media-limits.ts uses for this very message. */
+        var grouped = CultureInfo.GetCultureInfo("en-IN");
+        var sentence = measured == allowed
+            ? $"That {noun} is {length.ToString("N0", grouped)} bytes. The limit is {limit.ToString("N0", grouped)} bytes"
+            : $"That {noun} is {measured}. The limit is {allowed}";
+
+        return kind == MediaKind.Video ? sentence + "." : sentence + ", so resize or re-export it first.";
+    }
 
     public static string WrongTypeMessage(MediaKind kind) =>
         kind == MediaKind.Video
