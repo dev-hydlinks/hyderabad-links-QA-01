@@ -3886,6 +3886,22 @@ the payment survived with every column and still names the period it paid for, t
 *second* listing the naive way and asserts that payment was destroyed — so the test fails if the
 retention is ever simplified away. It rolls back, and it reads nothing it did not insert.
 
-**Not run, and not deployed.** The check needs S0046 on a database, and S0046 has not been applied
-to the QA database. Nothing has been pushed. Both need approval, in this order: apply S0046, run the
-check, then deploy the API and the staff website.
+**Applied and verified on the QA database, 2026-12-13.** With approval:
+`npm run db:migrate` against `hyderab3_qa2_hl_db` on the approved QA server applied S0046 and
+nothing else (`--what-if` listed exactly one pending migration first). The guard printed
+`approved QA server / catalogue: hyderab3_qa2_hl_db / resolved from: user-secrets`, no connection
+string.
+
+`npm run db:check -- super_admin_listing_delete`: **PASS, 11 assertions**. Then the whole suite,
+because the migration touches `subscription_payments`: **all 40 checks pass**, including
+`subscription_smoke` and `media_storage_budget`. The check rolls back, and it ran twice (alone and
+in the suite) — its owner's `users.phone_e164` is unique, so a leaked first run would have failed
+the second with a duplicate key. It did not.
+
+The live API was unaffected, as expected: `MinimumSchemaVersion` is a *lower* bound, so the deployed
+build (45) runs against an S0046 database, and S0046 adds only a table and a nullable column.
+`/api/v1/public/listings/search` answered 200 afterwards, and
+`/api/v1/super-admin/listings` still answers 401 unauthenticated.
+
+**Not deployed.** Commit `8d2da17` is local only. The feature does not exist for a user until it
+ships, and that push is an API deployment — it needs its own approval.
