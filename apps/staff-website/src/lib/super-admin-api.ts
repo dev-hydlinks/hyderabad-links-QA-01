@@ -137,7 +137,12 @@ async function readJson<T>(response: Response): Promise<ApiResult<T>> {
 async function send<T>(path: string, init: RequestInit, accessToken?: string): Promise<ApiResult<T>> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
-  if (init.body) headers.set("Content-Type", "application/json");
+  /* Only a string body is JSON. A `FormData` body -- the staff media upload is the one caller --
+     must be left alone: fetch sets `multipart/form-data` with the boundary it generated, and
+     overwriting that header with `application/json` produces a request the API cannot parse at all.
+     Every other caller builds its body with `json()`, which returns a string, so this is the same
+     header they always got. */
+  if (typeof init.body === "string") headers.set("Content-Type", "application/json");
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
   let response: Response;
   try {
@@ -997,3 +1002,82 @@ export const addListingAttribute = (id: number, kind: string, label: string) =>
 
 export const deleteListingAttribute = (id: number, attributeId: number) =>
   authed<void>(`/api/v1/super-admin/listings/${id}/attributes/${attributeId}`, { method: "DELETE" });
+
+// ---- a listing's logo, photos, video and awards -------------------------------------------------
+
+export type MediaItem = {
+  id: number;
+  kind: string;
+  url: string;
+  contentType: string;
+  byteSize: number;
+  width: number | null;
+  height: number | null;
+  sortOrder: number;
+  /** Taken off the public page by staff or by an owner, and kept (S0012). */
+  isHidden: boolean;
+  createdAt: string;
+  /** The heading an award carries (S0041). Null for a logo, a photo and a video. */
+  label: string | null;
+};
+
+export type MediaAllowance = {
+  planSlug: string;
+  planName: string;
+  photoLimit: number;
+  videoLimit: number;
+  logoLimit: number;
+  awardLimit: number;
+  photosUsed: number;
+  videosUsed: number;
+  logosUsed: number;
+  awardsUsed: number;
+  limitsConfirmed: boolean;
+  /** False when the deployment has no media storage configured; the screen then says so. */
+  uploadsAvailable: boolean;
+  paidUntil: string | null;
+  verified: boolean;
+};
+
+export type ListingMedia = { allowance: MediaAllowance; items: MediaItem[] };
+
+export const getListingMedia = (id: number) =>
+  authed<ListingMedia>(`/api/v1/super-admin/listings/${id}/media`);
+
+/**
+ * Sends one file.
+ *
+ * The body is `FormData`, not JSON, so the bytes are not base64'd through a string. `send` leaves a
+ * non-string body's Content-Type alone for exactly this call.
+ */
+export const uploadListingMedia = (id: number, form: FormData) =>
+  authed<MediaItem>(`/api/v1/super-admin/listings/${id}/media`, { method: "POST", body: form });
+
+export const moveListingMedia = (id: number, mediaId: number, direction: "up" | "down") =>
+  authed<void>(
+    `/api/v1/super-admin/listings/${id}/media/${mediaId}/move?direction=${direction}`,
+    { method: "POST" },
+  );
+
+/**
+ * Takes one file off the public page, or puts it back.
+ *
+ * Not a delete. `listing_media.is_hidden` keeps the row and the bytes, and
+ * `dbo.listing_visible_media` stops publishing it -- so a photo pulled after a complaint can be
+ * restored if the complaint turns out to be wrong.
+ */
+export const setListingMediaHidden = (id: number, mediaId: number, hidden: boolean) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/media/${mediaId}/visibility`, {
+    method: "PUT",
+    body: json({ hidden }),
+  });
+
+/** Corrects an award's heading. Only an award carries one, and the API refuses any other kind. */
+export const setListingMediaLabel = (id: number, mediaId: number, label: string) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/media/${mediaId}/label`, {
+    method: "PUT",
+    body: json({ label }),
+  });
+
+export const deleteListingMedia = (id: number, mediaId: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/media/${mediaId}`, { method: "DELETE" });

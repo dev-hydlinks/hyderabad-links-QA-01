@@ -67,19 +67,28 @@ export function ListingForm({
         <input id="name" name="name" defaultValue={v.name} required maxLength={120} className={fieldClass} {...aria("name")} />
       </Field>
 
-      {/* Both selectors are searchable and both accept an answer that is not on the list.
+      {/* Both selectors are typed into, and both accept only an answer that is on the list.
 
           They were plain `<select>`s. A `<select>` cannot be typed into, so finding one area among
-          103 or one trade among 158 meant scrolling a list -- and when the right answer was not in
-          it at all, there was nothing to do but pick something wrong. The same control has been on
+          103 or one trade among 158 meant scrolling a list. The same control has been on
           `/onboarding` since it was built; this is the screen it was missing from, which is the
           screen an owner uses for the rest of the listing's life.
 
-          "Not listed" posts `OTHER_VALUE` and reveals a text box. The save does not go through:
-          `saveListingAction` records the name as a taxonomy request, tells the owner which of the
-          three things happened, and asks them to choose the nearest for now. The sentinel is never
-          sent to the API as a slug -- see the note in `lib/searchable-other.ts` for the bug that
-          rule is written from. */}
+          <b>Autocomplete and select, with no third option.</b> The owner types, matching categories
+          or areas appear as the text changes, and they pick one. Matching is case-insensitive and
+          looks at the hint as well as the label, so typing "food" finds the trades filed under
+          Food. Typing after a choice clears the choice, so the box can never read one thing and
+          post another. An unmatched word posts nothing, and `saveListingAction` answers "Choose a
+          category from the list" rather than sending anything on.
+
+          `otherLabel` is deliberately not passed here, so there is no "My category is not listed"
+          row and no `OTHER_VALUE` to leak. This screen used to record a taxonomy request for
+          unmatched text and then refuse the save; it no longer does either. An existing listing
+          already has a public address built from its category and its area, so it cannot sit in
+          limbo waiting for a new taxonomy row -- and nothing is created automatically, which is the
+          rule that matters most: an area invented by whoever signed up last is one the whole
+          directory then has to live with. `/onboarding` still offers that path, because a business
+          with no listing yet has nothing to lose by waiting. */}
       <Field id="categorySlug" label="What kind of business is it?" error={e.categorySlug}>
         <SearchableSelect
           id="categorySlug"
@@ -96,10 +105,7 @@ export function ListingForm({
           )}
           defaultValue={v.categorySlug ?? ""}
           placeholder="Start typing what you do"
-          otherLabel="My category is not listed"
-          otherName="categoryOther"
-          otherPlaceholder="What your business does"
-          otherDefaultValue={v.categoryOther ?? ""}
+          noMatchText="No matching category found."
           invalid={!!e.categorySlug}
           describedBy={e.categorySlug ? "categorySlug-error" : undefined}
         />
@@ -118,10 +124,7 @@ export function ListingForm({
             options={localities.map((l) => ({ value: l.slug, label: l.name }))}
             defaultValue={v.localitySlug ?? ""}
             placeholder="Start typing your area"
-            otherLabel="My area is not listed"
-            otherName="localityOther"
-            otherPlaceholder="The name of your area"
-            otherDefaultValue={v.localityOther ?? ""}
+            noMatchText="No matching area found."
             invalid={!!e.localitySlug}
             describedBy={e.localitySlug ? "localitySlug-error" : undefined}
           />

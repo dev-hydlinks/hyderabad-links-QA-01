@@ -11,57 +11,16 @@ import {
   type ListingFormInput,
   deleteListing,
 } from "@/lib/owner-api";
-import { suggestTaxonomy } from "@/lib/owner-api";
 import { OTHER_VALUE } from "@/lib/searchable-other";
 import { clearSessionCookies, readTokens } from "@/lib/session";
 import type { ListingFormState } from "./form-state";
 
 const FIELDS = ["name", "categorySlug", "localitySlug", "addressLine", "pincode", "phonePrimary", "phoneWhatsapp", "websiteUrl", "managedBy", "description"] as const;
 
-/* The two text boxes behind "not listed". They are read back into the form's values so that a save
-   which could not go through does not also lose what the owner typed, and they are deliberately
-   not part of FIELDS: nothing on the listing itself is called `categoryOther`, and they must never
-   reach `ListingFormInput`. */
-const OTHER_FIELDS = ["categoryOther", "localityOther"] as const;
-
-/**
- * Records a request for an area or a category that is not in the directory, and words the answer.
- *
- * Three outcomes, which are genuinely different things rather than one sentence with a name in it:
- * it already exists under another name, so there is nothing to wait for and the owner should search
- * again; it is now in the queue; or the API refused it, in which case its own message is the useful
- * one. This mirrors `onboarding/actions.ts`, which has worked this way since it was written -- the
- * listing editor simply had no "not listed" to record.
- *
- * Either way the owner still has to choose something that exists before the save can go through,
- * and the message says so. A form that quietly records a request and then refuses without
- * explaining is the worst of both.
- */
-async function recordRequest(
-  kind: "locality" | "category",
-  name: string,
-  word: string,
-): Promise<string> {
-  const result = await suggestTaxonomy({ kind, name });
-
-  if (!result.ok) {
-    return (
-      result.fieldErrors.name ??
-      `We could not record "${name}": ${result.message} Choose the nearest ${word} for now.`
-    );
-  }
-
-  if (result.data.status === "already_exists" && result.data.existingName) {
-    return `We already have that ${word}, under the name "${result.data.existingName}". Search for it in the list above.`;
-  }
-
-  return `Thank you \u2014 we have your request for "${name}" and it is with our team. Choose the nearest ${word} for now; we will move your listing once it is added.`;
-}
 
 function readInput(formData: FormData): { input: ListingFormInput; values: Record<string, string> } {
   const values: Record<string, string> = {};
   for (const field of FIELDS) values[field] = String(formData.get(field) ?? "");
-  for (const field of OTHER_FIELDS) values[field] = String(formData.get(field) ?? "");
 
   /* Which of the two buttons was pressed, carried in the submitting button's own value -- plain
      HTML, so there is no second action to keep in step with the first. Anything that is not
@@ -76,28 +35,36 @@ export async function saveListingAction(listingId: number | null, previous: List
   const { input, values } = readInput(formData);
   const rev = previous.rev + 1;
 
-  /* "Not listed" is answered here and never sent on.
+  /* The category and the area must each be something that already exists, chosen from the list.
 
-     `OTHER_VALUE` is a sentinel, not a slug. It is compared against the value read from the form,
-     and it is imported from `lib/searchable-other` rather than from the selector component: that
-     module is `"use client"`, so importing the constant from it gave this server action a client
-     reference instead of the string, the comparison was never true, and `__other__` went to the
-     API as an area slug. The API answered "Unknown area", which is the wrong message in the wrong
-     place. The constant lives in a plain module so both sides get the same string.
+     The selector posts a slug in a hidden input and clears it the moment the owner types again, so
+     an answer that was typed but never chosen arrives here as an empty string. That is the case
+     this refuses, by name, before anything is sent on -- the owner sees "Choose a category from the
+     list" against the box they left unfinished rather than the API's "Unknown category" against the
+     form as a whole.
 
-     Nothing is saved on this path. The request is recorded, the owner is told which of the three
-     things happened, and they still have to choose something that exists -- a listing filed under
-     a category that does not exist yet has no address to live at. */
+     Nothing is created and nothing is queued. This screen used to record a taxonomy request for an
+     unmatched word and then refuse the save anyway; it no longer does either, because an existing
+     listing has a public address built from its category and its area and cannot wait in limbo for
+     a new taxonomy row. `/onboarding` still offers that path for a business with no listing yet.
+
+     `OTHER_VALUE` is still refused explicitly, and that is not dead code. The constant is a
+     sentinel, not a slug, and it is imported from `lib/searchable-other` rather than from the
+     selector component -- that module is `"use client"`, so importing it from there gave this
+     server action a client reference instead of the string, the comparison was never true, and
+     `__other__` went to the API as an area slug. The editor no longer renders the row that produces
+     it, but a stale page still open in a tab, or a hand-made post, can still send it; it must never
+     be forwarded as a slug. */
   const fieldErrors: Record<string, string> = {};
-  if (values.categorySlug === OTHER_VALUE) {
-    fieldErrors.categorySlug = values.categoryOther
-      ? await recordRequest("category", values.categoryOther, "category")
-      : "Tell us what your business does.";
+  if (values.categorySlug === "" || values.categorySlug === OTHER_VALUE) {
+    fieldErrors.categorySlug = "Choose a category from the list.";
   }
-  if (values.localitySlug === OTHER_VALUE) {
-    fieldErrors.localitySlug = values.localityOther
-      ? await recordRequest("locality", values.localityOther, "area")
-      : "Tell us the name of your area.";
+  /* Only when the form offered the box. `localities` is null for a listing that may not move right
+     now -- one waiting for review, or suspended -- and that form posts no area at all, which is not
+     the owner leaving it blank. */
+  const areaOffered = formData.has("localitySlug");
+  if (areaOffered && (values.localitySlug === "" || values.localitySlug === OTHER_VALUE)) {
+    fieldErrors.localitySlug = "Choose an area from the list.";
   }
   if (Object.keys(fieldErrors).length > 0) {
     return { rev, values, message: "Please fix the fields marked below.", fieldErrors };

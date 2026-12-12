@@ -7,8 +7,9 @@ owner Services section (`S0044`), listing management on the admin surface behind
 `listings.edit.moderated` permission, staff editing of a listing's opening hours and offerings, and
 the removal of the last dead navigation mechanism. **`S0042`, `S0043` and `S0044` are applied to
 `hyderab3_qa2_hl_db`**; `SchemaContract.MinimumSchemaVersion` is 44. All **37** database checks pass
-against it, and `npm run verify` is exit 0 — 653 script tests, 80 web tests, 1,196 unit tests, 380
-integration tests, two production builds, 0 warnings. Every commit is **pushed to
+against it, and `npm run verify` is exit 0 — 574 script tests, 80 web tests, 1,196 unit tests, 380
+integration tests, two production builds, 0 warnings. (The script figure read 653 until 2026-12-12;
+`npm run test:scripts` on that commit reports 574. Corrected in section 30.) Every commit is **pushed to
 `origin checkpoint/db-target-guard-enforcement`**; four GitHub Actions runs deployed the QA API
 (`48921654851`, `48923289228`, `48926270259`, `48946776268`, `48947747062`) and every one succeeded,
 and both QA Vercel projects redeployed Ready from the same pushes. The deployed API was probed after
@@ -3053,3 +3054,138 @@ a production API call. That is exactly the thing not to guess about.
 What that leaves genuinely unproven is the round trip through Cashfree's own sandbox: that their
 hosted checkout opens against a session this configuration creates, and that their webhook arrives
 and is accepted. Everything on our side of that boundary is tested; the boundary itself is not.
+
+
+## 30. Super Admin media, autocomplete, and the relocation check — 2026-12-12
+
+The three things section 29's audit left open. Two were implemented, one was closed with the
+automated cover it had been missing, and one blocker is unchanged and is infrastructure.
+
+### 30a. Super Admin media management — implemented; uploads infrastructure-blocked
+
+Media was the one section of a listing with an owner route and no staff route. Most listings here
+are entered by staff for a business that walked in or phoned, and that business has no account, so
+whoever was holding the shop's logo had nowhere to put it.
+
+New: `backend/BusinessDirectory.Api/Endpoints/SuperAdminListingMediaEndpoints.cs`, registered from
+`SuperAdminListingEndpoints` and gated on `AuthorizeSuper(admin, AdminPermissions.ListingsEdit)`.
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/v1/super-admin/listings/{id}/media` | every file, with the plan's allowance |
+| `POST .../media` | upload a logo, banner, video or award |
+| `POST .../media/{mediaId}/move?direction=up\|down` | reorder within a kind |
+| `PUT .../media/{mediaId}/visibility` | take off the public page, or put back |
+| `PUT .../media/{mediaId}/label` | correct an award's heading |
+| `DELETE .../media/{mediaId}` | remove the row and the bytes |
+
+**Hiding is the part that did not exist anywhere before.** `listing_media.is_hidden` has been a
+column since S0005, and S0012 describes it as "a moderator's or an owner's deliberate *do not show
+this*" — but nothing in the API had ever written to it. A moderator who needed a photo off a public
+page had only deletion, which destroys the file and cannot be undone when the complaint turns out to
+be mistaken. `SetVisibility` is the writer that column was added for.
+
+Deliberately **not** bypassed: the plan allowance. Banners, video and awards are part of the
+Verified plan, and `dbo.listing_visible_media` applies the allowance when the public page is read
+(S0012, D10) — so letting staff past it would publish nothing and produce a staff member who
+believes they added a photo nobody can see. The screen states the allowance instead. The owner's own
+routes are untouched: still ownership-joined and still staged (S0034).
+
+Reused rather than copied: `MediaFile.SniffContentType` (what the file *is* comes from its first
+bytes, never from its name or the caller's Content-Type), `MediaFile.MaxBytesFor`, and
+`OwnerMediaEndpoints.ReadItems`/`StillReferenced`, which were made `internal` because they carry no
+ownership logic — a second copy of the projection is a second place for the public URL to drift.
+
+Staff UI: `apps/staff-website/src/app/super-admin/listings/[id]/media/page.tsx` and
+`media-actions.ts`, with a **Photos** tab added to `ListingStaffNav` (seven tabs now). It previews
+each file, shows kind, dimensions and size, distinguishes *Showing* from *Hidden* from *Over the
+plan* — three states with three different fixes — and puts Delete behind a confirmation that names
+"Take off page" as the reversible alternative.
+
+One real bug found and fixed on the way: `super-admin-api.ts`'s `send` set
+`Content-Type: application/json` for **any** body, which would have made every multipart upload
+unparseable. It is now `typeof init.body === "string"`, so a `FormData` body keeps the boundary
+fetch generated. Every other caller builds its body with `json()`, so nothing else changes.
+
+**The blocker, unchanged: the QA App Service has no media storage configured at all.** Not a partial
+configuration — there is no `Media__Provider`, no `Media__BlobConnectionString`, no `Media__R2*` and
+no `Media__BucketName` among its app settings. `IMediaStorage` is therefore
+`UnconfiguredMediaStorage`, and the upload route answers **503** and writes no database row, which
+is the correct behaviour: a row pointing at bytes that were never stored is a permanently broken
+image. The screen reads `uploadsAvailable` from the API and replaces the form with a sentence
+saying so, rather than collecting a file and throwing it away. Everything that is a database
+operation — list, hide, show, reorder, relabel, delete — works on QA today.
+
+Nothing was purchased and no storage resource was created. Configuring either Azure Blob or
+Cloudflare R2 is a decision with a cost attached and is the user's to make.
+
+### 30b. Category and area autocomplete — implemented and deployed
+
+The clarified requirement: the owner types, matching options appear, the owner selects one.
+
+`SearchableSelect` already matched case-insensitively on the label *and* the hint — so typing "food"
+finds the trades under Food — kept the chosen slug in a hidden input, and cleared that slug the
+moment the owner typed again, so the box can never read one thing and post another. What changed is
+what happens when nothing matches.
+
+* The listing editor no longer passes `otherLabel`, so there is no "My category is not listed" row
+  and no `OTHER_VALUE` for it to post.
+* `noMatchText` is new, and the editor names each field: **"No matching category found."** and
+  **"No matching area found."** A shared "Nothing matches that" left the owner guessing which of
+  the two boxes was the problem.
+* `saveListingAction` no longer calls `suggestTaxonomy`. An unchosen answer arrives as an empty
+  string and is refused with "Choose a category from the list." — nothing is created and nothing is
+  queued. The screen used to record a taxonomy request *and then refuse the save anyway*, which is
+  the worst of both; an existing listing has a public address built from its category and area and
+  cannot wait in limbo for a new taxonomy row.
+* `OTHER_VALUE` is still refused explicitly, and that is not dead code: the editor no longer renders
+  the row that produces it, but a stale tab or a hand-made post still can, and it must never be
+  forwarded as a slug.
+* A listing that may not move — one in review, or suspended — posts no `localitySlug` at all, so the
+  refusal is conditioned on `formData.has("localitySlug")`. Without that, the save would be
+  impossible on exactly the listings waiting for somebody else to act.
+
+`/onboarding` keeps its "not listed" path untouched, because a business with no listing yet has
+nothing to lose by waiting. `check-area-category-entry.test.mjs` went from 10 tests to 16, rewritten
+to the new rule rather than relaxed.
+
+### 30c. The area relocation check — the gap is closed
+
+`a9388cc` fixed a real defect (`locality_id` was missing from the columns an approval copies, while
+`location` was present, so an approved move shifted the map pin and left the listing in its old
+area) and shipped with no automated cover, saying so: the apply is C# and the database checks are
+SQL.
+
+`database/sqlserver/checks/listing_relocation_smoke.sql` is new — **14 assertions**, and the UPDATE
+in it is `StagedListings.ApproveAsync`'s publish statement column for column. It asserts that the
+area and the pin move *together*, that the other edited fields are published, that the slug does
+**not** move (D63), that the listing stays active, that the staged copy is cleared, that the edited
+sections come across, that an unrelated listing in the same area is untouched, and that the slug is
+still unique directory-wide — which is what makes the old address resolve and redirect one hop
+rather than 404.
+
+It was **mutation-tested**: commenting out `locality_id = staged.locality_id`, reproducing the
+original bug exactly, fails it with *"an approved move left the listing in its old area"*. Restored,
+it passes.
+
+Two assertions exist only to stop the check passing for the wrong reason: the live listing is
+asserted to *start* in the old area, and the two areas are asserted to be genuinely different.
+
+### 30d. Verification
+
+`npm run verify` exit 0: **618 script tests** (+44), 80 web tests, **1,226 unit tests**, **380
+integration tests**, two production builds, 0 warnings, 0 failures.
+
+`npm run db:check`: **38 of 38 files pass** against `hyderab3_qa2_hl_db` (37 before, +1 new). The
+three named explicitly: `media_smoke` 21 assertions, `media_visibility_smoke` 15,
+`listing_overview_smoke` 13 — all pass.
+
+Worth recording, because it is why the figures above do not line up with section 28's: measuring the
+baseline in a bare git worktree reported 559 script tests with one failure. That failure was
+`check-category-icons.test.mjs` being unable to resolve the workspace package `@hl/category-icons`
+with no `node_modules` present, which also meant its 15 tests were never counted. The real baseline
+is 574, and section 28's "653" was simply wrong.
+
+**No migration was created.** `is_hidden` has existed since S0005, so the new feature needed no
+schema change, and a migration written only to record that would be a migration. Schema version
+stays **44** and `SchemaContract.MinimumSchemaVersion` is unchanged.

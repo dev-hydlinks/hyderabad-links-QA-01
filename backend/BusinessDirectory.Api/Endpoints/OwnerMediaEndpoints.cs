@@ -447,7 +447,9 @@ public static class OwnerMediaEndpoints
     /// Asked after the row has been deleted, so "yes" means another row -- a staged copy, or the
     /// published listing a staged copy was made from -- is still serving it.
     /// </remarks>
-    private static async Task<bool> StillReferenced(SqlDatabase db, string storageKey, CancellationToken ct)
+    /// <remarks><c>internal</c> for the same reason as <see cref="ReadItems"/>: the staged-copy
+    /// sharing rule it encodes must be the same one the super-admin delete obeys.</remarks>
+    internal static async Task<bool> StillReferenced(SqlDatabase db, string storageKey, CancellationToken ct)
     {
         await using var command = db.CreateCommand(
             "SELECT TOP (1) 1 FROM dbo.listing_media WHERE storage_key = @key");
@@ -508,7 +510,13 @@ public static class OwnerMediaEndpoints
             Verified: reader.GetBoolean(10));
     }
 
-    private static async Task<List<MediaItemDto>> ReadItems(
+    /// <remarks>
+    /// <c>internal</c> rather than private: it reads by listing id and contains no ownership check,
+    /// so <see cref="SuperAdminListingMediaEndpoints"/> projects a media row through this same
+    /// method. A second copy of the projection would be a second place for the public URL and the
+    /// award heading to drift.
+    /// </remarks>
+    internal static async Task<List<MediaItemDto>> ReadItems(
         SqlConnection conn, long listingId, IMediaStorage storage, CancellationToken ct)
     {
         await using var command = new SqlCommand(

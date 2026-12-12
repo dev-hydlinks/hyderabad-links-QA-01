@@ -20,9 +20,16 @@ import { OTHER_VALUE } from "@/lib/searchable-other";
  * <b>Touch.</b> The options are real buttons at 44px, not a hover menu, and the list is scrollable
  * rather than tall -- so it works the same under a thumb as under a mouse.
  *
- * <b>Other.</b> Last in the list, and choosing it reveals a text box. It deliberately does not
- * create anything: the name is sent with the form and a person sets it up, because an area or a
- * category invented by whoever signed up last is one the whole directory then has to live with.
+ * <b>Other.</b> Optional, and only `/onboarding` asks for it: last in the list, and choosing it
+ * reveals a text box. It deliberately does not create anything -- the name is sent with the form
+ * and a person sets it up, because an area or a category invented by whoever signed up last is one
+ * the whole directory then has to live with.
+ *
+ * The listing editor deliberately does **not** pass `otherLabel`. There, the answer to "my category
+ * is not listed" is to choose one that is, because an existing listing already has a public address
+ * built from its category and area and cannot wait in limbo for a new taxonomy row. Typing after
+ * choosing clears the hidden value, so a box reading one thing can never post another, and an
+ * unmatched word posts nothing at all rather than a slug nobody recognises.
  */
 export type SearchableOption = {
   /** What the form posts. */
@@ -40,6 +47,14 @@ type Props = {
   options: readonly SearchableOption[];
   defaultValue?: string;
   placeholder: string;
+  /**
+   * What the list says when nothing matches what was typed.
+   *
+   * Named by the caller, because "No matching category found" and "No matching area found" are the
+   * words the owner needs; a shared "Nothing matches that" leaves them guessing which of the two
+   * boxes is the problem when both are on screen.
+   */
+  noMatchText?: string;
   /** Text for the last option, when "not in the list" is a possible answer. */
   otherLabel?: string;
   /** The name of the text input revealed by Other. Required when `otherLabel` is set. */
@@ -62,6 +77,7 @@ export function SearchableSelect({
   options,
   defaultValue = "",
   placeholder,
+  noMatchText = "Nothing matches that.",
   otherLabel,
   otherName,
   otherPlaceholder,
@@ -159,7 +175,7 @@ export function SearchableSelect({
           className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-line bg-white py-1 shadow-[0_10px_28px_#002a3422]"
         >
           {matches.length === 0 ? (
-            <li className="px-4 py-3 text-sm text-muted">Nothing matches that.</li>
+            <li className="px-4 py-3 text-sm text-muted">{noMatchText}</li>
           ) : (
             matches.map((option, index) => (
               <li key={option.value} id={`${listId}-${index}`} role="option" aria-selected={index === highlighted}>

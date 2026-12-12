@@ -1,6 +1,13 @@
 import Link from "next/link";
 
-export type StaffListingScreen = "detail" | "content" | "faqs" | "links" | "hours" | "offers";
+export type StaffListingScreen =
+  | "detail"
+  | "content"
+  | "faqs"
+  | "links"
+  | "hours"
+  | "offers"
+  | "media";
 
 const SCREENS: { key: StaffListingScreen; path: string; label: string }[] = [
   { key: "detail", path: "", label: "Details" },
@@ -11,12 +18,15 @@ const SCREENS: { key: StaffListingScreen; path: string; label: string }[] = [
      edited less often than the words above them -- not because they matter less. */
   { key: "hours", path: "/hours", label: "Hours" },
   { key: "offers", path: "/offers", label: "What it offers" },
+  /* The pictures. Last because it is the one section whose writes need storage to be configured,
+     so it is also the one that can be unavailable on a deployment where everything else works. */
+  { key: "media", path: "/media", label: "Photos" },
 ];
 
 /**
  * The tabs across a staff listing screen.
  *
- * In one place because there are six of them and they are reached from each other, not from the
+ * In one place because there are seven of them and they are reached from each other, not from the
  * sidebar — a listing is the thing being worked on, so the sidebar stays on "Listings" throughout.
  *
  * `aria-current` rather than only a colour: the current tab has to be announced, not just look
