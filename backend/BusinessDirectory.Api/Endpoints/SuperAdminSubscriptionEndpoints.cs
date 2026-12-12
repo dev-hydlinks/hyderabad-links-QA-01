@@ -304,7 +304,12 @@ public static class SuperAdminSubscriptionEndpoints
                      p.paid_until, p.days_remaining, p.subscribed_plan_slug,
                      p.last_payment_at, p.last_payment_status, p.last_payment_paise,
                      p.last_payment_reference, p.source, p.grant_reason, p.granted_by,
-                     p.slug, p.category_slug, p.parent_category_slug
+                     /* Positional, and the reader below depends on it: 19 slug, 20 category,
+                        21 city, 22 bought_at, 23 locality. `parent_category_slug` stood here
+                        until 7ffde85 replaced the parent category with the city in the public
+                        URL; the CTE and the reader moved, this list did not, so every request
+                        died on `Invalid column name 'parent_category_slug'`. */
+                     p.slug, p.category_slug, p.city_slug, p.bought_at, p.locality_slug
               FROM (SELECT 1 AS one) AS always_one_row
               LEFT JOIN page p ON 1 = 1
               ORDER BY CASE WHEN p.paid_until IS NULL THEN 1 ELSE 0 END, p.paid_until ASC, p.id ASC";

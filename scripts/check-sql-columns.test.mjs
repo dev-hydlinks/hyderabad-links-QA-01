@@ -257,15 +257,15 @@ function statementEnd(text) {
  * Anything else -- a `*`, or an expression nobody named -- means the view is not parseable, and it
  * is then skipped whole rather than checked against a partial list.
  */
-function viewColumns(afterName) {
+function outermostSelectList(text) {
   let depth = 0;
   let selectAt = -1;
-  for (let i = 0; i < afterName.length; i++) {
-    const ch = afterName[i];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
     if (ch === "(") depth++;
     else if (ch === ")") depth--;
-    else if (depth === 0 && /select/i.test(afterName.slice(i, i + 6)) && !/\w/.test(afterName[i - 1] ?? " ")
-             && !/\w/.test(afterName[i + 6] ?? " ")) {
+    else if (depth === 0 && /select/i.test(text.slice(i, i + 6)) && !/\w/.test(text[i - 1] ?? " ")
+             && !/\w/.test(text[i + 6] ?? " ")) {
       selectAt = i + 6;
       break;
     }
@@ -274,20 +274,24 @@ function viewColumns(afterName) {
 
   depth = 0;
   let fromAt = -1;
-  for (let i = selectAt; i < afterName.length; i++) {
-    const ch = afterName[i];
+  for (let i = selectAt; i < text.length; i++) {
+    const ch = text[i];
     if (ch === "(") depth++;
     else if (ch === ")") depth--;
-    else if (depth === 0 && /from/i.test(afterName.slice(i, i + 4)) && !/\w/.test(afterName[i - 1] ?? " ")
-             && !/\w/.test(afterName[i + 4] ?? " ")) {
+    else if (depth === 0 && /from/i.test(text.slice(i, i + 4)) && !/\w/.test(text[i - 1] ?? " ")
+             && !/\w/.test(text[i + 4] ?? " ")) {
       fromAt = i;
       break;
     }
   }
   if (fromAt < 0) return null;
 
+  return { list: text.slice(selectAt, fromAt), fromAt };
+}
+
+function namesFromSelectList(list) {
   const names = new Set();
-  for (const item of splitTopLevel(afterName.slice(selectAt, fromAt))) {
+  for (const item of splitTopLevel(list)) {
     const text = item.trim().replace(/\s+/g, " ");
     if (text === "") return null;
 
@@ -301,6 +305,66 @@ function viewColumns(afterName) {
   }
 
   return names.size > 0 ? names : null;
+}
+
+function viewColumns(afterName) {
+  const outermost = outermostSelectList(afterName);
+  return outermost ? namesFromSelectList(outermost.list) : null;
+}
+
+/**
+ * The output column names of every CTE in one statement, lower-cased, keyed by CTE name. A CTE
+ * whose select list cannot be read maps to null, and its references stay skipped.
+ *
+ * <b>The bug this exists for.</b> `SuperAdminSubscriptionEndpoints.ReadPage` builds
+ * `WITH rows AS (...), page AS (SELECT * FROM rows ...) SELECT ... p.parent_category_slug FROM
+ * ... LEFT JOIN page p`. Commit 7ffde85 replaced the parent category with the city in the public
+ * URL: it changed what `rows` selects and which indices the reader reads, but not the outer select
+ * list. SQL Server refused the batch with `Invalid column name 'parent_category_slug'`, so
+ * `GET /api/v1/super-admin/subscriptions` answered 500 every time and the whole Subscription
+ * management screen read "Something went wrong" -- which is also the screen that grants a plan, so
+ * nobody could grant one. Found on 2026-12-12 by reproducing the query against QA.
+ *
+ * The checker could not see it: `p` is a CTE alias, and CTE aliases were bound to null and skipped.
+ * Reading the select list is enough to bind them, and `SELECT *` over another CTE inherits that
+ * one's names -- without which `page` stays unreadable and this particular bug stays invisible.
+ */
+export function cteColumns(code) {
+  const defined = new Map();
+  /* `(?:\bWITH|,)` rather than `\b(?:WITH|,)`: a CTE list is written `), name AS (`, and there is
+     no word boundary between `)` and `,`, so the older spelling matched the first CTE and never
+     any of the ones after it. That is why `page` went unread. */
+  const pattern = /(?:\bWITH|,)\s*(\w+)\s+AS\s*\(/gi;
+
+  for (let m = pattern.exec(code); m !== null; m = pattern.exec(code)) {
+    const name = m[1].toLowerCase();
+    const open = m.index + m[0].length - 1;        // the "(" the match ends on
+    const close = matchingParen(code, open);
+    if (close < 0) { defined.set(name, null); break; }
+
+    defined.set(name, cteBodyColumns(code.slice(open + 1, close), defined));
+    pattern.lastIndex = close;                     // the next CTE starts after this body
+  }
+
+  return defined;
+}
+
+/** One CTE body's output names, or null when they cannot be read without guessing. */
+function cteBodyColumns(body, defined) {
+  const outermost = outermostSelectList(body);
+  if (!outermost) return null;
+
+  const named = namesFromSelectList(outermost.list);
+  if (named) return named;
+
+  /* `SELECT *` names nothing of its own, so it is whatever it selected from. Only a single source
+     is resolved: a join's output is both sides' columns, and guessing at that is how a checker
+     starts inventing columns instead of finding them. */
+  if (!/^\s*(?:\w+\.)?\*\s*$/.test(outermost.list)) return null;
+
+  const source = /\bFROM\s+(?:dbo\.)?(\w+)/i.exec(body.slice(outermost.fromAt));
+  if (!source) return null;
+  return defined.get(source[1].toLowerCase()) ?? null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -384,7 +448,11 @@ const FOREIGN_SCHEMAS = new Set(["dbo", "sys", "information_schema", "inserted",
 export function checkLiteral(sql, schema) {
   const code = blankNonCode(sql);
   const { tables, views, unparsedViews } = schema;
-  const known = (name) => tables.get(name) ?? views.get(name) ?? null;
+  const ctes = cteColumns(code);
+  /* A CTE is a relation like any other once its select list has been read, so it resolves here
+     beside the tables and the views. One whose list could not be read maps to null and behaves as
+     it always did: unknown, and skipped rather than guessed at. */
+  const known = (name) => tables.get(name) ?? views.get(name) ?? ctes.get(name) ?? null;
 
   /** alias -> the lower-case name it refers to, or null when it refers to something unknowable. */
   const bindings = new Map();
@@ -415,8 +483,8 @@ export function checkLiteral(sql, schema) {
   for (const m of code.matchAll(/\)\s*(?:AS\s+)?(\w+)/gi)) {
     if (!NOT_AN_ALIAS.has(m[1].toLowerCase())) bind(m[1], null);
   }
-  for (const m of code.matchAll(/\b(?:WITH|,)\s*(\w+)\s+AS\s*\(/gi)) {
-    bind(m[1], null);
+  for (const [name, columns] of ctes) {
+    bind(name, columns ? name : null);
   }
 
   const findings = [];
@@ -446,7 +514,11 @@ export function checkLiteral(sql, schema) {
 
     checked++;
     if (!columns.has(column)) {
-      findings.push({ reference: `${m[1]}.${m[2]}`, target, kind: tables.has(target) ? "table" : "view" });
+      findings.push({
+        reference: `${m[1]}.${m[2]}`,
+        target,
+        kind: tables.has(target) ? "table" : views.has(target) ? "view" : "CTE",
+      });
     }
   }
 
@@ -652,6 +724,81 @@ test("the fix that is in the working tree is the one the schema agrees with", ()
   assert.deepEqual(result.findings, []);
   assert.ok(result.checked >= 10, `only ${result.checked} references in that query were resolved`);
   assert.ok(schema.tables.get("users").has("phone_e164"));
+});
+
+test("the checker sees through a CTE, and catches the reference that broke the grant screen", () => {
+  /* The shape of ReadPage: a CTE that names its columns, a second CTE that inherits them through
+     `SELECT *`, and an outer select that reads the second one by alias. Before CTE aliases were
+     bound, `p` resolved to nothing and every column on it was skipped -- so this query passed the
+     check and answered 500 in QA. */
+  const broken = `
+      WITH rows AS (
+          SELECT li.id, li.slug, pc.slug AS category_slug, ci.slug AS city_slug,
+                 lo.slug AS locality_slug
+            FROM dbo.listings li
+            JOIN dbo.localities lo ON lo.id = li.locality_id
+            JOIN dbo.cities ci ON ci.id = lo.city_id
+            LEFT JOIN dbo.categories pc ON pc.id = li.id
+      ),
+      page AS (
+          SELECT * FROM rows ORDER BY id OFFSET 0 ROWS FETCH NEXT 25 ROWS ONLY
+      )
+      SELECT p.id, p.slug, p.category_slug, p.parent_category_slug
+        FROM (SELECT 1 AS one) AS always_one_row
+        LEFT JOIN page p ON 1 = 1`;
+
+  const found = checkLiteral(broken, schema).findings;
+  assert.equal(found.length, 1, `expected exactly one finding, got ${JSON.stringify(found)}`);
+  assert.equal(found[0].reference, "p.parent_category_slug");
+  assert.equal(found[0].target, "page");
+  assert.equal(found[0].kind, "CTE");
+
+  // The spelling the fix uses is clean, and was resolved rather than skipped.
+  const fixed = checkLiteral(broken.replace("p.parent_category_slug", "p.city_slug"), schema);
+  assert.deepEqual(fixed.findings, []);
+  assert.ok(fixed.checked >= 10, `only ${fixed.checked} references were resolved`);
+});
+
+test("a CTE whose columns cannot be read is still skipped rather than guessed at", () => {
+  /* The other half: widening the parser must not make it start inventing. A `SELECT *` over a join
+     has no single source to inherit from, so the alias stays unresolved and nothing is reported --
+     silence, not a false positive. */
+  const joined = `
+      WITH both AS (
+          SELECT * FROM dbo.listings li JOIN dbo.businesses b ON b.id = li.business_id
+      )
+      SELECT x.whatever_this_is FROM both x`;
+
+  const result = checkLiteral(joined, schema);
+  assert.deepEqual(result.findings, []);
+  assert.ok(
+    [...result.skipped].some((reason) => reason.startsWith("x (")),
+    `the alias over an unreadable CTE should be skipped, got ${JSON.stringify([...result.skipped])}`,
+  );
+});
+
+test("the subscriptions query in the working tree resolves against its own CTE", () => {
+  /* Read from the file rather than reconstructed, for the same reason as the query above it: this
+     is what stops `parent_category_slug` coming back from the log or from a comment. */
+  const file = join(apiDir, "Endpoints", "SuperAdminSubscriptionEndpoints.cs");
+  const source = readFileSync(file, "utf8");
+
+  const page = verbatimStrings(source).find((literal) => /\bWITH\s+rows\s+AS\s*\(/i.test(literal.text));
+  assert.ok(page, "could not find the subscriptions page query in SuperAdminSubscriptionEndpoints.cs");
+
+  const code = blankNonCode(page.text);
+  assert.doesNotMatch(code, /\bp\.parent_category_slug\b/, "this is the reference that answered 500");
+
+  const columns = cteColumns(code);
+  assert.ok(columns.get("rows"), "the rows CTE should be readable");
+  assert.ok(columns.get("page"), "the page CTE should inherit rows' columns through SELECT *");
+  for (const column of ["slug", "category_slug", "city_slug", "bought_at", "locality_slug"]) {
+    assert.ok(columns.get("page").has(column), `the page CTE should carry ${column}`);
+  }
+
+  const result = checkLiteral(page.text, schema);
+  assert.deepEqual(result.findings, []);
+  assert.ok(result.checked >= 20, `only ${result.checked} references in that query were resolved`);
 });
 
 test("a comma inside a comment or a string cannot invent a column", () => {

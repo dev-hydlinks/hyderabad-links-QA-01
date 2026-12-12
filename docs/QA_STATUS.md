@@ -3495,3 +3495,81 @@ different person's account, so this step waits on the id.
 `npm run verify` exit 0 (628 script, 80 web, 1,285 unit, 387 integration, two builds, 0 warnings,
 0 errors) and `npm run db:check` 39 of 39, both re-run at `e568c12`. Bucket and ledger both zero,
 drift zero, nothing to clean up.
+
+## 31n. The grant screen was broken, and that is why no listing could be made Verified — 2026-12-12
+
+The media work needed a listing with the Verified plan. Granting one is done on **Subscription
+management** in the staff app, and that screen answered **"Something went wrong. Please try
+again."** every time it loaded. It was not a display problem: the screen that shows plans is the
+screen that grants them, so nothing could be granted at all.
+
+**What it was.** `GET /api/v1/super-admin/subscriptions` builds one statement:
+
+```
+WITH rows AS (... li.slug, pc.slug AS category_slug, ci.slug AS city_slug,
+                  last.bought_at, lo.slug AS locality_slug ...),
+     page AS (SELECT * FROM rows ORDER BY ... OFFSET ... FETCH ...)
+SELECT ..., p.slug, p.category_slug, p.parent_category_slug
+FROM (SELECT 1 AS one) AS always_one_row LEFT JOIN page p ON 1 = 1
+```
+
+`rows` has no `parent_category_slug`. SQL Server refuses the whole batch with **error 207,
+`Invalid column name 'parent_category_slug'`**, so the endpoint answered 500 on every request.
+
+Reproduced against `hyderab3_qa2_hl_db` before anything was changed, with a throwaway check that
+ran the endpoint's own SQL inside a transaction and reported the server's message verbatim:
+
+```
+FAIL  REPRODUCED error 207: Invalid column name 'parent_category_slug'.
+      (the transaction was rolled back; the check wrote nothing)
+```
+
+**Where it came from.** Commit `7ffde85`, "city-first public URLs", changed the public listing URL
+from parent-category-first to city-first. It changed what the `rows` CTE selects and it changed the
+column indices the reader reads — 21 is now the city and 23 the locality — but it left the outer
+select list naming the column the URL no longer uses. The reader and the CTE moved; the list
+between them did not. `parent_category_slug` dates from the initial import and has been wrong ever
+since that commit.
+
+**The fix** is that one line: `p.slug, p.category_slug, p.city_slug, p.bought_at, p.locality_slug`,
+which puts slug at 19, category at 20, city at 21, bought_at at 22 and locality at 23 — exactly
+what `PublicUrl.ForListing(citySlug, localitySlug, categorySlug, listingSlug)` is handed. Verified
+by running the corrected query against QA: it returns every listing, and no row has a null
+`city_slug` or `locality_slug`.
+
+**Why nothing caught it.** `scripts/check-sql-columns.test.mjs` exists for precisely this class of
+bug, and it said so in its own list of gaps: *"Derived tables, CTEs and `OUTER APPLY` results.
+Their columns are whatever the subquery selected. Those aliases are skipped, not guessed at."*
+`p` is a CTE alias, so every column read off it was skipped. The .NET tests run without a database
+on purpose, so a wrong identifier inside a string is invisible to them, and no database check
+touched this screen.
+
+That gap is now closed rather than noted. The checker reads a CTE's select list and binds its
+alias like any table's, and a `SELECT *` over a single other CTE inherits that one's names — which
+is what `page` needs, and without it this particular bug stays invisible. A `SELECT *` over a join
+still resolves to nothing and is still skipped, so the parser reports silence rather than guesses.
+Fixing it also exposed a second, quieter fault in the same file: the CTE pattern was
+`\b(?:WITH|,)`, and there is no word boundary between `)` and `,`, so it matched the first CTE of a
+list and none of the ones after it.
+
+Coverage went from **1,997 to 2,127** `alias.column` references resolved across the same 366 SQL
+literals — 130 that used to be skipped — and **no other broken CTE reference exists in the API**.
+Three tests were added: the broken query is caught, the corrected one is clean, and an unreadable
+CTE is still skipped instead of guessed at.
+
+**Not related to the media work.** S0045, the storage ledger and the R2 path are untouched by this;
+it was found only because granting Verified is the prerequisite for the upload test.
+
+**Also measured, and worth recording.** `Sms__Provider` on the QA App Service is `hyonweb`, the
+real paid gateway. A sign-in attempt for the disposable test owner on the live site produced
+`HYONWEB SMS request submitted for phone ending in 0001` in the API log — a real, billed message to
+a number nobody holds, so no code can ever arrive that way. Owner sessions for testing are opened
+instead by running the deployed package as a private in-container instance with `Sms__Provider=console`,
+which sends nothing.
+
+**The disposable listing.** Listing **1147**, "QA MEDIA TEST - DELETE ME", was created through the
+owner workflow under the test account `+91 9000000001` (user 699, business 525), because that
+account's only previous listing, 1032, was deleted at the end of the previous run and the business
+was left with none. It is a draft on the free plan, and uploading a valid PNG to it returns
+**409 "The Free plan does not include photos."** — gate 2 refusing on plan entitlement, which is
+the control the Verified grant exists to lift.
