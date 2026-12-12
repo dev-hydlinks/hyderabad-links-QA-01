@@ -188,19 +188,26 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
                   title: "Banner images",
                   benefit: `Up to ${paidPlan.photoLimit} pictures of the place, the work or the products.`,
                   usage: usage(media?.photosUsed, paidPlan.photoLimit),
-                  href: `/account/listings/${id}/photos`,
+                  href: `/account/listings/${id}/edit`,
                 },
                 {
                   title: "Video",
                   benefit: `${paidPlan.videoLimit === 1 ? "A short clip" : `Up to ${paidPlan.videoLimit} short clips`} on your listing page.`,
                   usage: usage(media?.videosUsed, paidPlan.videoLimit),
-                  href: `/account/listings/${id}/photos`,
+                  href: `/account/listings/${id}/edit`,
                 },
+                /* Every row that is part of the listing itself points at the editor.
+                   Three pointed at `/photos` and one at `/links`, which are `redirect()` stubs
+                   left from when each section was its own screen: following one cost the owner a
+                   second navigation to arrive where the first already could have taken them.
+                   Promote and Ads below keep their own addresses, because those screens are real
+                   pages -- they just have nothing finished behind them yet, which is what
+                   `comingSoon` says. */
                 {
                   title: "Business logo",
                   benefit: "Your shop or brand mark beside the business name, everywhere you appear.",
                   usage: usage(media?.logosUsed, paidPlan.logoLimit ?? 1),
-                  href: `/account/listings/${id}/photos`,
+                  href: `/account/listings/${id}/edit`,
                 },
                 {
                   title: "Awards and certifications",
@@ -243,7 +250,7 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
                   benefit:
                     "Name each link yourself — “Our menu”, “Book a table” — instead of Link 1, Link 2. Links themselves are unlimited on every plan.",
                   usage: "Enabled",
-                  href: `/account/listings/${id}/links`,
+                  href: `/account/listings/${id}/edit`,
                 },
                 {
                   title: "Promote",
