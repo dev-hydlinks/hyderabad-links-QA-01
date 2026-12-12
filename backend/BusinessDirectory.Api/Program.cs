@@ -98,6 +98,17 @@ if (args.Contains("db-check"))
    is nothing to protect a database from. They exist for S0038 -- the first answers "can the slug
    registry be built?" before the migration is attempted, and the second answers "does every old
    address still lead to the right place?" after it. */
+/* `-- media-reconcile [--apply] [--delete-orphans]` checks the storage ledger against the bucket
+   itself and, with --apply, corrects it. Report-only without a flag.
+
+   It is the answer to "how do you know the accounting is right?", which a running total can never
+   answer by itself: the bucket is what Cloudflare charges for, so the bucket is authoritative and
+   this is what asks it. See MediaReconcile for the four ways the ledger drifts. */
+if (args.Contains("media-reconcile"))
+{
+    Environment.Exit(MediaReconcile.Run(builder.Configuration, args));
+}
+
 if (args.Contains("slug-collisions"))
 {
     Environment.Exit(UrlReports.SlugCollisions(builder.Configuration));
@@ -179,6 +190,10 @@ if (args.Contains("create-admin"))
 // configuration / environment variables. Nothing environment-specific is hardcoded here.
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 var globalPermitPerMinute = builder.Configuration.GetValue("RateLimiting:GlobalPermitPerMinute", 300);
+
+/* Upload attempts one address may make in a minute, however they end. Twenty is generous for a
+   person adding a gallery and mean enough to make a scripted run pointless. */
+var mediaUploadPermitPerMinute = builder.Configuration.GetValue("RateLimiting:MediaUploadPermitPerMinute", 20);
 
 // Fail fast on an unsafe production setup instead of silently running with it.
 if (!builder.Environment.IsDevelopment() && allowedOrigins.Any(o => o.Trim() == "*"))
@@ -508,6 +523,13 @@ else
 // silently dropped (see UnconfiguredMediaStorage) — and the reason is logged once, below, because a
 // deploy where photos quietly fail is worse than one that says why on boot.
 var mediaSettings = MediaSettings.Load(builder.Configuration);
+
+/* The cost controls, separate from the credentials: the total-size cap, the per-owner upload rate
+   limit and the kill switch. Registered whatever the provider is, because the endpoints read
+   `UploadsDisabled` from it before they look at storage at all, and its defaults are safe with no
+   configuration present -- a deployment that sets no cap gets 8 GiB, not an unlimited one. */
+var mediaStorageSettings = MediaStorageSettings.Load(builder.Configuration);
+builder.Services.AddSingleton(mediaStorageSettings);
 builder.Services.AddSingleton(mediaSettings);
 if (mediaSettings.IsUsable && mediaSettings.Provider == MediaProvider.R2)
 {
@@ -609,6 +631,27 @@ if (!trustForwardedHeaders && !builder.Environment.IsDevelopment())
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    /* A tighter per-IP limit for the two upload routes, on top of the global one.
+    
+       Why both. `MediaBudget` rate limits per owner by counting reservation rows, which is the
+       right unit for "this owner is uploading a lot" -- but an attempt that is refused *before* a
+       reservation is taken leaves no row, and the cheap refusals are deliberately first: a file
+       that is too big, the wrong format or a broken container never reaches the budget. So a script
+       posting ten thousand invalid files a minute would be invisible to the per-owner counter.
+       Nothing is stored and no Class A operation is spent either way, but the request still costs a
+       multipart body to be buffered and read, and that is worth bounding.
+
+       Per IP rather than per user, because this has to apply before the token is looked at. */
+    options.AddPolicy(MediaRateLimitPolicy.Upload, context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = mediaUploadPermitPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+        }));
+
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
     {
         if (context.Request.Path.StartsWithSegments("/health"))

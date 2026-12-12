@@ -25,7 +25,33 @@ public interface IMediaStorage
 
     /// <summary>The address a browser loads the file from.</summary>
     string PublicUrl(string storageKey);
+
+    /// <summary>
+    /// Every object in the bucket, with its real size, straight from the storage service.
+    ///
+    /// <para>
+    /// Only <c>media-reconcile</c> calls this, and it is the one thing that makes the storage
+    /// accounting checkable rather than merely plausible: the ledger says what this application
+    /// believes it put in the bucket, and this says what is actually there. The two disagreeing is
+    /// the definition of drift, and an object here with no database row is an orphan paying rent.
+    /// </para>
+    ///
+    /// <para>
+    /// Streamed rather than returned as a list, because a bucket's listing is paginated and a
+    /// reconcile should not hold every key in memory before it starts comparing.
+    /// </para>
+    /// </summary>
+    IAsyncEnumerable<StoredObject> ListAsync(CancellationToken cancellationToken);
 }
+
+/// <summary>One object as the storage service reports it.</summary>
+/// <param name="Key">The storage key, which is what <c>listing_media.storage_key</c> holds.</param>
+/// <param name="ByteSize">The size the service is charging for, which is the authoritative one.</param>
+/// <param name="LastModified">
+/// When it was written. Used to leave recent orphans alone: an object uploaded seconds ago may
+/// belong to a request that is still running, and deleting it would break a live upload.
+/// </param>
+public sealed record StoredObject(string Key, long ByteSize, DateTimeOffset LastModified);
 
 /// <summary>Which storage service the files live in.</summary>
 public enum MediaProvider
@@ -204,6 +230,18 @@ public sealed class BlobMediaStorage : IMediaStorage
         publicBaseUrl is { Length: > 0 }
             ? $"{publicBaseUrl}/{storageKey}"
             : container.GetBlobClient(storageKey).Uri.ToString();
+
+    public async IAsyncEnumerable<StoredObject> ListAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var blob in container.GetBlobsAsync(cancellationToken: cancellationToken))
+        {
+            yield return new StoredObject(
+                blob.Name,
+                blob.Properties.ContentLength ?? 0,
+                blob.Properties.LastModified ?? DateTimeOffset.MinValue);
+        }
+    }
 }
 
 /// <summary>
@@ -224,4 +262,12 @@ public sealed class UnconfiguredMediaStorage(IConfiguration configuration) : IMe
         throw new InvalidOperationException("No media storage is configured. See the Media: settings.");
 
     public string PublicUrl(string storageKey) => $"{publicBaseUrl ?? ""}/{storageKey}";
+
+    /// <summary>
+    /// Refused rather than empty. An empty listing would read as "the bucket has nothing in it",
+    /// which is the one answer a reconcile must never get wrong -- it would recompute the ledger to
+    /// zero and hand out the whole cap again.
+    /// </summary>
+    public IAsyncEnumerable<StoredObject> ListAsync(CancellationToken cancellationToken) =>
+        throw new InvalidOperationException("No media storage is configured. See the Media: settings.");
 }

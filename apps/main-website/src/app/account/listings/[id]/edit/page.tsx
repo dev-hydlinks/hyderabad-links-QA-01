@@ -5,6 +5,7 @@ import { ListingEditor, type SectionOutstanding } from "@/components/account/Lis
 import { ListingNav } from "@/components/account/ListingNav";
 import { ListingSection } from "@/components/account/ListingSection";
 import { MediaUploader } from "@/components/account/MediaUploader";
+import { IMAGE_ACCEPT, VIDEO_ACCEPT, limitLabel } from "@/lib/media-limits";
 import { MoveMediaButton } from "@/components/account/MoveMediaButton";
 import { RemoveAboutItemButton } from "@/components/account/RemoveAboutItemButton";
 import { RemoveMediaButton } from "@/components/account/RemoveMediaButton";
@@ -88,32 +89,32 @@ const MEDIA_KINDS = [
     kind: "logo" as const,
     title: "Logo",
     blurb: "Your shop or brand mark. Shown beside the business name.",
-    accept: "image/jpeg,image/png,image/webp",
-    maxLabel: "JPEG, PNG or WebP, up to 8 MB.",
+    accept: IMAGE_ACCEPT,
+    maxLabel: limitLabel("logo"),
     addLabel: "Add your logo",
   },
   {
     kind: "photo" as const,
     title: "Banner images",
     blurb: "Pictures of the place, the work or the products. The first one is what visitors see on the search results.",
-    accept: "image/jpeg,image/png,image/webp",
-    maxLabel: "JPEG, PNG or WebP, up to 8 MB each.",
+    accept: IMAGE_ACCEPT,
+    maxLabel: limitLabel("photo"),
     addLabel: "Add a banner image",
   },
   {
     kind: "video" as const,
     title: "Video",
     blurb: "A short clip. MP4 only.",
-    accept: "video/mp4",
-    maxLabel: "MP4, up to 64 MB.",
+    accept: VIDEO_ACCEPT,
+    maxLabel: limitLabel("video"),
     addLabel: "Add a video",
   },
   {
     kind: "award" as const,
     title: "Awards and certifications",
     blurb: "A certificate, licence or award, each with its own heading. Shown in a section of its own.",
-    accept: "image/jpeg,image/png,image/webp",
-    maxLabel: "JPEG, PNG or WebP, up to 8 MB each.",
+    accept: IMAGE_ACCEPT,
+    maxLabel: limitLabel("award"),
     addLabel: "Add an award or certification",
     headingLabel: "What is it called?",
     headingPlaceholder: "FSSAI licence",

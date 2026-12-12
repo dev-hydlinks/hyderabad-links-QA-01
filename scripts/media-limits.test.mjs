@@ -1,0 +1,124 @@
+// The upload limits exist in three places, and this is what stops them drifting apart.
+//
+// `MediaFile.cs` is the one that decides: it is the API, and the API is the control. The two
+// `media-limits.ts` copies are what the browser and the Next.js servers use to refuse a file early,
+// and a copy that says 8 MB while the API says 500 KB is worse than no copy at all — the owner is
+// told their file is fine and then told it is not.
+//
+// Sharing one module would be the obvious fix and is not available: the limit is a C# constant on
+// one side and a TypeScript constant on the other, and no amount of workspace wiring makes those
+// the same literal. So they are compared instead, by reading the files.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const read = (relative) => readFileSync(path.join(root, relative), "utf8");
+
+const CSHARP = "backend/BusinessDirectory.Api/Media/MediaFile.cs";
+const TS_COPIES = [
+  "apps/main-website/src/lib/media-limits.ts",
+  "apps/staff-website/src/lib/media-limits.ts",
+];
+
+/** A C# numeric literal, with its digit separators removed: `512_000` -> 512000. */
+function csharpConstant(source, name) {
+  const match = source.match(new RegExp(`${name}\\s*=\\s*([0-9_]+)`));
+  assert.ok(match, `${name} was not found in ${CSHARP}`);
+  return Number(match[1].replaceAll("_", ""));
+}
+
+function tsConstant(source, name, file) {
+  const match = source.match(new RegExp(`${name}\\s*=\\s*([0-9_]+)`));
+  assert.ok(match, `${name} was not found in ${file}`);
+  return Number(match[1].replaceAll("_", ""));
+}
+
+test("the photo limit is 500 KiB everywhere", () => {
+  const expected = 512_000;
+
+  assert.equal(csharpConstant(read(CSHARP), "MaxPhotoBytes"), expected, `${CSHARP} disagrees`);
+  for (const file of TS_COPIES) {
+    assert.equal(tsConstant(read(file), "MAX_IMAGE_BYTES", file), expected, `${file} disagrees`);
+  }
+});
+
+test("the video limit is 5 MiB everywhere", () => {
+  const expected = 5_242_880;
+
+  assert.equal(csharpConstant(read(CSHARP), "MaxVideoBytes"), expected, `${CSHARP} disagrees`);
+  for (const file of TS_COPIES) {
+    assert.equal(tsConstant(read(file), "MAX_VIDEO_BYTES", file), expected, `${file} disagrees`);
+  }
+});
+
+test("the accept lists are identical in the API and both front ends", () => {
+  const csharp = read(CSHARP);
+  const imageAccept = csharp.match(/ImageAccept\s*=\s*"([^"]+)"/)?.[1];
+  const videoAccept = csharp.match(/VideoAccept\s*=\s*"([^"]+)"/)?.[1];
+
+  assert.ok(imageAccept, "MediaFile.ImageAccept was not found");
+  assert.ok(videoAccept, "MediaFile.VideoAccept was not found");
+
+  for (const file of TS_COPIES) {
+    const ts = read(file);
+    assert.equal(ts.match(/IMAGE_ACCEPT\s*=\s*"([^"]+)"/)?.[1], imageAccept, `${file} disagrees`);
+    assert.equal(ts.match(/VIDEO_ACCEPT\s*=\s*"([^"]+)"/)?.[1], videoAccept, `${file} disagrees`);
+  }
+});
+
+test("no accepted format other than PNG, JPEG and MP4 is named anywhere", () => {
+  // WebP was accepted until the strict-upload work. A mention creeping back into an accept list or
+  // a type array is the regression this guards: the API would refuse the upload, and the picker
+  // would have invited it.
+  for (const file of [CSHARP, ...TS_COPIES]) {
+    const source = read(file);
+
+    // Comments explain why WebP is gone, which is worth keeping, so only the code is searched.
+    const code = source
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/\/.*$/gm, "")
+      .replace(/\/\/.*$/gm, "");
+
+    for (const banned of ["image/webp", "image/gif", "image/svg", "video/quicktime", "video/webm"]) {
+      assert.ok(!code.includes(banned), `${file} still names ${banned} in its code`);
+    }
+  }
+});
+
+test("the two TypeScript copies are byte-for-byte the same file", () => {
+  // They are a copy, deliberately, and the only safe copy is an exact one. Changing one and not the
+  // other is precisely the mistake this whole test file exists to catch.
+  const [first, second] = TS_COPIES.map(read);
+
+  assert.equal(first, second, `${TS_COPIES[0]} and ${TS_COPIES[1]} have diverged`);
+});
+
+test("the MP4 brand allow-list matches between the API and the front ends", () => {
+  const brands = (source) =>
+    [...source.matchAll(/"(isom|iso2|iso4|iso5|iso6|mp41|mp42|avc1|mmp4|dash|M4V )"/g)]
+      .map((m) => m[1])
+      .sort();
+
+  const fromCsharp = [...new Set(brands(read(CSHARP)))];
+  assert.ok(fromCsharp.length >= 10, "the API's MP4 brand list was not found");
+
+  for (const file of TS_COPIES) {
+    assert.deepEqual([...new Set(brands(read(file)))], fromCsharp, `${file} disagrees`);
+  }
+});
+
+test("the storage cap is 8 GiB and below R2's 10 GB free allowance", () => {
+  const settings = read("backend/BusinessDirectory.Api/Media/MediaStorageSettings.cs");
+
+  // Written as an expression, so the value is checked rather than the literal.
+  assert.match(settings, /DefaultCapBytes\s*=\s*8L\s*\*\s*1024\s*\*\s*1024\s*\*\s*1024/);
+
+  const cap = 8 * 1024 * 1024 * 1024;
+  assert.equal(cap, 8_589_934_592);
+  assert.ok(cap < 10_000_000_000, "the cap must sit below R2's 10 GB-month free allowance");
+});

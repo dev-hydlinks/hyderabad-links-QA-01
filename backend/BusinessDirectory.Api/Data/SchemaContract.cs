@@ -111,7 +111,18 @@ public static class SchemaContract
        its two CHECKs -- so against an S0043 database the owner's Services screen fails, and a
        request would not even be written, because the refused notification row shares its
        transaction. Applied before this build, not after. */
-    public const int MinimumSchemaVersion = 44;
+    /* Raised to 45 by the media storage budget. `MediaBudget` UPDATEs `dbo.media_storage_account`
+       and INSERTs into `dbo.media_storage_reservations` on the reservation path of *every* upload,
+       with no OBJECT_ID probe and no fallback, and it throws deliberately when the ledger row is
+       missing rather than letting an upload through unmetered. So against an S0044 database every
+       upload fails -- which is the safe direction to fail in, and still a failure. S0045 is applied
+       before this build is deployed.
+
+       Worth being explicit about the alternative that was rejected: the budget could have treated a
+       missing table as "no cap configured" and allowed the upload. That would make the deployment
+       order not matter, at the price of a window in which uploads are silently unmetered, which is
+       the one thing this whole feature exists to prevent. */
+    public const int MinimumSchemaVersion = 45;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately

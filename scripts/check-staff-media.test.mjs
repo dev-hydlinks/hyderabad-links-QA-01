@@ -124,8 +124,13 @@ test("no storage means 503 and no database row", () => {
 });
 
 test("what the file is comes from its bytes, not from the caller", () => {
-  const upload = handlerBody(api, "private static async Task<IResult> Upload", "// ---- ordering");
-  assert.match(upload, /MediaFile\.SniffContentType\(head\.AsSpan\(0, headLength\)\)/);
+  const upload = handlerBody(api, "private static async Task<IResult> Upload", "/// <summary>Why this kind cannot be added");
+
+  /* One call now does size, format and container structure together, and it is handed the stream
+     rather than a 64 KiB head buffer -- a magic number cannot be checked from a head alone, and
+     neither can a JPEG's end marker or an MP4's box lengths. */
+  assert.match(upload, /MediaFile\.Validate\(inspect, kind, file\.Length\)/);
+  assert.match(upload, /inspection\.ContentType!/, "the stored type is the verified one");
   assert.ok(
     !/file\.ContentType/.test(upload),
     "the Content-Type the caller sent must never decide what is stored",
@@ -137,27 +142,45 @@ test("what the file is comes from its bytes, not from the caller", () => {
 });
 
 test("the sniffed type has to match the kind that was asked for", () => {
-  const upload = handlerBody(api, "private static async Task<IResult> Upload", "// ---- ordering");
-  assert.match(upload, /kind == MediaKind\.Video\s*\?\s*contentType == MediaFile\.Mp4/);
-  assert.match(upload, /MediaFile\.ImageTypes\.Contains\(contentType\)/);
-  assert.match(upload, /Status415UnsupportedMediaType/);
+  // Moved into MediaFile.Validate, which both upload routes call, so the rule cannot differ between
+  // the owner's screen and staff's. MediaFileTests covers the matrix against real bytes.
+  const media = read("backend/BusinessDirectory.Api/Media/MediaFile.cs");
+
+  assert.match(media, /kind == MediaKind\.Video\s*\?\s*contentType == Mp4/);
+  assert.match(media, /ImageTypes\.Contains\(contentType\)/);
+  assert.match(media, /Status415UnsupportedMediaType/);
+
+  // And the staff route returns whatever Validate decided, rather than its own wording.
+  const upload = handlerBody(api, "private static async Task<IResult> Upload", "/// <summary>Why this kind cannot be added");
+  assert.match(upload, /return Results\.Problem\(inspection\.Message, statusCode: inspection\.StatusCode\)/);
 });
 
 test("the size limit is the shared one, not a number typed here", () => {
-  const upload = handlerBody(api, "private static async Task<IResult> Upload", "// ---- ordering");
-  assert.match(upload, /MediaFile\.MaxBytesFor\(kind\)/);
-  assert.match(upload, /Status413PayloadTooLarge/);
+  const media = read("backend/BusinessDirectory.Api/Media/MediaFile.cs");
+
+  assert.match(media, /MaxBytesFor\(kind\)/);
+  assert.match(media, /Status413PayloadTooLarge/);
+
+  const upload = handlerBody(api, "private static async Task<IResult> Upload", "/// <summary>Why this kind cannot be added");
   assert.ok(
-    !/8 \* 1024 \* 1024|64 \* 1024 \* 1024/.test(upload),
+    !/512_000|512000|5_242_880|5242880|8 \* 1024 \* 1024|64 \* 1024 \* 1024/.test(upload),
     "a second copy of the limit is a limit that drifts",
   );
 });
 
 test("the plan allowance is enforced on staff too", () => {
-  const upload = handlerBody(api, "private static async Task<IResult> Upload", "// ---- ordering");
-  assert.match(upload, /if \(used >= limit\)/);
-  assert.match(upload, /Status409Conflict/);
-  assert.match(upload, /allowance\.LogoLimit|allowance\.PhotoLimit|allowance\.AwardLimit/);
+  const upload = handlerBody(api, "private static async Task<IResult> Upload", "/// <summary>Why this kind cannot be added");
+
+  /* Checked twice on purpose: once cheaply before anything is reserved or uploaded, and once under
+     a lock on the listing before the row is written. The second is the one that counts -- between
+     the two, another upload can take the last slot. */
+  assert.equal(
+    (upload.match(/AllowanceRefusal\(/g) ?? []).length, 2,
+    "once to fail fast, once under the lock",
+  );
+  assert.match(api, /if \(used < limit\)\s*\n\s*\{\s*\n\s*return null;/);
+  assert.match(api, /Status409Conflict/);
+  assert.match(api, /allowance\.LogoLimit|allowance\.PhotoLimit|allowance\.AwardLimit/);
 });
 
 test("the allowance is counted with the listing locked, inside the transaction", () => {
@@ -179,17 +202,39 @@ test("the allowance comes from the entitlements view, not from the listing's pla
   );
 });
 
-test("the row is reserved first and the bytes are stored before the commit", () => {
-  const upload = handlerBody(api, "private static async Task<IResult> Upload", "// ---- ordering");
-  const insertAt = upload.indexOf("INSERT INTO dbo.listing_media");
+test("the storage budget is reserved before the bytes, and released when they are abandoned", () => {
+  const upload = handlerBody(api, "private static async Task<IResult> Upload", "/// <summary>Why this kind cannot be added");
+
+  const reserveAt = upload.indexOf("MediaBudget.ReserveAsync");
   const saveAt = upload.indexOf("storage.SaveAsync");
-  const commitAt = upload.indexOf("tx.CommitAsync");
-  assert.ok(insertAt > 0 && saveAt > insertAt && commitAt > saveAt,
-    "insert, then store, then commit -- so a gallery never lists a file that is not in storage");
-  assert.match(upload, /await tx\.RollbackAsync\(CancellationToken\.None\)/,
-    "a failed store has to roll the row back");
-  assert.match(upload, /await storage\.DeleteAsync\(storageKey, CancellationToken\.None\)/,
-    "and a failed commit has to take the orphaned bytes with it");
+  const insertAt = upload.indexOf("INSERT INTO dbo.listing_media");
+  const commitAt = upload.indexOf("MediaBudget.CommitAsync");
+
+  assert.ok(
+    reserveAt > 0 && saveAt > reserveAt && insertAt > saveAt && commitAt > insertAt,
+    "reserve, then store, then insert, then commit the reservation in the row's transaction",
+  );
+
+  /* The ordering changed with the budget and it is worth saying why. The old flow inserted the row
+     first and rolled it back if the upload failed, which is impossible once the budget is taken
+     outside the row's transaction -- a lock cannot be held across a network upload without
+     serialising every uploader. The cost is an object with no row if the recording step fails, and
+     that is what Abandon and `media-reconcile` are for. */
+  assert.match(upload, /await Abandon\(db, storage, reservation\.Id, storageKey/);
+  assert.match(upload, /MediaBudget\.ReleaseAsync\(db, reservation\.Id, "storage write failed"\)/);
+
+  // A full bucket is its own answer, not a generic failure.
+  assert.match(upload, /Status507InsufficientStorage/);
+  assert.match(upload, /MediaBudget\.StorageFullMessage/);
+});
+
+test("the budget applies to staff uploads even though the rate limit does not", () => {
+  const upload = handlerBody(api, "private static async Task<IResult> Upload", "/// <summary>Why this kind cannot be added");
+
+  // Staff are not a `users` row, so there is no per-user counter to limit them by. The bucket does
+  // not care who filled it, so the cap still applies.
+  assert.match(upload, /MediaBudget\.ReserveAsync\(\s*\n?\s*db, budget, storageKey, byteSize, kind, id, userId: null, ct\)/);
+  assert.match(upload, /budget\.UploadsDisabled/, "and the kill switch covers staff too");
 });
 
 test("an award needs a heading and nothing else may carry one", () => {
@@ -341,7 +386,25 @@ test("the screen does not offer an upload it cannot complete", () => {
 test("the form posts multipart, because it carries a file", () => {
   assert.match(code(page), /encType="multipart\/form-data"/);
   assert.match(code(page), /type="file"/);
-  assert.match(code(page), /accept="image\/jpeg,image\/png,image\/webp,video\/mp4"/);
+
+  /* The accept list comes from `@/lib/media-limits` now rather than being written out here, so the
+     picker cannot offer a format the API refuses. The literal it used to assert named WebP, which
+     is no longer accepted at all — `scripts/media-limits.test.mjs` is what holds the list itself to
+     the API's. */
+  assert.match(code(page), /accept=\{`\$\{IMAGE_ACCEPT\},\$\{VIDEO_ACCEPT\}`\}/);
+  assert.match(code(page), /from "@\/lib\/media-limits"/);
+});
+
+test("the screen states the strict limits and does not mention a format that is refused", () => {
+  // An owner or staff member told "JPEG, PNG or WebP up to 8 MB" would pick a file and be refused.
+  assert.match(page, /PNG or JPEG/);
+  assert.match(code(page), /describeBytes\(MAX_IMAGE_BYTES\)/);
+  assert.match(code(page), /describeBytes\(MAX_VIDEO_BYTES\)/);
+  assert.ok(!/WebP/i.test(page), "the screen must not offer WebP any more");
+  assert.ok(!/8 MB|64 MB/.test(page), "the old limits must not be quoted anywhere on the screen");
+
+  // Storage can be full even when the file is perfect, and the screen says so.
+  assert.match(page, /storage is full/);
 });
 
 test("the plan's allowance is shown rather than discovered by being refused", () => {

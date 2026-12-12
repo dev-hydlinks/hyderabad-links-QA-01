@@ -11,6 +11,12 @@ import {
   uploadListingMedia,
 } from "@/lib/super-admin-api";
 import { pagesAffectedBy, revalidatePublicPages } from "@/lib/revalidate";
+import {
+  describeFileProblem,
+  sniff,
+  wrongTypeMessage,
+  type MediaKind,
+} from "@/lib/media-limits";
 
 /**
  * Server actions behind the staff media screen.
@@ -65,7 +71,23 @@ export async function uploadMediaAction(listingId: number, formData: FormData): 
   if (!(kind in KINDS)) fail(listingId, "Choose what kind of file this is.");
 
   const file = formData.get("file");
-  if (!(file instanceof File) || file.size === 0) fail(listingId, "Choose a file to upload.");
+  if (!(file instanceof File)) fail(listingId, "Choose a file to upload.");
+
+  /* Size and format, checked here as well as in the API.
+  
+     The API is still the control -- it re-reads the bytes and walks the container, and it is the
+     only side that knows the storage budget. This exists so a staff member who picks a 4 MB photo
+     is told in the browser instead of after the upload, and so the file does not travel twice. */
+  const checkedKind = kind as MediaKind;
+  const problem = describeFileProblem(file, checkedKind);
+  if (problem) fail(listingId, problem);
+
+  // The signature, from the bytes that arrived rather than from the name they arrived under.
+  const sniffed = sniff(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  const wantsVideo = checkedKind === "video";
+  if (sniffed === null || (wantsVideo ? sniffed !== "video/mp4" : sniffed === "video/mp4")) {
+    fail(listingId, wrongTypeMessage(checkedKind));
+  }
 
   const outgoing = new FormData();
   outgoing.set("kind", kind);

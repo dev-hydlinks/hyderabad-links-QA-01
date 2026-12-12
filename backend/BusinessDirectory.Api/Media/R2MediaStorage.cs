@@ -125,5 +125,49 @@ public sealed class R2MediaStorage : IMediaStorage, IDisposable
 
     public string PublicUrl(string storageKey) => $"{publicBaseUrl}/{storageKey}";
 
+    /// <summary>
+    /// Every object in the bucket, a page at a time.
+    ///
+    /// <para>
+    /// This is the only read R2 serves to this application -- browsers fetch files from the public
+    /// domain, never through the S3 endpoint -- and it exists for <c>media-reconcile</c>. Each page
+    /// is one Class A operation, so a bucket of a few thousand objects costs single-digit
+    /// operations to walk: worth knowing, because the point of the exercise is to stay inside a free
+    /// allowance that counts operations as well as bytes.
+    /// </para>
+    /// </summary>
+    public async IAsyncEnumerable<StoredObject> ListAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        string? continuation = null;
+        var pages = 0;
+
+        do
+        {
+            var page = await client.ListObjectsV2Async(
+                new ListObjectsV2Request
+                {
+                    BucketName = bucket,
+                    MaxKeys = 1000,
+                    ContinuationToken = continuation,
+                },
+                cancellationToken);
+
+            foreach (var item in page.S3Objects ?? [])
+            {
+                yield return new StoredObject(
+                    item.Key,
+                    item.Size ?? 0,
+                    item.LastModified ?? DateTimeOffset.MinValue);
+            }
+
+            continuation = page.IsTruncated == true ? page.NextContinuationToken : null;
+            pages++;
+        }
+        while (continuation is not null && pages < 1000);   // a bucket this project filled cannot need more
+
+        logger.LogInformation("Listed the R2 bucket {Bucket} in {Pages} page(s).", bucket, pages);
+    }
+
     public void Dispose() => client.Dispose();
 }

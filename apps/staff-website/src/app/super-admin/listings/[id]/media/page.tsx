@@ -20,6 +20,13 @@ import {
   setMediaHiddenAction,
   uploadMediaAction,
 } from "../media-actions";
+import {
+  IMAGE_ACCEPT,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  VIDEO_ACCEPT,
+  describeBytes,
+} from "@/lib/media-limits";
 
 export const metadata: Metadata = { title: "Photos" };
 export const dynamic = "force-dynamic";
@@ -140,8 +147,11 @@ function AddPanel({ listingId, allowance }: { listingId: number; allowance: Medi
       <div className="card-body">
         <h4 className="card-title mb-1">Add a file</h4>
         <p className="card-title-desc mb-3">
-          JPEG, PNG or WebP up to 8 MB. A video must be MP4, up to 64 MB. What the file actually is
-          is decided from its contents, not from its name.
+          Images must be <strong>PNG or JPEG</strong>, up to {describeBytes(MAX_IMAGE_BYTES)} each. A
+          video must be <strong>MP4</strong>, up to {describeBytes(MAX_VIDEO_BYTES)}. What the file
+          actually is is decided from its contents, not from its name, and the bucket has a total
+          size cap as well — an upload can be refused because storage is full rather than because
+          anything is wrong with the file.
         </p>
 
         {!allowance.uploadsAvailable ? (
@@ -185,7 +195,10 @@ function AddPanel({ listingId, allowance }: { listingId: number; allowance: Medi
                 name="file"
                 type="file"
                 required
-                accept="image/jpeg,image/png,image/webp,video/mp4"
+                /* Both lists, because this one picker takes whichever kind the select above is
+                   set to. The API checks the file against that kind, so a PNG chosen while "Video"
+                   is selected is refused there. */
+                accept={`${IMAGE_ACCEPT},${VIDEO_ACCEPT}`}
                 className="form-control"
               />
             </div>

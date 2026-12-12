@@ -78,10 +78,14 @@ public static class OwnerMediaEndpoints
            covered without anybody remembering. */
         var group = listings.MapGroup("/{id:long}/media").RefuseWritesToPublishedListings();
         group.MapGet("", List);
-        // The form is read from HttpRequest by hand, which also keeps the endpoint clear of minimal-API
-        // antiforgery metadata: this API is authenticated by a bearer token, not by a cookie, so a
-        // cross-site form post cannot carry the caller's credentials in the first place.
-        group.MapPost("", Upload);
+        /* The form is read from HttpRequest by hand, which also keeps the endpoint clear of minimal-API
+           antiforgery metadata: this API is authenticated by a bearer token, not by a cookie, so a
+           cross-site form post cannot carry the caller's credentials in the first place.
+
+           The per-IP upload limit is on top of the per-owner one MediaBudget counts: the cheap
+           refusals happen before a reservation exists, so they leave nothing for a per-owner counter
+           to see. See Program.cs. */
+        group.MapPost("", Upload).RequireRateLimiting(MediaRateLimitPolicy.Upload);
         group.MapPost("/{mediaId:long}/move", Move);
         group.MapDelete("/{mediaId:long}", Delete);
         return group;
@@ -108,12 +112,33 @@ public static class OwnerMediaEndpoints
     }
 
     // ------------------------------------------------------------------ upload
+    /// <summary>
+    /// Adds one file to a listing.
+    ///
+    /// <para>
+    /// Five gates, in this order, and the order is the point: the cheap refusals happen before
+    /// anything is written or sent anywhere.
+    /// </para>
+    ///
+    /// <list type="number">
+    ///   <item><b>What the file is</b> -- <see cref="MediaFile.Validate"/>, from the bytes. Size,
+    ///   format and container structure. Nothing has been reserved or stored yet.</item>
+    ///   <item><b>The plan's allowance</b> -- read without a lock, purely to fail fast. The
+    ///   authoritative check is gate 5.</item>
+    ///   <item><b>The storage budget and the rate limit</b> -- <see cref="MediaBudget.ReserveAsync"/>.
+    ///   From here on there is a reservation to release if anything goes wrong.</item>
+    ///   <item><b>The bytes</b> -- into the bucket, under a key nothing can collide with.</item>
+    ///   <item><b>The row</b> -- allowance re-checked under a lock on the listing, the
+    ///   <c>listing_media</c> row inserted and the reservation committed, all in one transaction.</item>
+    /// </list>
+    /// </summary>
     private static async Task<IResult> Upload(
         long id,
         HttpRequest request,
         ClaimsPrincipal principal,
         SqlDatabase db,
         IMediaStorage storage,
+        MediaStorageSettings budget,
         ILogger<OwnerMediaUpload> logger,
         CancellationToken ct)
     {
@@ -127,6 +152,15 @@ public static class OwnerMediaEndpoints
             // Nothing is written to the database either: a row pointing at bytes that were never
             // stored would show as a permanently broken image.
             return Results.Problem("Uploads are not available right now.", statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        if (budget.UploadsDisabled)
+        {
+            // The kill switch (Media:UploadsDisabled). Separate from "no storage configured" so the
+            // log and the message say which of the two it is.
+            return Results.Problem(
+                "Uploads are paused at the moment. Please try again later.",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
         if (!request.HasFormContentType)
@@ -168,96 +202,77 @@ public static class OwnerMediaEndpoints
         }
 
         var file = form.Files["file"];
-        if (file is null || file.Length == 0)
+        if (file is null)
         {
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["file"] = ["Choose a file."] });
         }
 
-        var maxBytes = MediaFile.MaxBytesFor(kind);
-        if (file.Length > maxBytes)
+        // ---- gate 1: what the file actually is -------------------------------------------------
+        /* The whole of it: the real length from the stream, the format from the bytes, and the
+           container structure walked through. The declared length and the filename are not
+           consulted, so a renamed .svg, a 6 MB photo with Content-Length lying about it, and a MOV
+           called .mp4 are all refused here. */
+        MediaValidation inspection;
+        await using (var inspect = file.OpenReadStream())
         {
-            return Results.Problem(
-                $"That file is {file.Length / (1024 * 1024)} MB. The limit is {maxBytes / (1024 * 1024)} MB.",
-                statusCode: StatusCodes.Status413PayloadTooLarge);
+            inspection = MediaFile.Validate(inspect, kind, file.Length);
         }
 
-        // Enough of the start of the file to identify it and, for an image, read its dimensions.
-        var head = new byte[64 * 1024];
-        int headLength;
-        await using (var peek = file.OpenReadStream())
+        if (!inspection.Ok)
         {
-            headLength = await peek.ReadAtLeastAsync(
-                head, Math.Min(head.Length, (int)file.Length), throwOnEndOfStream: false, ct);
+            return Results.Problem(inspection.Message, statusCode: inspection.StatusCode);
         }
 
-        var contentType = MediaFile.SniffContentType(head.AsSpan(0, headLength));
-        var matchesKind = kind == MediaKind.Video
-            ? contentType == MediaFile.Mp4
-            : MediaFile.ImageTypes.Contains(contentType);
-        if (contentType is null || !matchesKind)
-        {
-            return Results.Problem(
-                kind == MediaKind.Video ? "Videos must be MP4." : "Photos must be JPEG, PNG or WebP.",
-                statusCode: StatusCodes.Status415UnsupportedMediaType);
-        }
-
-        var size = kind == MediaKind.Video ? null : MediaFile.ReadImageSize(head.AsSpan(0, headLength), contentType);
+        var contentType = inspection.ContentType!;
+        var byteSize = file.Length;
         var storageKey = MediaFile.NewStorageKey(id, kind, contentType);
 
-        await using var conn = await db.OpenConnectionAsync(ct);
-        // The whole check-and-insert runs in one transaction, and the listing row is locked first, so
-        // the count a concurrent upload sees already includes this one.
-        await using var tx = await conn.BeginSqlTransactionAsync(ct);
-
-        var allowance = await ReadAllowance(conn, tx, userId, id, uploadsAvailable: true, ct);
-        if (allowance is null)
+        // ---- gate 2: the allowance, read cheaply so a full gallery costs nothing ----------------
+        await using (var conn = await db.OpenConnectionAsync(ct))
         {
-            return Results.NotFound();
-        }
-
-        var (limit, used) = kind switch
-        {
-            MediaKind.Logo => (allowance.LogoLimit, allowance.LogosUsed),
-            MediaKind.Photo => (allowance.PhotoLimit, allowance.PhotosUsed),
-            MediaKind.Award => (allowance.AwardLimit, allowance.AwardsUsed),
-            _ => (allowance.VideoLimit, allowance.VideosUsed),
-        };
-        if (used >= limit)
-        {
-            var what = kind.ToString().ToLowerInvariant();
-            return Results.Problem(
-                limit == 0
-                    ? $"The {allowance.PlanName} plan does not include {what}s."
-                    : $"The {allowance.PlanName} plan allows {limit} {what}{(limit == 1 ? "" : "s")}. Remove one first.",
-                statusCode: StatusCodes.Status409Conflict);
-        }
-
-        long mediaId;
-        await using (var insert = new SqlCommand(
-            @"INSERT INTO dbo.listing_media (listing_id, kind, storage_key, content_type, byte_size, width, height, sort_order, label, created_by_user_id)
-              OUTPUT inserted.id
-              VALUES (@listing, @kind, @key, @type, @size, @width, @height,
-                      COALESCE((SELECT max(sort_order) + 1 FROM dbo.listing_media WHERE listing_id = @listing AND kind = @kind), 0),
-                      @label, @user)", conn, tx))
-        {
-            insert.Parameters.AddWithValue("listing", id);
-            insert.Parameters.AddWithValue("kind", kind.ToString().ToLowerInvariant());
-            insert.Parameters.AddWithValue("key", storageKey);
-            insert.Parameters.AddWithValue("type", contentType);
-            insert.Parameters.AddWithValue("size", file.Length);
-            insert.Parameters.AddWithValue("width", (object?)size?.Width ?? DBNull.Value);
-            insert.Parameters.AddWithValue("height", (object?)size?.Height ?? DBNull.Value);
-            insert.Parameters.Add(new SqlParameter("label", SqlDbType.NVarChar, MaxLabelLength)
+            var preflight = await ReadAllowance(conn, null, userId, id, uploadsAvailable: true, ct);
+            if (preflight is null)
             {
-                Value = label.Length == 0 ? DBNull.Value : label,
-            });
-            insert.Parameters.AddWithValue("user", userId);
-            mediaId = (long)(await insert.ExecuteScalarAsync(ct))!;
+                return Results.NotFound();
+            }
+
+            if (AllowanceRefusal(preflight, kind) is { } refusal)
+            {
+                return refusal;
+            }
         }
 
-        // The bytes are stored only after the row is reserved, and the row is committed only once the
-        // bytes are safely there. A failure in between rolls the row back, so the gallery never lists
-        // a file that is not in storage.
+        // ---- gate 3: the storage budget and the rate limit --------------------------------------
+        var reservation = await MediaBudget.ReserveAsync(
+            db, budget, storageKey, byteSize, kind, id, userId, ct);
+
+        switch (reservation.Outcome)
+        {
+            case MediaBudget.Outcome.StorageFull:
+                logger.LogWarning(
+                    "Upload refused: the media storage cap would be exceeded. Used {Used} of {Cap} bytes.",
+                    reservation.UsedBytes, reservation.CapBytes);
+                return Results.Problem(
+                    MediaBudget.StorageFullMessage,
+                    statusCode: StatusCodes.Status507InsufficientStorage);
+
+            case MediaBudget.Outcome.RateLimited:
+                return Results.Problem(
+                    "That is a lot of uploads in a short time. Please wait a moment and try again.",
+                    statusCode: StatusCodes.Status429TooManyRequests);
+
+            case MediaBudget.Outcome.Disabled:
+                return Results.Problem(
+                    "Uploads are paused at the moment. Please try again later.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        // ---- gate 4: the bytes ------------------------------------------------------------------
+        /* The reservation is held from here, so every exit below releases it. The bucket is written
+           before the row exists, which is the opposite of the old order -- it has to be, because the
+           budget is taken outside the row's transaction now. The cost is an object with no row if
+           the next step fails, and that is cleaned up both immediately (below) and by
+           `media-reconcile`, which is why an orphan is a tidiness problem and not a correctness one. */
         try
         {
             await using var content = file.OpenReadStream();
@@ -266,25 +281,145 @@ public static class OwnerMediaEndpoints
         catch (Exception ex)
         {
             logger.LogError(ex, "Upload to media storage failed for listing {ListingId}.", id);
-            await tx.RollbackAsync(CancellationToken.None);
+            await MediaBudget.ReleaseAsync(db, reservation.Id, "storage write failed");
             return Results.Problem("The file could not be stored. Please try again.", statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        // ---- gate 5: the row, the allowance under a lock, and the committed bytes ---------------
+        try
+        {
+            await using var conn = await db.OpenConnectionAsync(ct);
+            await using var tx = await conn.BeginSqlTransactionAsync(ct);
+
+            // Re-read under a lock on the listing row: between gate 2 and here, another upload may
+            // have taken the last slot. This is the check that counts.
+            var allowance = await ReadAllowance(conn, tx, userId, id, uploadsAvailable: true, ct);
+            if (allowance is null)
+            {
+                await Abandon(db, storage, reservation.Id, storageKey, "listing not found at commit");
+                return Results.NotFound();
+            }
+
+            if (AllowanceRefusal(allowance, kind) is { } refusal)
+            {
+                await Abandon(db, storage, reservation.Id, storageKey, "allowance full at commit");
+                return refusal;
+            }
+
+            long mediaId;
+            await using (var insert = new SqlCommand(
+                @"INSERT INTO dbo.listing_media (listing_id, kind, storage_key, content_type, byte_size, width, height, sort_order, label, created_by_user_id)
+                  OUTPUT inserted.id
+                  VALUES (@listing, @kind, @key, @type, @size, @width, @height,
+                          COALESCE((SELECT max(sort_order) + 1 FROM dbo.listing_media WHERE listing_id = @listing AND kind = @kind), 0),
+                          @label, @user)", conn, tx))
+            {
+                insert.Parameters.AddWithValue("listing", id);
+                insert.Parameters.AddWithValue("kind", kind.ToString().ToLowerInvariant());
+                insert.Parameters.AddWithValue("key", storageKey);
+                insert.Parameters.AddWithValue("type", contentType);
+                insert.Parameters.AddWithValue("size", byteSize);
+                insert.Parameters.AddWithValue("width", (object?)inspection.Size?.Width ?? DBNull.Value);
+                insert.Parameters.AddWithValue("height", (object?)inspection.Size?.Height ?? DBNull.Value);
+                insert.Parameters.Add(new SqlParameter("label", SqlDbType.NVarChar, MaxLabelLength)
+                {
+                    Value = label.Length == 0 ? DBNull.Value : label,
+                });
+                insert.Parameters.AddWithValue("user", userId);
+                mediaId = (long)(await insert.ExecuteScalarAsync(ct))!;
+            }
+
+            /* The reservation becomes committed bytes in the same transaction as the row, so the
+               ledger and the gallery commit or roll back together. False means the reservation had
+               already expired and been swept -- the budget it was holding is gone, so the upload
+               cannot be allowed to stand on it. */
+            if (!await MediaBudget.CommitAsync(conn, tx, reservation.Id, ct))
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                await Abandon(db, storage, reservation.Id, storageKey, "reservation expired before commit");
+                logger.LogWarning("Upload abandoned: reservation {Reservation} expired mid-upload.", reservation.Id);
+                return Results.Problem(
+                    "That upload took too long and was not saved. Please try again.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            await tx.CommitAsync(ct);
+
+            return Results.Created($"/api/v1/me/listings/{id}/media/{mediaId}", new MediaItemDto(
+                mediaId, kind.ToString().ToLowerInvariant(), storage.PublicUrl(storageKey), contentType,
+                byteSize, inspection.Size?.Width, inspection.Size?.Height, 0, false, DateTimeOffset.UtcNow,
+                label.Length == 0 ? null : label));
+        }
+        catch (Exception ex)
+        {
+            // The bytes are in the bucket and no row will ever reference them, so both the object and
+            // the reservation go. Logged rather than swallowed: it is the path that leaves an orphan
+            // if the delete also fails.
+            logger.LogError(ex, "Recording the uploaded file failed for listing {ListingId}.", id);
+            await Abandon(db, storage, reservation.Id, storageKey, "recording the row failed");
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Why this kind cannot be added under the listing's plan, or null when it can.
+    /// </summary>
+    /// <remarks>
+    /// One method because the check runs twice -- once cheaply before anything is reserved, once
+    /// under a lock before the row is written -- and two copies of the wording would drift.
+    /// </remarks>
+    private static IResult? AllowanceRefusal(MediaAllowanceDto allowance, MediaKind kind)
+    {
+        var (limit, used) = kind switch
+        {
+            MediaKind.Logo => (allowance.LogoLimit, allowance.LogosUsed),
+            MediaKind.Photo => (allowance.PhotoLimit, allowance.PhotosUsed),
+            MediaKind.Award => (allowance.AwardLimit, allowance.AwardsUsed),
+            _ => (allowance.VideoLimit, allowance.VideosUsed),
+        };
+
+        if (used < limit)
+        {
+            return null;
+        }
+
+        var what = kind.ToString().ToLowerInvariant();
+        return Results.Problem(
+            limit == 0
+                ? $"The {allowance.PlanName} plan does not include {what}s."
+                : $"The {allowance.PlanName} plan allows {limit} {what}{(limit == 1 ? "" : "s")}. Remove one first.",
+            statusCode: StatusCodes.Status409Conflict);
+    }
+
+    /// <summary>
+    /// Undoes an upload that was stored but could not be recorded: the reservation goes back and the
+    /// object is removed.
+    /// </summary>
+    /// <remarks>
+    /// Neither step may throw -- this runs on failure paths, where the original error is the one
+    /// worth reporting. A delete that fails leaves an orphaned object, which `media-reconcile`
+    /// finds; a reservation that fails to release expires on its own.
+    /// </remarks>
+    private static async Task Abandon(
+        SqlDatabase db, IMediaStorage storage, long reservationId, string storageKey, string reason)
+    {
+        try
+        {
+            await storage.DeleteAsync(storageKey, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Left for media-reconcile to report as an orphan.
         }
 
         try
         {
-            await tx.CommitAsync(ct);
+            await MediaBudget.ReleaseAsync(db, reservationId, reason);
         }
         catch (Exception)
         {
-            // The bytes are stored but the row is gone, so nothing would ever reference them again.
-            await storage.DeleteAsync(storageKey, CancellationToken.None);
-            throw;
+            // Expires by itself; see MediaStorageSettings.ReservationMinutes.
         }
-
-        return Results.Created($"/api/v1/me/listings/{id}/media/{mediaId}", new MediaItemDto(
-            mediaId, kind.ToString().ToLowerInvariant(), storage.PublicUrl(storageKey), contentType,
-            file.Length, size?.Width, size?.Height, 0, false, DateTimeOffset.UtcNow,
-            label.Length == 0 ? null : label));
     }
 
     // ------------------------------------------------------------------ reorder
@@ -404,23 +539,32 @@ public static class OwnerMediaEndpoints
         }
 
         // The join is the authorisation: a media id belonging to someone else's listing deletes nothing.
-        await using var command = db.CreateCommand(
+        string? storageKey;
+        long byteSize;
+        await using (var command = db.CreateCommand(
             /* DELETE ... USING becomes "DELETE <alias> FROM ... JOIN ...", and the row being
-               removed is "deleted", not "inserted" -- an OUTPUT on a DELETE has no inserted row. */
+               removed is "deleted", not "inserted" -- an OUTPUT on a DELETE has no inserted row.
+
+               byte_size comes out with the key because the storage ledger has to be told how much
+               room was freed, and after this statement the row is gone. */
             @"DELETE m
-              OUTPUT deleted.storage_key
+              OUTPUT deleted.storage_key, deleted.byte_size
               FROM dbo.listing_media m
               JOIN dbo.listings li ON li.id = m.listing_id
               JOIN dbo.business_members bm ON bm.business_id = li.business_id AND bm.user_id = @user
-              WHERE m.id = @media AND m.listing_id = @listing");
-        command.Parameters.AddWithValue("user", userId);
-        command.Parameters.AddWithValue("media", mediaId);
-        command.Parameters.AddWithValue("listing", id);
-
-        var storageKey = (string?)await command.ExecuteScalarAsync(ct);
-        if (storageKey is null)
+              WHERE m.id = @media AND m.listing_id = @listing"))
         {
-            return Results.NotFound();
+            command.Parameters.AddWithValue("user", userId);
+            command.Parameters.AddWithValue("media", mediaId);
+            command.Parameters.AddWithValue("listing", id);
+
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+            {
+                return Results.NotFound();
+            }
+            storageKey = reader.GetString(0);
+            byteSize = reader.GetInt64(1);
         }
 
         /* The bytes go only when no row points at them any more (S0034).
@@ -436,6 +580,14 @@ public static class OwnerMediaEndpoints
         if (storage.IsConfigured && !await StillReferenced(db, storageKey, ct))
         {
             await storage.DeleteAsync(storageKey, ct);
+
+            /* The ledger gives the room back only when the object itself has gone. A staged copy
+               still pointing at the key means the bytes are still in the bucket and still counted,
+               which is the whole reason this sits inside the same condition as the delete.
+
+               Accounting, not a refund: R2 bills storage by the GB-hour, so these bytes have
+               already cost whatever they cost this month. What this restores is headroom. */
+            await MediaBudget.RecordDeletionAsync(db, byteSize, ct);
         }
         return Results.NoContent();
     }

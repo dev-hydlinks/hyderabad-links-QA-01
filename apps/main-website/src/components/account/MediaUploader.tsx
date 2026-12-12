@@ -1,16 +1,20 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { uploadMediaAction } from "@/app/account/listings/[id]/photos/actions";
 import { emptyMediaFormState, type MediaFormState } from "@/app/account/listings/[id]/photos/form-state";
-
-type Kind = "logo" | "photo" | "video" | "award";
+import { describeFileProblem, sniffError, type MediaKind } from "@/lib/media-limits";
 
 /**
  * One file picker and its upload button.
  *
- * `accept` only steers the file chooser. What the file really is gets decided by the API from the
- * file's own first bytes, so a renamed file is refused there however the picker was filled in.
+ * `accept` steers the file chooser, and the checks in `onChange` tell the owner about a file that
+ * cannot work before they wait for it to upload: too big, the wrong format, or a file whose first
+ * bytes are not what its name claims.
+ *
+ * **None of that is the control.** It all runs in the browser and can be skipped. The API decides,
+ * from the file's own bytes and its own structure, and a file this component waved through is still
+ * refused there. What this buys is an owner who finds out in a second rather than in a minute.
  */
 export function MediaUploader({
   listingId,
@@ -27,7 +31,7 @@ export function MediaUploader({
   headingPlaceholder,
 }: {
   listingId: number;
-  kind: Kind;
+  kind: MediaKind;
   label: string;
   accept: string;
   maxLabel: string;
@@ -38,6 +42,32 @@ export function MediaUploader({
     uploadMediaAction.bind(null, listingId, kind),
     emptyMediaFormState,
   );
+
+  /* The browser's own verdict on the chosen file, kept apart from the server's so that picking a
+     new file clears it without erasing the last upload's result. */
+  const [localProblem, setLocalProblem] = useState<string | null>(null);
+
+  async function inspect(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) {
+      setLocalProblem(null);
+      return;
+    }
+
+    // Size, extension and declared type first: they are free.
+    const problem = describeFileProblem(file, kind);
+    if (problem) {
+      setLocalProblem(problem);
+      return;
+    }
+
+    // Then the first twelve bytes, which is what catches a renamed file.
+    setLocalProblem(await sniffError(file, kind));
+  }
+
+  // A file the browser has already refused must not be submitted: the upload would cost an API
+  // round trip and a storage reservation to be told the same thing.
+  const blocked = localProblem !== null;
 
   return (
     <form action={formAction} className="mt-4 rounded-xl border border-line bg-surface p-4">
@@ -52,6 +82,7 @@ export function MediaUploader({
         type="file"
         accept={accept}
         required
+        onChange={inspect}
         className="mt-2 block w-full cursor-pointer rounded-lg border border-line bg-white px-3 py-2 text-sm file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-brand-50 file:px-4 file:py-1.5 file:text-sm file:font-bold file:text-brand-700"
       />
       <p className="mt-1.5 text-xs text-muted">{maxLabel}</p>
@@ -75,7 +106,16 @@ export function MediaUploader({
         </>
       ) : null}
 
-      {state.message ? (
+      {/* The browser's objection takes precedence: it is about the file now in the picker, while
+          state.message is about the last one that was sent. */}
+      {localProblem ? (
+        <p
+          role="alert"
+          className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800"
+        >
+          {localProblem}
+        </p>
+      ) : state.message ? (
         <p
           role={state.success ? "status" : "alert"}
           className={
@@ -90,7 +130,7 @@ export function MediaUploader({
 
       <button
         type="submit"
-        disabled={pending}
+        disabled={pending || blocked}
         className="mt-3 cursor-pointer rounded-full bg-brand-700 px-5 py-2.5 text-sm font-extrabold text-white hover:bg-brand-800 disabled:cursor-default disabled:opacity-60"
       >
         {pending ? "Uploading..." : "Upload"}
