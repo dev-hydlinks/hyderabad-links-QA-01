@@ -1,6 +1,23 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-08 — **enquiries now follow verification**: section 26. The enquiry channel is
+**Updated:** 2026-12-12 — the **QA improvement release**: section 28. Ten commits, four of them this
+session, covering the Verified plan's allowance table, the listing editor, selectable Popular
+Category icons (`S0042`), custom admin roles with revocations that survive a re-seed (`S0043`), the
+owner Services section (`S0044`), listing management on the admin surface behind a new
+`listings.edit.moderated` permission, staff editing of a listing's opening hours and offerings, and
+the removal of the last dead navigation mechanism. **`S0042`, `S0043` and `S0044` are applied to
+`hyderab3_qa2_hl_db`**; `SchemaContract.MinimumSchemaVersion` is 44. All **37** database checks pass
+against it, and `npm run verify` is exit 0 — 653 script tests, 80 web tests, 1,196 unit tests, 380
+integration tests, two production builds, 0 warnings. Every commit is **pushed to
+`origin checkpoint/db-target-guard-enforcement`**; four GitHub Actions runs deployed the QA API
+(`48921654851`, `48923289228`, `48926270259`, `48946776268`, `48947747062`) and every one succeeded,
+and both QA Vercel projects redeployed Ready from the same pushes. The deployed API was probed after
+each container recycle. **Not tested, and stated as such: the Cashfree sandbox payment lifecycle**
+(`Payments:Provider` is empty in QA and sandbox credentials need approval), and **page-level
+browsing of either QA site**, which needs a signed-in browser because Vercel Deployment Protection
+answers an unauthenticated fetch with a redirect to its own sign-in. No real email, SMS, enquiry or
+payment was sent, no Playwright was used, and no customer row was deleted or rewritten.
+Previously 2026-12-08 — **enquiries now follow verification**: section 26. The enquiry channel is
 a verified listing's. The public contact form is hidden on an unverified listing, the owner's
 dashboard shows it locked per listing and account-wide, and the API refuses a post to an unverified
 listing with 403 — so a direct request cannot get round either. One source of truth,
@@ -2760,3 +2777,142 @@ both typechecks, both production builds, 0 .NET warnings, 1,562 .NET tests, 0 fa
 **Not yet deployed.** Commit **`71501ca`**, local only. It changes `backend/**`, so pushing it to
 `checkpoint/db-target-guard-enforcement` *is* a deployment to `hyderabad-links-qa-api-01` — that
 needs the owner's approval, and until it is given `/account/listings/303/edit` stays 404 on QA.
+
+## 28. The QA improvement release — 2026-12-12
+
+Commissioned as one piece of work: finish the Verified plan, fix the owner dashboard and listing
+editor, make the listing presentation honest, give the admin panel real listing management, give the
+super admin the rest of a listing, make roles and permissions editable and make a revocation stick,
+build the owner Services section, clean up the staff interface, test it, migrate QA, push and deploy.
+
+What follows is what was done, what was verified and against what, and what was **not** verified.
+The distinction matters more than the list: a build is not a test, and a test against a local
+database is not a deployed system.
+
+### 28a. The commits, oldest first
+
+| Commit | What it is |
+| --- | --- |
+| `97f60b8` | The Verified plan finished, and four fixes around the listing editor |
+| `de96fd5` | Edit opens the editor, and a day of the week has a switch |
+| `a9388cc` | A business can move, and can say what it is when the list has no word for it |
+| `3e25171` | Plan feature rows point at the editor, and what the plan claims is pinned by a test |
+| `c837513` | Staff choose the icon on a popular category (`S0042`) |
+| `9fa5021` | Custom admin roles, and a revocation that stays revoked (`S0043`) |
+| `b27bbde` | The owner Services section (`S0044`) |
+| `89e68c5` | An admin can search the queue and correct a live listing |
+| `505f2cb` | Staff can edit a listing's opening hours and its offerings |
+| `673554c` | The dead Coming Soon navigation mechanism removed |
+
+### 28b. Migrations
+
+Three, all applied to `hyderab3_qa2_hl_db` on the approved QA server, each one checked by
+`npm run db:check` afterwards. The journal held 43 scripts before this work and holds 46 now.
+
+* **`S0042`** adds `categories.icon_key` with a CHECK on its shape, and backfills 17 slugs. No
+  `DROP` of any kind, so the migration checker classifies it additive without a
+  `-- approved-destructive` marker it would not deserve.
+* **`S0043`** adds `dbo.role_permission_revocations`, the tombstone table that makes a manual
+  revocation survive `R003` re-running on every migrate. This was the defect worth fixing: the
+  alternative, seeding only new roles, would have reintroduced the S0021/S0023/S0025 failure where a
+  new permission never reaches an existing role.
+* **`S0044`** adds `dbo.service_requests` and widens two CHECKs on `dbo.notifications`.
+
+`SchemaContract.MinimumSchemaVersion` is **44**, and none of the three is in `ToleratedAbove`: each
+is read by ordinary queries or by a reference seed that runs on every migrate, so there is no
+deployment in which one may be absent. `S0044` was applied **before** the build that needs it was
+deployed, not after.
+
+### 28c. Two defects the smoke check found that the build was happy with
+
+Both in `S0044`, both caught by writing `database/sqlserver/checks/service_requests_smoke.sql`
+before trusting the migration, and both of a kind no typecheck or unit test can see.
+
+1. **The notification's `subject_type` was `service_request`, which the CHECK added by `S0039`
+   refuses.** That row is written inside the same transaction as the request itself, so this would
+   not have lost an email — it would have lost **every service request**, at the moment of saving.
+   `S0044` now widens `notifications_subject_type_check` as well as the kind CHECK, asserts both,
+   and `check-owner-services.test.mjs` pins the pair: whatever subject the C# passes to
+   `RecordPendingEmailAsync` has to be a subject the migration admits.
+2. **The listing reference was `NO ACTION`.** An owner's delete path is a real
+   `DELETE FROM dbo.listings`, so a blocking reference would have turned their own Delete button
+   into a 500 the moment one request existed — and `owner_listing_delete.sql` asserts in so many
+   words that nothing references `dbo.listings` with `NO ACTION`. It is `ON DELETE SET NULL`: the
+   record of what somebody asked for outlives the listing it was about, and `user_id` still says who
+   asked. Not `CASCADE`, which would destroy the record.
+
+### 28d. The admin surface boundary, and why it was not simply widened
+
+The brief asked for listing management on the admin panel and said not to move `listings.create` and
+`listings.edit` onto the admin surface if that breaks the security boundary. It would have: those
+codes are on `AdminPermissions.SuperAdminOnly`, and `AdminAccess.Authorize` refuses them on
+`/api/v1/admin` whatever the account holds.
+
+So there is a new, narrower, admin-surface permission, **`listings.edit.moderated`**, behind
+`PUT /api/v1/admin/listings/{id}`. It corrects the facts of a listing that is already published —
+description, address, pincode, phone, WhatsApp, website, primary category, map point — and the
+boundary is in what the request record can carry:
+
+* **no name.** A staff rename moves the public URL and leaves a permanent redirect behind it
+  (D62, D65). That is identity, not a correction.
+* **no `managed_by`**, which is part of what the Verified plan sells.
+* **no status, locality or featured flag.** Approve, reject, suspend and reinstate have their own
+  routes and send their own notifications.
+
+Those fields are absent from the record rather than ignored if sent, because a field an endpoint
+silently drops is a field somebody will build a form for. The name, area and contact name are read
+from the stored row and written back unchanged, so `ListingWriter.UpdateListing` stays the only
+statement that writes a listing. The row is locked, an archived listing is refused, a staged copy is
+unreachable, and every correction writes an audit row naming the fields that changed — in the same
+transaction as the change.
+
+`v0003_smoke.sql` asserts the `admin` role holds `listings.edit.moderated` and does **not** hold
+`listings.edit`, by exact match and never by `LIKE`: one code is a prefix of the other, and a prefix
+match would read a correct database as a leak.
+
+### 28e. What was verified, and how
+
+* `npm run verify` — exit 0. 653 script tests, 80 web tests, 1,196 unit tests, 380 integration
+  tests, the migration check, two production builds, 0 warnings.
+* `npm run db:check` — **all 37 checks pass** against `198.38.93.235,1433/hyderab3_qa2_hl_db`,
+  including `media`, `media_visibility` and `listing_overview`, the three the brief names. Two of
+  them are new or extended by this work: `service_requests_smoke` (23 assertions) and
+  `admin_moderation_smoke` (20, up from 13).
+* Five GitHub Actions runs of *Deploy HyderabadLinks QA API to Azure*, all **success**:
+  `48921654851`, `48923289228`, `48926270259`, `48946776268`, `48947747062`.
+* `vercel whoami` is `devhydlinks-7658`, the only team is `hyderabad-links`, and both
+  `hyderabad-links-qa-01-main-website` and `hyderabad-links-qa-01-staff-website` reported **Ready**
+  from the git-linked branch. No `vercel deploy` was run and none was needed. The last push, which
+  touched only the staff app, produced a **Canceled** main-website build, and `vercel inspect` gives
+  the reason: *"the deployment was canceled because the commit didn't affect this project"*. The main
+  site's live production deployment is therefore the Ready one from `505f2cb`, which is correct and
+  not a failure — recorded here because a Canceled row in `vercel ls` looks like one.
+* The deployed API was probed after each recycle. `/health/live` and `/health/ready` answer 200;
+  `/api/v1/public/homepage` returns the eight popular categories each carrying its backfilled
+  `iconKey`; and each new route answers **401** to an anonymous caller — which is the correct
+  evidence that it exists and is closed. `/api/v1/me/services`,
+  `/api/v1/admin/service-requests`, `/api/v1/admin/listings` (with `?q=`),
+  `PUT /api/v1/admin/listings/{id}`, `/api/v1/super-admin/listings/{id}/hours` and
+  `.../attributes` were each confirmed this way.
+
+**A stale answer after a deploy is not a failed deploy.** The App Service container takes two to
+three minutes to recycle, during which the previous build still answers — a new route reads as 404
+or 405 in that window. Every probe above was repeated until the recycle completed, and that is why.
+
+### 28f. What was not verified, stated plainly
+
+* **The Cashfree sandbox payment lifecycle is not tested.** `Payments:Provider` is empty in QA, and
+  setting sandbox credentials needs approval. The plan and payment surfaces were made consistent and
+  honest, and `check-plan-presentation.test.mjs` pins that the amount sent to Cashfree comes from
+  `dbo.plans` and that a mismatch is refused — but no order was created and no payment was made.
+* **No page of either QA website was browsed.** Vercel Deployment Protection answers an
+  unauthenticated fetch with a 302 to `vercel.com/sso-api`, so page-level verification needs a
+  signed-in browser. The deployments are Ready and the builds are the ones that passed `verify`;
+  what nobody has done is click through them.
+* **No notification left the machine.** `Email:Provider` is `console` in QA. The service-request
+  emails were exercised as recorded rows in `dbo.notifications`, inside a transaction that was
+  rolled back.
+* **The owner Services catalogue describes five things we can be asked about, not five products.**
+  Advertisements, Promote, Website builder, Video shoot and Video editing each record a request and
+  a reply; `check-owner-services.test.mjs` asserts that nothing on those screens claims to take
+  money and that a service which is not open to requests offers no form at all.
