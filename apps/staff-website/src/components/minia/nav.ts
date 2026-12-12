@@ -149,9 +149,12 @@ export const ADMIN_NAV: MiniaNavItem[] = [
 /**
  * The Super Admin sidebar: the Admin menu, plus what only a platform owner can do.
  *
- * Every Admin row is here and reachable, because a super sign-in now keeps the admin session as
- * well (see `app/login/actions.ts`). Before that, the rows served from /admin had to be drawn inert
- * with an "Admin" badge, which read as a restriction on the most privileged account in the system.
+ * Every row points at /super-admin. The sections it shares with the admin menu -- reviews, reports,
+ * listing changes, categories, locations, requests, service requests, SEO, search, blog and the two
+ * homepage panels -- are the same screens, mounted a second time under /super-admin and wrapped in
+ * SuperAdminChrome (see `lib/staff-surface.ts`). They used to be linked at /admin: the page loaded,
+ * because a super sign-in keeps the admin session too, but it arrived in the admin shell, and the
+ * SUPER ADMIN badge and the super sidebar vanished for the rest of the visit.
  *
  * The original pointed a dozen rows at `/Super/UnderConstruction`. Those are gone rather than
  * greyed: a menu that lists what does not exist costs more to read than it gains in shape. What
@@ -173,20 +176,20 @@ export const SUPER_ADMIN_NAV: MiniaNavItem[] = [
     label: "Reviews & Reports",
     icon: "fas fa-comments",
     children: [
-      { label: "Reviews", href: "/admin/reviews", permission: PERM.listingsReview },
-      { label: "Reports", href: "/admin/reports", permission: PERM.reportsHandle },
-      { label: "Listing Changes", href: "/admin/listing-changes", permission: PERM.listingsReview },
+      { label: "Reviews", href: "/super-admin/reviews", permission: PERM.listingsReview },
+      { label: "Reports", href: "/super-admin/reports", permission: PERM.reportsHandle },
+      { label: "Listing Changes", href: "/super-admin/listing-changes", permission: PERM.listingsReview },
     ],
   },
   {
     label: "Website Management",
     icon: "fas fa-globe",
     children: [
-      { label: "Categories & Subcategories", href: "/admin/categories", permission: PERM.taxonomyManage },
-      { label: "Areas / Locations", href: "/admin/locations", permission: PERM.taxonomyManage },
+      { label: "Categories & Subcategories", href: "/super-admin/categories", permission: PERM.taxonomyManage },
+      { label: "Areas / Locations", href: "/super-admin/locations", permission: PERM.taxonomyManage },
       /* Owners asking for an area or a category we do not have. Same permission as the two rows
          above, because approving one creates exactly what they create (S0032). */
-      { label: "Requests", href: "/admin/suggestions", permission: PERM.taxonomyManage },
+      { label: "Requests", href: "/super-admin/suggestions", permission: PERM.taxonomyManage },
       { label: "Listing Groups", href: "/super-admin/featured", permission: PERM.listingsFeature },
       // Counts per category and per subcategory, each drilling in to the listings filed under it.
       { label: "Listings by Category", href: "/super-admin/listings/by-category", permission: PERM.listingsEdit },
@@ -195,19 +198,19 @@ export const SUPER_ADMIN_NAV: MiniaNavItem[] = [
   },
   {
     label: "Service Requests",
-    href: "/admin/services",
+    href: "/super-admin/services",
     icon: "fas fa-bullhorn",
     permission: PERM.servicesManage,
   },
-  { label: "SEO Management", href: "/admin/seo", icon: "fas fa-chart-line", permission: PERM.seoManage },
-  { label: "Search Management", href: "/admin/search", icon: "fas fa-search", permission: PERM.taxonomyManage },
+  { label: "SEO Management", href: "/super-admin/seo", icon: "fas fa-chart-line", permission: PERM.seoManage },
+  { label: "Search Management", href: "/super-admin/search", icon: "fas fa-search", permission: PERM.taxonomyManage },
   {
     label: "Content Management",
     icon: "fas fa-blog",
     children: [
-      { label: "Blog", href: "/admin/blog", permission: PERM.blogManage },
-      { label: "Homepage strip", href: "/admin/homepage/scrolling-text", permission: PERM.homepageManage },
-      { label: "Popular categories", href: "/admin/homepage/popular-categories", permission: PERM.homepageManage },
+      { label: "Blog", href: "/super-admin/blog", permission: PERM.blogManage },
+      { label: "Homepage strip", href: "/super-admin/homepage/scrolling-text", permission: PERM.homepageManage },
+      { label: "Popular categories", href: "/super-admin/homepage/popular-categories", permission: PERM.homepageManage },
     ],
   },
   { label: "Business Accounts", href: "/super-admin/accounts", icon: "fas fa-award", permission: PERM.usersView },
@@ -260,10 +263,13 @@ export function visibleNav(
      segment is exact either way. */
   const onThisSurface = (href: string) => href === prefix || href.startsWith(`${prefix}/`);
 
-  /* A super-admin sign-in keeps the admin session as well, so a row pointing at /admin is
-     reachable from the super surface and must not be marked. The reverse still is: an admin session
-     holds no super cookie, and following such a row would bounce them to the other sign-in. */
-  const reachable = (href: string) => onThisSurface(href) || surface === "super";
+  /* No escape hatch, in either direction. A super-admin sign-in does keep the admin session, so a
+     row pointing at /admin would *load* from the super surface -- but it would load inside
+     AdminChrome, swapping the SUPER ADMIN badge and the super sidebar for the admin ones, which is
+     how "I was moved to the Admin panel" was reported. Every section the super menu offers is now
+     mounted under /super-admin as well, so a cross-surface row is a mistake rather than a
+     compromise, and this marks it inert instead of letting it change surfaces. */
+  const reachable = (href: string) => onThisSurface(href);
 
   const mark = (item: MiniaNavItem): MiniaNavItem =>
     item.href && !reachable(item.href) ? { ...item, otherSurface: other } : item;

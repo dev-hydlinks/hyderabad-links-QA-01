@@ -1,0 +1,37 @@
+/**
+ * Which staff surface a shared screen is being rendered on.
+ *
+ * Several management screens — reviews, reports, listing changes, categories, areas, requests,
+ * services, SEO, search, the blog and the homepage strips — are needed by both a moderator and the
+ * platform owner. They are served by `/api/v1/admin/...`, so they began life only under `/admin`,
+ * and `SUPER_ADMIN_NAV` linked straight across to them. Following one of those rows rendered
+ * `AdminChrome`: the sidebar changed, the badge read ADMIN, and the platform owner was left looking
+ * at a different application than the one they clicked from.
+ *
+ * The screens are now mounted on both surfaces and rendered once. Each route passes its own
+ * surface, and every link, filter tab, pagination target and post-action redirect inside the screen
+ * is built from `basePath` rather than written as `/admin/...`. A screen cannot therefore send
+ * somebody to the other surface by accident; doing it with a prop rather than by sniffing the
+ * request is what makes that checkable, and a test asserts no `/admin/` literal is left behind.
+ *
+ * <b>This grants nothing.</b> Both mounts call the same `/api/v1/admin/...` endpoints with the same
+ * admin token — a super-admin sign-in keeps the admin session as well (see login/actions.ts
+ * `keepSession`), which is why the screens were reachable at all. The API checks every permission
+ * again on every request, as it did before.
+ */
+export type StaffSurface = "admin" | "super-admin";
+
+/** The root of the surface, with no trailing slash: `/admin` or `/super-admin`. */
+export function basePath(surface: StaffSurface): string {
+  return `/${surface}`;
+}
+
+/** A path on the given surface: `sectionPath("super-admin", "/reviews")` → `/super-admin/reviews`. */
+export function sectionPath(surface: StaffSurface, path: string): string {
+  return `${basePath(surface)}${path}`;
+}
+
+/** Both mounts of a shared section, for revalidating a cache that serves them both. */
+export function bothSurfacePaths(path: string): string[] {
+  return (["admin", "super-admin"] as const).map((surface) => sectionPath(surface, path));
+}

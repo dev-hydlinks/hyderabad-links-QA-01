@@ -8,6 +8,7 @@ import {
   rejectSuggestion,
 } from "@/lib/admin-api";
 import { categoryListPages, localityListPages, revalidatePublicPages } from "@/lib/revalidate";
+import { type StaffSurface, bothSurfacePaths, sectionPath } from "@/lib/staff-surface";
 
 /**
  * Server actions for the suggestions queue (S0032). None of them checks a permission: the API
@@ -17,15 +18,15 @@ import { categoryListPages, localityListPages, revalidatePublicPages } from "@/l
  * Each one redirects back with a short message, the way the categories screen does, so the page
  * stays server-rendered and the fresh queue is the redirect's own render.
  */
-const DONE = "/admin/suggestions?done=";
-const FAILED = "/admin/suggestions?error=";
+const DONE = (surface: StaffSurface) => `${sectionPath(surface, "/suggestions")}?done=`;
+const FAILED = (surface: StaffSurface) => `${sectionPath(surface, "/suggestions")}?error=`;
 
-function back(result: { ok: boolean; message?: string }, done: string): never {
-  revalidatePath("/admin/suggestions");
+function back(surface: StaffSurface, result: { ok: boolean; message?: string }, done: string): never {
+  for (const path of bothSurfacePaths("/suggestions")) revalidatePath(path);
   redirect(
     result.ok
-      ? DONE + encodeURIComponent(done)
-      : FAILED + encodeURIComponent(result.message ?? "That did not work."),
+      ? DONE(surface) + encodeURIComponent(done)
+      : FAILED(surface) + encodeURIComponent(result.message ?? "That did not work."),
   );
 }
 
@@ -38,6 +39,7 @@ function back(result: { ok: boolean; message?: string }, done: string): never {
  * is the authority; this only shapes the request.
  */
 export async function approveSuggestionAction(
+  surface: StaffSurface,
   id: number,
   kind: "locality" | "category",
   formData: FormData,
@@ -72,15 +74,19 @@ export async function approveSuggestionAction(
     await revalidatePublicPages(kind === "locality" ? localityListPages() : categoryListPages());
   }
 
-  back(result, kind === "locality" ? "Area added." : "Category added.");
+  back(surface, result, kind === "locality" ? "Area added." : "Category added.");
 }
 
 /** Refuses the request, with the note the owner reads. */
-export async function rejectSuggestionAction(id: number, formData: FormData): Promise<void> {
+export async function rejectSuggestionAction(
+  surface: StaffSurface,
+  id: number,
+  formData: FormData,
+): Promise<void> {
   const note = String(formData.get("note") ?? "").trim();
-  if (note === "") redirect(FAILED + encodeURIComponent("Say why. The owner reads this."));
+  if (note === "") redirect(FAILED(surface) + encodeURIComponent("Say why. The owner reads this."));
 
-  back(await rejectSuggestion(id, note), "Sent back.");
+  back(surface, await rejectSuggestion(id, note), "Sent back.");
 }
 
 /**
@@ -89,11 +95,15 @@ export async function rejectSuggestionAction(id: number, formData: FormData): Pr
  * Kept separate from a rejection because it is a different answer: the owner was right to ask, and
  * "no" would be both wrong and unhelpful.
  */
-export async function markExistsAction(id: number, formData: FormData): Promise<void> {
+export async function markExistsAction(
+  surface: StaffSurface,
+  id: number,
+  formData: FormData,
+): Promise<void> {
   const note = String(formData.get("note") ?? "").trim();
   if (note === "") {
-    redirect(FAILED + encodeURIComponent("Say which area or category to use instead."));
+    redirect(FAILED(surface) + encodeURIComponent("Say which area or category to use instead."));
   }
 
-  back(await markSuggestionExists(id, note), "Marked as already there.");
+  back(surface, await markSuggestionExists(id, note), "Marked as already there.");
 }

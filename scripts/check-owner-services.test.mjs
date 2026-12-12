@@ -37,7 +37,10 @@ const page = read("apps", "main-website", "src", "app", "account", "services", "
 const forms = read("apps", "main-website", "src", "app", "account", "services", "ServiceForms.tsx");
 const listingNav = read("apps", "main-website", "src", "components", "account", "ListingNav.tsx");
 const accountNav = read("apps", "main-website", "src", "components", "account", "AccountNav.tsx");
-const staffPage = read("apps", "staff-website", "src", "app", "admin", "services", "page.tsx");
+/* The screen, not the route: /admin/services and /super-admin/services both render it. */
+const staffPage = read(
+  "apps", "staff-website", "src", "app", "admin", "services", "ServicesScreen.tsx",
+);
 const decisionForm = read("apps", "staff-website", "src", "app", "admin", "services", "DecisionForm.tsx");
 const nav = read("apps", "staff-website", "src", "components", "minia", "nav.ts");
 
@@ -243,8 +246,14 @@ test("Services is a sidebar item of its own, with an icon of its own", () => {
 
 test("staff reach the queue from both surfaces, gated on the permission", () => {
   assert.match(nav, /servicesManage: "services\.manage"/);
-  const rows = [...nav.matchAll(/label: "Service Requests",\s*\n\s*href: "\/admin\/services",/g)];
-  assert.equal(rows.length, 2, "the row belongs in both the admin and super-admin menus");
+  /* One row per menu, each pointing at its own surface. They used to share the /admin href,
+     which is how a super admin ended up in the admin panel by opening Service Requests. */
+  const rows = [...nav.matchAll(/label: "Service Requests",\s*\n\s*href: "(\/(?:super-)?admin)\/services",/g)];
+  assert.deepEqual(
+    rows.map((m) => m[1]).sort(),
+    ["/admin", "/super-admin"],
+    "the row belongs in both menus, each on its own surface",
+  );
   assert.match(nav, /permission: PERM\.servicesManage,/);
 });
 

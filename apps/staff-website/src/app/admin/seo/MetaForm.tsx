@@ -1,10 +1,12 @@
 "use client";
 
 import { useActionState } from "react";
+import type { StaffSurface } from "@/lib/staff-surface";
 import type { PageMeta } from "@/lib/admin-api";
 import { addMetaAction, saveMetaAction, type MetaState } from "./actions";
 
 type Props = {
+  surface: StaffSurface;
   entityType: string;
   entityKey: string;
   /**
@@ -38,12 +40,12 @@ type Props = {
  * The lengths named in the labels are the point. Google truncates titles around 60 characters and
  * descriptions around 160, so writing past those is writing something nobody reads.
  */
-export function MetaForm({ entityType, entityKey, existing, publicPath, pageHasLive }: Props) {
+export function MetaForm({ surface, entityType, entityKey, existing, publicPath, pageHasLive }: Props) {
   /* Two actions, one form. Binding here rather than branching inside keeps the fields identical
      between adding and editing — the only honest difference is what happens on submit. */
   const action = existing
-    ? saveMetaAction.bind(null, existing.id, entityType, entityKey)
-    : addMetaAction.bind(null, entityType, entityKey);
+    ? saveMetaAction.bind(null, surface, existing.id, entityType, entityKey)
+    : addMetaAction.bind(null, surface, entityType, entityKey);
 
   const [state, formAction, pending] = useActionState<MetaState, FormData>(action, {});
 

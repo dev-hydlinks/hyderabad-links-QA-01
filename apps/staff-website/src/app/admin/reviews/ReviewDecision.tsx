@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import type { StaffSurface } from "@/lib/staff-surface";
 import { decideReviewAction } from "./actions";
 import { initialReviewDecisionState } from "./decision-state";
 
@@ -10,9 +11,17 @@ import { initialReviewDecisionState } from "./decision-state";
  * On the theme's form classes now. The two buttons keep `formNoValidate`, because a rejection
  * needs the note and an approval does not, and the server is what decides which.
  */
-export function ReviewDecision({ reviewId, listingUrl }: { reviewId: number; listingUrl: string | null }) {
+export function ReviewDecision({
+  surface,
+  reviewId,
+  listingUrl,
+}: {
+  surface: StaffSurface;
+  reviewId: number;
+  listingUrl: string | null;
+}) {
   const [state, formAction, pending] = useActionState(
-    decideReviewAction.bind(null, reviewId, listingUrl),
+    decideReviewAction.bind(null, surface, reviewId, listingUrl),
     initialReviewDecisionState,
   );
 

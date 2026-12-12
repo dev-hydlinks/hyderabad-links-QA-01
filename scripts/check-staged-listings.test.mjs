@@ -269,7 +269,8 @@ test("the moderator sees all five sections and decides them together", () => {
   assert.match(admin, /UPDLOCK, HOLDLOCK, ROWLOCK/);
   assert.equal((admin.match(/LockStaged\(conn, tx, listingId, ct\)/g) ?? []).length, 2);
 
-  const page = code(read(staffSrc, "app", "admin", "listing-changes", "page.tsx"));
+  // The screen itself; `page.tsx` is the mount that names the surface (admin or super-admin).
+  const page = code(read(staffSrc, "app", "admin", "listing-changes", "ListingChangesScreen.tsx"));
   assert.match(page, /comparison\.data\.sections\.map/, "the screen renders every section");
 });
 

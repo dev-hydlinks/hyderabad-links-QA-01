@@ -127,7 +127,9 @@ test("the change is written to the audit log", () => {
 test("saving an icon expires the public homepage", () => {
   // Without this the icon sits invisible behind the page cache, which reads as a broken screen.
   assert.match(action, /export async function setCategoryIconAction/);
-  assert.match(action, /await back\("\/admin\/homepage\/popular-categories", "Icon saved\."\)/);
+  /* The path is relative to the surface: this screen is mounted at /admin/homepage/... and at
+     /super-admin/homepage/..., and `back` revalidates both and returns to the caller's. */
+  assert.match(action, /await back\(surface, "\/homepage\/popular-categories", "Icon saved\."\)/);
   assert.match(action, /await revalidatePublicPages\(\["\/"\]\)/);
 });
 

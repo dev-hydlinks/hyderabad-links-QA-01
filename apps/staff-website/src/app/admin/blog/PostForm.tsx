@@ -2,8 +2,11 @@
 
 import { useActionState } from "react";
 import { savePostAction, type PostState } from "./actions";
+import type { StaffSurface } from "@/lib/staff-surface";
 
 type Props = {
+  /** Which surface is rendering this: it decides where saving returns to. */
+  surface: StaffSurface;
   /** Null when writing a new post. */
   postId: number | null;
   /** Null for a new post, whose slug the API chooses. Used only to refresh the public post page. */
@@ -27,9 +30,9 @@ type Props = {
  * On the theme's form classes. The body keeps a monospace face, because Markdown is easier to
  * line up in one.
  */
-export function PostForm({ postId, slug = null, initial, isPublished = false }: Props) {
+export function PostForm({ surface, postId, slug = null, initial, isPublished = false }: Props) {
   const [state, formAction, pending] = useActionState<PostState, FormData>(
-    savePostAction.bind(null, postId, slug),
+    savePostAction.bind(null, surface, postId, slug),
     {},
   );
 

@@ -53,18 +53,43 @@ function targetsIn(source) {
   // redirect("..."), redirect('...') and redirect(`...`)
   for (const m of source.matchAll(/redirect\(\s*(["'`])([^"'`]*)\1/g)) found.push(m[2]);
   // the two screens that kept their targets in a constant
-  for (const m of source.matchAll(/^\s*const \w+ = (["'])(\/[^"']*)\1/gm)) found.push(m[2]);
+  for (const m of source.matchAll(/^\s*const \w+ = (["'`])(\/[^"'`]*)\1/gm)) found.push(m[2]);
+  /* ...and the screens where that constant became a function of the surface:
+     `const DONE = (surface: StaffSurface) => `/admin/categories?done=``. */
+  for (const m of source.matchAll(/^\s*const \w+ = \([^)]*\) =>\s*(["'`])(\/[^"'`]*)\1/gm)) found.push(m[2]);
   return found;
+}
+
+/**
+ * Both mounts of a screen that is served on both surfaces.
+ *
+ * The sections the super-admin menu shares with the admin one -- reviews, categories, blog and the
+ * rest -- are one component mounted at /admin/x and again at /super-admin/x, so their actions can
+ * no longer name a prefix: they build it with `sectionPath(surface, "/x")`. Substituting each
+ * surface's prefix back in gives this scan the two real paths to check, and keeps it honest about
+ * both. Without it the targets simply disappeared from the scan, and the guard that exists because
+ * eight redirects once pointed at nothing would have gone quiet on a dozen screens.
+ */
+function expand(source, prefix) {
+  /* A surrounding `${...}` is taken with it: these calls are nearly always interpolated into a
+     template -- `` `${sectionPath(surface, "/blog")}?done=` `` -- and leaving the braces behind
+     turns the result into a path with a `${` in it, which matches no route and no pattern here. */
+  const quoted = String.raw`(["'\`])([^"'\`]*)\1`;
+  const of = (call) => new RegExp(String.raw`\$?\{?\s*${call}\s*\}?`, "g");
+  return source
+    .replace(of(String.raw`sectionPath\(\s*surface\s*,\s*${quoted}\s*\)`), `${prefix}$2`)
+    .replace(of(String.raw`bothSurfacePaths\(\s*${quoted}\s*\)`), `${prefix}$2`);
 }
 
 const actionSources = files
   .filter((f) => /\.tsx?$/.test(f))
   .map((f) => [relative(appDir, f), readFileSync(f, "utf8")])
-  .filter(([, src]) => src.includes("redirect(") || /const \w+ = "\//.test(src));
+  .filter(([, src]) => src.includes("redirect(") || /const \w+ = "\//.test(src) || src.includes("sectionPath("));
 
 const targets = [];
-for (const [file, src] of actionSources) {
-  for (const raw of targetsIn(src)) {
+for (const [file, source] of actionSources) {
+  const raws = ["/admin", "/super-admin"].flatMap((prefix) => targetsIn(expand(source, prefix)));
+  for (const raw of raws) {
     if (!raw.startsWith("/")) continue; // not a path
     const pathOnly = raw.split("?")[0].split("#")[0];
     const segments = pathOnly
@@ -98,6 +123,11 @@ test("the scan finds the staff route tree and its redirects", () => {
   assert.ok(
     routes.some((r) => r.join("/") === "admin/categories"),
     "the route tree should contain admin/categories",
+  );
+  // And that the surface substitution above is doing something: these are the shared mounts.
+  assert.ok(
+    targets.some((t) => t.segments.join("/") === "super-admin/categories"),
+    "no redirect resolved onto the super-admin mount of a shared screen",
   );
 });
 

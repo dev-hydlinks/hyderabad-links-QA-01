@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { actionReport, dismissReport } from "@/lib/admin-api";
 import type { ReportDecisionState } from "./decision-state";
+import { type StaffSurface, sectionPath } from "@/lib/staff-surface";
 
 /**
  * Closes one report, either as actioned or as dismissed.
@@ -12,6 +13,7 @@ import type { ReportDecisionState } from "./decision-state";
  * records what the moderator concluded.
  */
 export async function decideReportAction(
+  surface: StaffSurface,
   reportId: number,
   _previous: ReportDecisionState,
   formData: FormData,
@@ -30,5 +32,5 @@ export async function decideReportAction(
     };
   }
 
-  redirect(`/admin/reports?decided=${actioned ? "actioned" : "dismissed"}`);
+  redirect(`${sectionPath(surface, "/reports")}?decided=${actioned ? "actioned" : "dismissed"}`);
 }

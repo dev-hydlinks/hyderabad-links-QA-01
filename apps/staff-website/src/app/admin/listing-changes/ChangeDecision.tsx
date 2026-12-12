@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { decideChangesAction } from "./actions";
 import { initialChangeDecisionState } from "./decision-state";
+import type { StaffSurface } from "@/lib/staff-surface";
 
 /**
  * Approve or reject one owner's edit, with the note they will read on a refusal.
@@ -13,14 +14,16 @@ import { initialChangeDecisionState } from "./decision-state";
  * approval does not, and the server is what decides which.
  */
 export function ChangeDecision({
+  surface,
   listingId,
   listingUrl,
 }: {
+  surface: StaffSurface;
   listingId: number;
   listingUrl: string | null;
 }) {
   const [state, formAction, pending] = useActionState(
-    decideChangesAction.bind(null, listingId, listingUrl),
+    decideChangesAction.bind(null, surface, listingId, listingUrl),
     initialChangeDecisionState,
   );
 

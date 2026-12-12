@@ -2,6 +2,7 @@ import type { PageMeta } from "@/lib/admin-api";
 import { formatWhen } from "@/lib/admin-api";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { deleteMetaAction, setActiveMetaAction } from "./actions";
+import type { StaffSurface } from "@/lib/staff-surface";
 
 /**
  * Every configuration saved for the pages in one section, in one table.
@@ -16,12 +17,14 @@ import { deleteMetaAction, setActiveMetaAction } from "./actions";
  * tooltip: a tooltip cannot be read on a touch screen and cannot be copied anywhere.
  */
 export function SavedAndLive({
+  surface,
   title,
   items,
   targetFor,
   pathFor,
   effectiveIds,
 }: {
+  surface: StaffSurface;
   title: string;
   items: PageMeta[];
   /** How this section names the page a row belongs to. */
@@ -107,6 +110,7 @@ export function SavedAndLive({
                         <form
                           action={setActiveMetaAction.bind(
                             null,
+                            surface,
                             meta.id,
                             !meta.isActive,
                             meta.entityType,
@@ -129,6 +133,7 @@ export function SavedAndLive({
                         <form
                           action={deleteMetaAction.bind(
                             null,
+                            surface,
                             meta.id,
                             meta.entityType,
                             meta.pageKey ?? String(meta.entityId),

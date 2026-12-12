@@ -11,6 +11,7 @@ import {
   type MetaFields,
 } from "@/lib/admin-api";
 import { PAGE_META_TAG, revalidatePublicPages, staticPagePages } from "@/lib/revalidate";
+import { type StaffSurface, bothSurfacePaths, sectionPath } from "@/lib/staff-surface";
 
 export type MetaState = { error?: string; saved?: boolean };
 
@@ -38,7 +39,7 @@ function affectedBy(entityType: string, key: string, publicPath?: string): strin
  */
 async function refresh(entityType: string, key: string, publicPath?: string): Promise<void> {
   await revalidatePublicPages(affectedBy(entityType, key, publicPath), [PAGE_META_TAG]);
-  revalidatePath("/admin/seo");
+  for (const path of bothSurfacePaths("/seo")) revalidatePath(path);
 }
 
 /** The five SEO fields, as the form sends them. */
@@ -65,6 +66,7 @@ function fieldsFrom(formData: FormData): MetaFields {
  * saved — the row is the record.
  */
 export async function addMetaAction(
+  surface: StaffSurface,
   entityType: string,
   key: string,
   _previous: MetaState,
@@ -98,6 +100,7 @@ export async function addMetaAction(
  * page — which is what a page-addressed save would do now that a page may hold several.
  */
 export async function saveMetaAction(
+  surface: StaffSurface,
   id: number,
   entityType: string,
   key: string,
@@ -125,6 +128,7 @@ export async function saveMetaAction(
  * one that wins on priority — so this says "publish this", not "publish only this".
  */
 export async function setActiveMetaAction(
+  surface: StaffSurface,
   id: number,
   active: boolean,
   entityType: string,
@@ -133,12 +137,12 @@ export async function setActiveMetaAction(
 ): Promise<void> {
   const result = active ? await activatePageMeta(id) : await deactivatePageMeta(id);
   if (!result.ok) {
-    redirect(`/admin/seo?error=${encodeURIComponent(result.message)}`);
+    redirect(`${sectionPath(surface, "/seo")}?error=${encodeURIComponent(result.message)}`);
   }
 
   await refresh(entityType, key, publicPath || undefined);
   redirect(
-    `/admin/seo?done=${encodeURIComponent(active ? "That configuration is live." : "That configuration is no longer live.")}`,
+    `${sectionPath(surface, "/seo")}?done=${encodeURIComponent(active ? "That configuration is live." : "That configuration is no longer live.")}`,
   );
 }
 
@@ -150,6 +154,7 @@ export async function setActiveMetaAction(
  * the deleted title at once rather than at the end of the cache window.
  */
 export async function deleteMetaAction(
+  surface: StaffSurface,
   id: number,
   entityType: string,
   key: string,
@@ -157,9 +162,9 @@ export async function deleteMetaAction(
 ): Promise<void> {
   const result = await deletePageMeta(id);
   if (!result.ok) {
-    redirect(`/admin/seo?error=${encodeURIComponent(result.message)}`);
+    redirect(`${sectionPath(surface, "/seo")}?error=${encodeURIComponent(result.message)}`);
   }
 
   await refresh(entityType, key, publicPath || undefined);
-  redirect(`/admin/seo?done=${encodeURIComponent("Deleted.")}`);
+  redirect(`${sectionPath(surface, "/seo")}?done=${encodeURIComponent("Deleted.")}`);
 }

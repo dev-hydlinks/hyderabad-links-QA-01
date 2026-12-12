@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { approveReview, rejectReview } from "@/lib/admin-api";
 import { revalidatePublicPages, reviewPages } from "@/lib/revalidate";
+import { type StaffSurface, sectionPath } from "@/lib/staff-surface";
 import type { ReviewDecisionState } from "./decision-state";
 
 /**
@@ -11,6 +12,7 @@ import type { ReviewDecisionState } from "./decision-state";
  * action is never the control.
  */
 export async function decideReviewAction(
+  surface: StaffSurface,
   reviewId: number,
   listingUrl: string | null,
   _previous: ReviewDecisionState,
@@ -41,5 +43,5 @@ export async function decideReviewAction(
      id here is what produced a dead path everywhere else it was tried. */
   await revalidatePublicPages(reviewPages(listingUrl));
 
-  redirect(`/admin/reviews?decided=${approving ? "approved" : "rejected"}`);
+  redirect(`${sectionPath(surface, "/reviews")}?decided=${approving ? "approved" : "rejected"}`);
 }

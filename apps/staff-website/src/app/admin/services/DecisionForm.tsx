@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import type { StaffSurface } from "@/lib/staff-surface";
 import type { ServiceRequest } from "@/lib/admin-api";
 import { decideAction, type DecisionState } from "./actions";
 
@@ -12,8 +13,8 @@ const EMPTY: DecisionState = {};
  * The note says out loud that the owner reads it, above the box rather than below it: a warning
  * underneath a field people have already typed into is a warning nobody saw.
  */
-export function DecisionForm({ request }: { request: ServiceRequest }) {
-  const [state, formAction, pending] = useActionState(decideAction.bind(null, request.id), EMPTY);
+export function DecisionForm({ surface, request }: { surface: StaffSurface; request: ServiceRequest }) {
+  const [state, formAction, pending] = useActionState(decideAction.bind(null, surface, request.id), EMPTY);
 
   return (
     <form action={formAction} className="row g-2 align-items-end">

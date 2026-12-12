@@ -3639,3 +3639,74 @@ redirects to the page already open. It is working exactly as written, and it can
 else. Left alone for now: pointing it elsewhere or dropping the row changes what the navigation
 offers, which is a product decision rather than a bug fix. The super surface's own Dashboard
 (`/super-admin/overview`) is a real page and is unaffected.
+
+## 31p. The super-admin sidebar no longer hands you the admin panel — 2026-12-13
+
+31o called the ADMIN badge "not a defect", and on the code as it stood that was accurate: twelve
+rows of `SUPER_ADMIN_NAV` pointed into `/admin/...`, every one of them loaded, and the badge was
+reporting the surface it was on. It was still the wrong behaviour to ship. Opening Reviews from the
+super-admin menu replaced the SUPER ADMIN badge with ADMIN, replaced the super sidebar with the
+admin one, and from there every link led further into `/admin` — so the most privileged account in
+the system could reach eleven of its own sections only by leaving its own interface. Reported as
+losing super-admin access, and that is a fair description of what it looked like.
+
+### What was done
+
+Each shared section is now **one screen mounted twice**. The body of each `page.tsx` moved into a
+`<Section>Screen.tsx` beside it that takes a `surface: "admin" | "super-admin"` prop and builds
+every link, redirect and breadcrumb through `sectionPath(surface, path)` in the new
+`apps/staff-website/src/lib/staff-surface.ts`. `/admin/<section>/page.tsx` renders it with
+`surface="admin"`, `/super-admin/<section>/page.tsx` with `surface="super-admin"`, and a
+`/super-admin/<section>/layout.tsx` wraps it in `SuperAdminChrome`. No screen, query, permission
+check or endpoint was duplicated; the admin routes are unchanged in behaviour.
+
+Fourteen routes were added, all server-rendered (`ƒ` in the build):
+
+```
+/super-admin/reviews          /super-admin/seo        /super-admin/blog
+/super-admin/reports          /super-admin/search     /super-admin/blog/new
+/super-admin/listing-changes  /super-admin/services   /super-admin/blog/[id]
+/super-admin/categories       /super-admin/locations  /super-admin/homepage/scrolling-text
+/super-admin/suggestions                              /super-admin/homepage/popular-categories
+```
+
+Two smaller things came with it. `admin/services/ServicesScreen.tsx` wrapped itself in
+`AdminChrome`, which a screen mounted on two surfaces cannot do — the chrome moved into
+`admin/services/layout.tsx`, matching every other section. And the homepage actions' `back()` and
+`fail()` helpers now take the surface and a section-relative path, so a save revalidates **both**
+mounts: they are separate cache entries over the same rows, and revalidating only the caller's left
+the other surface a change behind.
+
+`visibleNav`'s escape hatch is gone. It read *"a row pointing at /admin is reachable from the super
+surface and must not be marked"*, which was true and was exactly the mechanism of the fault. A
+cross-surface row is now marked inert on either surface, so a row added later cannot quietly change
+somebody's surface — it fails visibly instead, and `check-staff-surface-routes.test.mjs` fails
+before that.
+
+### Still true, and still not defects
+
+The Dashboard button on `/admin` (31o) is untouched: it still redirects to `/admin/listings`. What
+changed is that a super admin no longer *arrives* on `/admin/listings` by using their own menu, so
+the dead control is no longer in their way. Nothing about authentication, authorization,
+permissions or any database operation was altered; the API checks every permission exactly as
+before, and the new routes are guarded by the same `authed()` redirect — probed unauthenticated,
+all thirteen send the visitor to `/login?tab=super&next=<the super-admin path>`, and the admin
+routes still send them to `?tab=admin`.
+
+### Verification
+
+`npm run verify` end to end: 645 script tests, 80 web tests, two production builds, the .NET build,
+1,285 unit tests and 393 integration tests — **0 failures**. Six existing script tests needed
+updating because the code they read had moved out of `page.tsx`, and
+`scripts/check-staff-redirects.test.mjs` needed to learn `sectionPath(...)`: without that its
+redirect targets simply vanished from the scan, and the guard that exists because eight redirects
+once pointed at nothing would have gone quiet on a dozen screens.
+
+`scripts/check-staff-surface-routes.test.mjs` is new, and was checked against four deliberate
+regressions, each caught by the test named beside it: a nav row repointed at `/admin`
+(*no super-admin sidebar row points at the admin surface*), `AdminChrome` added to a super-admin
+page (*each surface renders only its own shell*), an `"/admin/reviews"` literal put back into a
+shared screen (*a shared screen builds its links from the surface it was given*), and a
+`/super-admin` mount deleted (*every sidebar row resolves to a route that exists*).
+
+Not deployed. Awaiting approval for the push, which is what deploys the QA staff website.

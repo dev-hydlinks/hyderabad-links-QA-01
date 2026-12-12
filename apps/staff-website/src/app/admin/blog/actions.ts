@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createBlogPost, setBlogPostPublished, updateBlogPost } from "@/lib/admin-api";
 import { blogPages, revalidatePublicPages } from "@/lib/revalidate";
+import { type StaffSurface, bothSurfacePaths, sectionPath } from "@/lib/staff-surface";
 
 export type PostState = {
   error?: string;
@@ -26,6 +27,7 @@ function read(formData: FormData) {
  * read of the database, and a server action is just another caller.
  */
 export async function savePostAction(
+  surface: StaffSurface,
   postId: number | null,
   slug: string | null,
   _previous: PostState,
@@ -53,24 +55,29 @@ export async function savePostAction(
      moved would be a broken link. */
   const postSlug = postId === null && result.ok ? (result.data as { slug: string }).slug : slug;
   await revalidatePublicPages(blogPages(postSlug));
-  revalidatePath("/admin/blog");
+  for (const path of bothSurfacePaths("/blog")) revalidatePath(path);
 
   if (postId === null) {
-    redirect(`/admin/blog?done=${encodeURIComponent(publish ? "Published." : "Saved as a draft.")}`);
+    redirect(`${sectionPath(surface, "/blog")}?done=${encodeURIComponent(publish ? "Published." : "Saved as a draft.")}`);
   }
-  redirect(`/admin/blog/${postId}?done=${encodeURIComponent("Saved.")}`);
+  redirect(`${sectionPath(surface, "/blog/")}${postId}?done=${encodeURIComponent("Saved.")}`);
 }
 
 /** Publishes or unpublishes an existing post from the list. */
-export async function setPublishedAction(postId: number, slug: string, formData: FormData): Promise<void> {
+export async function setPublishedAction(
+  surface: StaffSurface,
+  postId: number,
+  slug: string,
+  formData: FormData,
+): Promise<void> {
   const publishing = formData.get("intent") === "publish";
   const result = await setBlogPostPublished(postId, publishing);
 
   if (!result.ok) {
-    redirect(`/admin/blog?error=${encodeURIComponent(result.message)}`);
+    redirect(`${sectionPath(surface, "/blog")}?error=${encodeURIComponent(result.message)}`);
   }
 
   await revalidatePublicPages(blogPages(slug));
-  revalidatePath("/admin/blog");
-  redirect(`/admin/blog?done=${encodeURIComponent(publishing ? "Published." : "Moved back to drafts.")}`);
+  for (const path of bothSurfacePaths("/blog")) revalidatePath(path);
+  redirect(`${sectionPath(surface, "/blog")}?done=${encodeURIComponent(publishing ? "Published." : "Moved back to drafts.")}`);
 }

@@ -25,7 +25,12 @@ const read = (...parts) => readFileSync(join(root, ...parts), "utf8");
 
 const api = read("apps", "staff-website", "src", "lib", "admin-api.ts");
 const actions = read("apps", "staff-website", "src", "app", "admin", "homepage", "actions.ts");
-const page = read("apps", "staff-website", "src", "app", "admin", "homepage", "scrolling-text", "page.tsx");
+/* The screen, not the route: `page.tsx` is now a four-line mount that renders this with
+   `surface="admin"`, and /super-admin/homepage/scrolling-text renders the same component. */
+const page = read(
+  "apps", "staff-website", "src", "app", "admin", "homepage", "scrolling-text",
+  "ScrollingTextScreen.tsx",
+);
 const endpoint = read("backend", "BusinessDirectory.Api", "Endpoints", "AdminHomepageEndpoints.cs");
 
 test("the endpoint still accepts all three correctable fields", () => {
@@ -51,7 +56,7 @@ test("the action passes the link through as typed, so it can be cleared", () => 
 });
 
 test("the screen offers the form", () => {
-  assert.match(page, /editLineAction\.bind\(null, line\.id\)/);
+  assert.match(page, /editLineAction\.bind\(null, surface, line\.id\)/);
   assert.match(page, /defaultValue=\{line\.message\}/);
   assert.match(page, /defaultValue=\{line\.url \?\? ""\}/);
   assert.match(page, /defaultValue=\{line\.sortOrder\}/);
@@ -60,6 +65,6 @@ test("the screen offers the form", () => {
 test("saving a line refreshes the public homepage", () => {
   // The strip is rendered into the page rather than read per request, so without this a
   // correction sits invisible until the cache expires.
-  assert.match(actions, /await back\("\/admin\/homepage\/scrolling-text", "Line saved\."\)/);
+  assert.match(actions, /await back\(surface, "\/homepage\/scrolling-text", "Line saved\."\)/);
   assert.match(actions, /await revalidatePublicPages\(\["\/"\]\)/);
 });

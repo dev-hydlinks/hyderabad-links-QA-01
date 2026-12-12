@@ -33,7 +33,9 @@ const read = (p) => readFileSync(resolve(repoRoot, p), "utf8");
 
 const PUBLIC = "backend/BusinessDirectory.Api/Endpoints/PublicPageMetaEndpoints.cs";
 const MIGRATION = "database/sqlserver/migrations/S0036__page_meta_multiple_configs.sql";
-const PANEL = "apps/staff-website/src/app/admin/seo/page.tsx";
+/* The screen rather than the route. It is mounted twice -- /admin/seo and /super-admin/seo --
+   so `page.tsx` is now a mount that passes the surface in and holds nothing to check. */
+const PANEL = "apps/staff-website/src/app/admin/seo/SeoScreen.tsx";
 
 test("the public read returns exactly one configuration per page", () => {
   const source = read(PUBLIC);

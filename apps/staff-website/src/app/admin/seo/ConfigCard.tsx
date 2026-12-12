@@ -1,5 +1,6 @@
 import type { PageMeta } from "@/lib/admin-api";
 import { MetaForm } from "./MetaForm";
+import type { StaffSurface } from "@/lib/staff-surface";
 
 /**
  * One SEO configuration as a collapsible card.
@@ -13,6 +14,7 @@ import { MetaForm } from "./MetaForm";
  * one card findable among several for the same page.
  */
 export function ConfigCard({
+  surface,
   meta,
   entityType,
   entityKey,
@@ -20,6 +22,7 @@ export function ConfigCard({
   defaultOpen,
   effective,
 }: {
+  surface: StaffSurface;
   meta: PageMeta;
   entityType: string;
   entityKey: string;
@@ -59,6 +62,7 @@ export function ConfigCard({
 
       <div className="border-top p-3">
         <MetaForm
+          surface={surface}
           entityType={entityType}
           entityKey={entityKey}
           existing={meta}
@@ -76,12 +80,14 @@ export function ConfigCard({
  * empty form at the top of every section would push the real content down the page.
  */
 export function AddConfigCard({
+  surface,
   entityType,
   entityKey,
   publicPath,
   pageHasLive,
   label,
 }: {
+  surface: StaffSurface;
   entityType: string;
   entityKey: string;
   publicPath?: string;
@@ -98,6 +104,7 @@ export function AddConfigCard({
 
       <div className="border-top p-3">
         <MetaForm
+          surface={surface}
           entityType={entityType}
           entityKey={entityKey}
           publicPath={publicPath}

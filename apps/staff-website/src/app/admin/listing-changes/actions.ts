@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { approveListingChanges, rejectListingChanges } from "@/lib/admin-api";
 import { approvedChangePages, revalidatePublicPages } from "@/lib/revalidate";
 import type { ChangeDecisionState } from "./decision-state";
+import { type StaffSurface, sectionPath } from "@/lib/staff-surface";
 
 /**
  * Approves or rejects one owner's edit to a published listing (S0031).
@@ -13,6 +14,7 @@ import type { ChangeDecisionState } from "./decision-state";
  * and refuses an edit that has not been submitted -- so nothing here is the control.
  */
 export async function decideChangesAction(
+  surface: StaffSurface,
   listingId: number,
   listingUrl: string | null,
   _previous: ChangeDecisionState,
@@ -55,5 +57,5 @@ export async function decideChangesAction(
     await revalidatePublicPages(approvedChangePages(approved.data, listingUrl));
   }
 
-  redirect(`/admin/listing-changes?decided=${approving ? "approved" : "rejected"}`);
+  redirect(`${sectionPath(surface, "/listing-changes")}?decided=${approving ? "approved" : "rejected"}`);
 }

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { decideServiceRequest } from "@/lib/admin-api";
+import { type StaffSurface, bothSurfacePaths, sectionPath } from "@/lib/staff-surface";
 
 export type DecisionState = { error?: string; done?: string };
 
@@ -13,6 +14,7 @@ export type DecisionState = { error?: string; done?: string };
  * sent. The API refuses a decline with no reason, and refuses `withdrawn` outright.
  */
 export async function decideAction(
+  surface: StaffSurface,
   id: number,
   _previous: DecisionState,
   formData: FormData,
@@ -30,6 +32,6 @@ export async function decideAction(
     return { error: result.message };
   }
 
-  revalidatePath("/admin/services");
+  for (const path of bothSurfacePaths("/services")) revalidatePath(path);
   return { done: "Saved. The owner has been told." };
 }

@@ -1,5 +1,6 @@
 import type { PageMeta } from "@/lib/admin-api";
 import { AddConfigCard, ConfigCard } from "./ConfigCard";
+import type { StaffSurface } from "@/lib/staff-surface";
 
 /**
  * One target page's configurations: its cards, and the card that adds another.
@@ -13,6 +14,7 @@ import { AddConfigCard, ConfigCard } from "./ConfigCard";
  * the slug has to send it along.
  */
 export function TargetBlock({
+  surface,
   label,
   path,
   entityType,
@@ -21,6 +23,7 @@ export function TargetBlock({
   effectiveIds,
   mayEdit,
 }: {
+  surface: StaffSurface;
   label: string;
   path: string;
   entityType: string;
@@ -36,6 +39,7 @@ export function TargetBlock({
 
       {configs.map((meta) => (
         <ConfigCard
+          surface={surface}
           key={meta.id}
           meta={meta}
           entityType={entityType}
@@ -47,6 +51,7 @@ export function TargetBlock({
 
       {mayEdit ? (
         <AddConfigCard
+          surface={surface}
           entityType={entityType}
           entityKey={String(entityId)}
           publicPath={path}
