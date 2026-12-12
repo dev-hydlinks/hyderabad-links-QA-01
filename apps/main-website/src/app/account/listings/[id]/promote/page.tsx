@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ListingNav } from "@/components/account/ListingNav";
+import { startChangesAction } from "@/app/account/actions";
 import { UpgradeModal } from "@/components/account/UpgradeModal";
 import { LockIcon } from "@/components/account/VerifiedFeatures";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -60,7 +61,21 @@ export default async function ListingPromotePage({ params }: Props) {
       </h1>
       <p className="mt-1 font-bold text-muted">{listing.name}</p>
 
-      <ListingNav listingId={id} current="promote" verified={listing.verified} />
+      {/* A live listing with no staged copy is edited by taking one, which is a POST: see
+          ListingNav's note on why this row must not be a prefetchable link. */}
+      <ListingNav
+        listingId={id}
+        current="promote"
+        verified={listing.verified}
+        editAction={
+          listing.status === "active" && !listing.pendingChanges
+            ? startChangesAction.bind(null, id)
+            : undefined
+        }
+        editHref={
+          listing.pendingChanges ? `/account/listings/${listing.pendingChanges.listingId}/edit` : undefined
+        }
+      />
 
       <section className="mt-8 rounded-2xl border border-line bg-white px-6 py-5">
         <div className="flex flex-wrap items-baseline justify-between gap-3">

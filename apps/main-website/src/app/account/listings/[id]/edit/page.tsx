@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ListingEditor, type SectionOutstanding } from "@/components/account/ListingEditor";
 import { ListingNav } from "@/components/account/ListingNav";
 import { ListingSection } from "@/components/account/ListingSection";
@@ -17,7 +17,6 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { getCategories, getLocalities } from "@/lib/api";
 import {
-  describePendingChanges,
   describeStatus,
   getListingAttributes,
   getListingContent,
@@ -26,9 +25,10 @@ import {
   getListingMedia,
   getMyListing,
   getOpeningHours,
+  startPendingChanges,
 } from "@/lib/owner-api";
 import { completionOf, filled, filledTo, overallCompletion } from "@/lib/listing-completion";
-import { discardChangesAction, saveListingAction, startChangesAction } from "../../../actions";
+import { discardChangesAction, saveListingAction } from "../../../actions";
 import { HoursForm } from "../hours/HoursForm";
 import { AddContentForm, AddFaqForm } from "../about/AddForms";
 import { AttributeForm } from "../about/AttributeForm";
@@ -40,8 +40,10 @@ type Props = {
   searchParams: Promise<{
     /** `created=1` after the listing was saved for the first time, from the add-a-business form. */
     created?: string;
-    /** `discarded=1` after a staged edit was thrown away, so the page can say so. */
-    discarded?: string;
+    /* `discarded=1` is no longer sent here. Discarding used to come back to this address, which
+       now takes a staged copy when there is not one -- so the redirect would have made a fresh
+       copy in the same breath as throwing one away. It goes to My Listings instead, where the
+       card can show that there is nothing outstanding any more. */
     /** `editing=1` after a copy was taken, so the first thing the owner reads is what that means. */
     editing?: string;
     /** `started=1` after a new listing was begun, so the page says what to do with it. */
@@ -143,7 +145,7 @@ const ATTRIBUTE_KINDS = [
  * each thing rather than two that could drift apart.
  */
 export default async function EditListingPage({ params, searchParams }: Props) {
-  const [{ id: rawId }, { created, discarded, editing, started, error: actionError }] =
+  const [{ id: rawId }, { created, editing, started, error: actionError }] =
     await Promise.all([params, searchParams]);
   if (!/^\d{1,15}$/.test(rawId)) notFound();
   const id = Number(rawId);
@@ -315,114 +317,52 @@ export default async function EditListingPage({ params, searchParams }: Props) {
   const canNameLinks = links.ok ? (links.data.allowance.canNameLinks ?? links.data.allowance.verified) : false;
   const linksUsed = links.ok ? links.data.allowance.used : 0;
 
-  /* A listing on the site, with no editor on the page. The alternative -- showing the forms and
-     refusing each save -- would let an owner type for ten minutes before finding out. The API
-     refuses those writes as well (StagedWrites), so this is the honest screen rather than the
-     control. */
-  if (published) {
-    const counts = [
-      media.ok ? `${media.data.items.length} photo${media.data.items.length === 1 ? "" : "s"} and videos` : null,
-      hours.ok ? `${intervals.length} opening time${intervals.length === 1 ? "" : "s"}` : null,
-      faqs.ok ? `${faqs.data.items.length} question${faqs.data.items.length === 1 ? "" : "s"}` : null,
-      content.ok ? `${content.data.items.length} paragraph${content.data.items.length === 1 ? "" : "s"}` : null,
-      attributes.ok ? `${attributes.data.items.length} amenit${attributes.data.items.length === 1 ? "y" : "ies"}` : null,
-      links.ok ? `${linkItems.length} link${linkItems.length === 1 ? "" : "s"}` : null,
-    ].filter(Boolean);
+  /* A listing on the site is edited on a copy of itself (S0034), and this is where that is
+     arranged -- without a screen in between.
 
+     There used to be one: a card saying "This listing is on the site", with the counts of what it
+     held and a button reading "Edit this listing". Every single edit an owner ever made began by
+     reading that card and pressing that button, to be told something the next screen then showed
+     them anyway. It was removed on the owner's instruction, and what it did survives as two
+     redirects.
+
+     <b>Why this is allowed to write during a render.</b> It is not a rule this codebase breaks
+     lightly. Three things make it safe here:
+
+       * `POST /me/listings/{id}/pending-changes` is idempotent. It takes the listing's row lock,
+         looks for a staged copy and returns the existing one if there is one, so two renders --
+         or two tabs, or a refresh -- land on the same copy rather than making a second.
+       * Nothing prefetches this address any more. Every control that used to link here for a
+         published listing is a form that posts `startChangesAction` instead, precisely because a
+         `<Link>` is prefetched on hover: an owner merely passing the mouse over a card would have
+         had a copy made for a listing they never opened.
+       * A staged copy is harmless and discardable. The worst outcome is the one the owner came
+         here for.
+
+     So the only arrivals left are a bookmark, a typed address or a link in an old email, and those
+     get what they asked for rather than a stop sign. */
+  if (published) {
+    if (staged) {
+      redirect(`/account/listings/${staged.listingId}/edit`);
+    }
+
+    const started = await startPendingChanges(listing.id);
+    if (started.ok) {
+      redirect(`/account/listings/${started.data.id}/edit?editing=1`);
+    }
+
+    /* The copy could not be made. Said plainly, with the reason the API gave and a way back --
+       never a form that would re-run the thing that just failed as though nothing had. */
     return (
       <div className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
         <Link href="/account/listings" className="text-sm font-bold text-brand-700 hover:underline">
           <span aria-hidden="true">&larr;</span> Back to my listings
         </Link>
-
-        <div className="mt-4 border-b border-line pb-5">
-          <p className="text-[11px] font-black tracking-[0.22em] text-muted">
-            {listing.categoryName ? `${listing.categoryName.toUpperCase()} \u00b7 ` : null}
-              {listing.localityName.toUpperCase()}
-          </p>
-          <h1 className="mt-1 text-3xl leading-tight font-black tracking-tight text-brand-800">
-            {displayName}
-          </h1>
-          <p className="mt-2 text-muted">{describeStatus(listing.status).help}</p>
-          <ListingNav listingId={listing.id} current="edit" verified={verified} />
-          <p className="mt-2">
-            {/* No category yet means no public path, so there is nothing to link to. */}
-            {listing.url ? (
-              <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
-                View public page <span aria-hidden="true">&rarr;</span>
-              </Link>
-            ) : null}
-          </p>
-        </div>
-
-        {actionError ? (
-          <p role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-            {actionError}
-          </p>
-        ) : null}
-
-        {discarded ? (
-          <p role="status" className="mt-5 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-800">
-            Those changes are gone. Your listing on the site is unchanged.
-          </p>
-        ) : null}
-
-        <div className="mt-6 rounded-2xl border border-line bg-white p-6 shadow-[0_8px_28px_#002a3410]">
-          <h2 className="text-lg font-black text-brand-800">This listing is on the site</h2>
-          <p className="mt-2 text-sm text-muted">
-            It holds {counts.length > 0 ? counts.join(", ") : "nothing yet"}. To change any of that,
-            we take a copy for you to work on. Your page keeps working exactly as it is, and when you
-            send the copy for review we publish every change together.
-          </p>
-
-          {staged ? (
-            <div
-              className={`mt-5 rounded-lg border px-4 py-3 text-sm ${
-                staged.status === "rejected"
-                  ? "border-red-200 bg-red-50 text-red-900"
-                  : staged.status === "pending_review"
-                    ? "border-amber-300 bg-amber-50 text-amber-900"
-                    : "border-brand-200 bg-brand-50 text-brand-800"
-              }`}
-            >
-              <p className="font-black">{describePendingChanges(staged).label}</p>
-              <p className="mt-1">{describePendingChanges(staged).help}</p>
-              {staged.reviewNote ? (
-                <p className="mt-2">
-                  <span className="font-black">What to change:</span> {staged.reviewNote}
-                </p>
-              ) : null}
-
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                <Link
-                  href={`/account/listings/${staged.listingId}/edit`}
-                  className="rounded-full bg-brand-700 px-5 py-2 text-sm font-black text-white hover:bg-brand-800"
-                >
-                  {staged.status === "pending_review" ? "See what you sent" : "Carry on editing"}
-                </Link>
-                <form action={discardChangesAction.bind(null, listing.id)}>
-                  <button
-                    type="submit"
-                    className="cursor-pointer rounded-full border border-current px-4 py-1.5 text-xs font-black hover:underline"
-                  >
-                    Discard these changes
-                  </button>
-                </form>
-              </div>
-            </div>
-          ) : (
-            <form action={startChangesAction.bind(null, listing.id)} className="mt-5">
-              <button
-                type="submit"
-                className="cursor-pointer rounded-full bg-brand-700 px-7 py-3 text-base font-extrabold text-white hover:bg-brand-800"
-              >
-                Edit this listing
-              </button>
-              <p className="mt-2 text-sm text-muted">
-                Nothing changes on the site until you send the copy to us and we approve it.
-              </p>
-            </form>
-          )}
+        <div className="mt-6">
+          <EmptyState tone="error" mark="&#9888;" title="We could not open this listing for editing">
+            {started.message} Your listing on the site has not changed. Please try again in a
+            moment, and tell us if it keeps happening.
+          </EmptyState>
         </div>
       </div>
     );
@@ -482,12 +422,6 @@ export default async function EditListingPage({ params, searchParams }: Props) {
       {listing.status === "rejected" && listing.reviewNote ? (
         <p className="mt-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
           <span className="font-black">What to change:</span> {listing.reviewNote}
-        </p>
-      ) : null}
-
-      {discarded ? (
-        <p role="status" className="mt-5 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-800">
-          Those changes are gone. You are editing what is on the site now.
         </p>
       ) : null}
 

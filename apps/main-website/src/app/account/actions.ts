@@ -85,18 +85,24 @@ export async function saveListingAction(listingId: number | null, previous: List
 
 
 /**
- * Throws away a staged edit, so the editor goes back to showing what is published.
+ * Throws away a staged edit, so the listing goes back to being only what is published.
  *
- * It takes the owner back to the same page rather than returning a message, because the whole page
- * changes: the form reloads with the live values, the percentages recount, and the banner about
- * unsent changes goes away. A message above a form that still showed the discarded text would be
- * the one outcome worth avoiding.
+ * <b>It must not land on the published listing's editor.</b> That address now makes a staged copy
+ * if there is not one -- that is what removing the intermediate screen means -- so sending a
+ * discard there would have created a fresh copy in the same breath as throwing one away, and the
+ * owner would have watched the button do nothing. It goes to My Listings instead, which is the
+ * page that can actually show the outcome: the card loses its "changes waiting" banner and reads
+ * as a listing with nothing outstanding, which is exactly what has just become true.
+ *
+ * A failure keeps the owner on the copy they were editing, because it still exists.
  */
 export async function discardChangesAction(listingId: number): Promise<void> {
   const result = await discardPendingChanges(listingId);
   redirect(
     result.ok
-      ? `/account/listings/${listingId}/edit?discarded=1`
+      ? `/account/listings?done=${encodeURIComponent(
+          "Those changes are gone. Your listing on the site is unchanged.",
+        )}`
       : `/account/listings/${listingId}/edit?error=${encodeURIComponent(result.message)}`,
   );
 }

@@ -17,12 +17,12 @@ import { LockIcon } from "@/components/account/VerifiedFeatures";
  * with a padlock beside the ones the plan does not include, and the screen itself explains what
  * upgrading would unlock. A feature you cannot see is a feature you cannot want.
  */
-export function ListingNav({ listingId, current, verified }: Props) {
+export function ListingNav({ listingId, current, verified, editAction, editHref }: Props) {
   /* What is left is what is not business information: two promotional screens and the plan. The
      rows that used to be here -- edit, preview, photos, hours, about, links -- are sections of the
      editor now, which is why there is one row for it rather than six. */
   const items: { key: ListingScreen; href: string; label: string; locked?: boolean }[] = [
-    { key: "edit", href: `/account/listings/${listingId}/edit`, label: "Listing details" },
+    { key: "edit", href: editHref ?? `/account/listings/${listingId}/edit`, label: "Listing details" },
     {
       key: "promote",
       href: `/account/listings/${listingId}/promote`,
@@ -41,6 +41,17 @@ export function ListingNav({ listingId, current, verified }: Props) {
             {item.locked ? <LockIcon className="size-3 text-muted" /> : null}
             {item.label}
           </span>
+        ) : item.key === "edit" && editAction ? (
+          /* A live listing is edited on a copy of itself, and the copy is made by a POST rather
+             than reached by a link. A `<Link>` is prefetched when the mouse passes over it, and
+             the address that makes the copy would then have made one for any owner who happened
+             to move the pointer across this row on their way to the plan screen. A form submits
+             only when it is pressed. */
+          <form key={item.key} action={editAction} className="inline">
+            <button type="submit" className="cursor-pointer text-brand-700 hover:underline">
+              {item.label}
+            </button>
+          </form>
         ) : (
           <Link
             key={item.key}
@@ -67,6 +78,15 @@ export function ListingNav({ listingId, current, verified }: Props) {
 type Props = {
   listingId: number;
   current: ListingScreen;
+  /**
+   * What "Listing details" submits instead of linking to, for a listing that is on the site and
+   * has no staged copy yet. Pass `startChangesAction.bind(null, id)`. Left out, the row is an
+   * ordinary link -- which is right for a draft, and right on the copy's own editor where a copy
+   * already exists.
+   */
+  editAction?: () => Promise<void>;
+  /** Where "Listing details" points when it is a link. Defaults to this listing's own editor. */
+  editHref?: string;
   /**
    * Whether the listing's plan is in force right now. Nothing is hidden when it is not: the rows
    * it does not include carry a padlock instead, and each screen explains what upgrading unlocks.

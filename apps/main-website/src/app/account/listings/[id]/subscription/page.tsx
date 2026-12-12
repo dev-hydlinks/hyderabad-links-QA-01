@@ -1,4 +1,5 @@
 import { ListingNav } from "@/components/account/ListingNav";
+import { startChangesAction } from "@/app/account/actions";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -105,7 +106,21 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
       <h1 className="mt-1 text-2xl font-black tracking-tight text-brand-800 sm:text-3xl">Plan and payment</h1>
       <p className="mt-1 font-bold text-muted">{listing.name}</p>
 
-      <ListingNav listingId={id} current="subscription" verified={listing.verified} />
+      {/* A live listing with no staged copy is edited by taking one, which is a POST: see
+          ListingNav's note on why this row must not be a prefetchable link. */}
+      <ListingNav
+        listingId={id}
+        current="subscription"
+        verified={listing.verified}
+        editAction={
+          listing.status === "active" && !listing.pendingChanges
+            ? startChangesAction.bind(null, id)
+            : undefined
+        }
+        editHref={
+          listing.pendingChanges ? `/account/listings/${listing.pendingChanges.listingId}/edit` : undefined
+        }
+      />
 
       {/* ------------------------------------------------------------ what is in force now */}
       <section className="mt-8 rounded-2xl border border-line bg-white px-6 py-5">

@@ -4,7 +4,7 @@ import { PlanBanner } from "@/components/PlanBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ButtonLink } from "@/components/ui/Button";
 import { DeleteListingButton } from "@/components/account/DeleteListingButton";
-import { startNewListingAction } from "../actions";
+import { startChangesAction, startNewListingAction } from "../actions";
 import { EmptyState } from "@/components/ui/EmptyState";
 import {
   describePendingChanges,
@@ -150,20 +150,44 @@ export default async function MyListingsPage({ searchParams }: Props) {
                         the button at the bottom of the card -- and a business name is the thing
                         anybody looks at first. */}
                     <h2 className="text-lg leading-snug font-black">
-                      <Link
-                        href={`/account/listings/${listing.id}/edit`}
-                        className="text-ink hover:text-brand-700 hover:underline"
-                      >
-                        {/* A listing that has been started but not named has a blank name,
-                            which is the truth rather than a stand-in. The card still needs
-                            something to show, so it labels the state instead of inventing
-                            a name the owner would then have to delete. */}
-                        {listing.isPlaceholder ? (
+                      {/* A listing that has been started but not named has a blank name, which is
+                          the truth rather than a stand-in. The card still needs something to show,
+                          so it labels the state instead of inventing a name the owner would then
+                          have to delete. */}
+                      {(() => {
+                        const label = listing.isPlaceholder ? (
                           <span className="text-muted italic">Unnamed listing</span>
                         ) : (
                           listing.name
-                        )}
-                      </Link>
+                        );
+                        const className = "text-ink hover:text-brand-700 hover:underline";
+
+                        /* A live listing is edited on a copy of itself, and the copy is made by a
+                           POST rather than reached by a link. That is not a style choice: a
+                           `<Link>` is prefetched when the mouse passes over it, and the address
+                           that makes the copy would then have made one for every card the owner
+                           merely glanced at. A form submits only when it is pressed. */
+                        if (listing.status === "active" && !listing.pendingChanges) {
+                          return (
+                            <form action={startChangesAction.bind(null, listing.id)} className="inline">
+                              <button type="submit" className={`cursor-pointer text-left ${className}`}>
+                                {label}
+                              </button>
+                            </form>
+                          );
+                        }
+
+                        return (
+                          <Link
+                            href={`/account/listings/${
+                              listing.pendingChanges ? listing.pendingChanges.listingId : listing.id
+                            }/edit`}
+                            className={className}
+                          >
+                            {label}
+                          </Link>
+                        );
+                      })()}
                     </h2>
                     <p className="mt-1 text-xs font-black tracking-[0.1em] text-muted uppercase">
                       {listing.categoryName} &middot; {listing.localityName}
@@ -240,16 +264,36 @@ export default async function MyListingsPage({ searchParams }: Props) {
                 ) : null}
 
                 <div className="mt-auto flex flex-wrap items-center gap-3 border-t border-line pt-4">
-                  <Link
-                    href={`/account/listings/${listing.id}/edit`}
-                    className="rounded-full border border-brand-200 px-5 py-2 text-sm font-bold text-brand-700 hover:border-brand-700 hover:bg-brand-50"
-                  >
-                    {listing.isPlaceholder
-                      ? "Finish this listing"
-                      : listing.status === "draft" || listing.status === "rejected"
-                        ? "Finish and send for review"
-                        : "Edit"}
-                  </Link>
+                  {listing.status === "active" && !listing.pendingChanges ? (
+                    /* Straight into the editor. This used to link to a screen that explained that
+                       editing a live listing works on a copy and offered one button; the copy is
+                       now taken on the way through, and the explanation is on the editor itself
+                       where it is read while it is relevant. Idempotent, so a second press lands
+                       on the same copy. */
+                    <form action={startChangesAction.bind(null, listing.id)}>
+                      <button
+                        type="submit"
+                        className="cursor-pointer rounded-full border border-brand-200 px-5 py-2 text-sm font-bold text-brand-700 hover:border-brand-700 hover:bg-brand-50"
+                      >
+                        Edit
+                      </button>
+                    </form>
+                  ) : (
+                    <Link
+                      href={`/account/listings/${
+                        listing.pendingChanges ? listing.pendingChanges.listingId : listing.id
+                      }/edit`}
+                      className="rounded-full border border-brand-200 px-5 py-2 text-sm font-bold text-brand-700 hover:border-brand-700 hover:bg-brand-50"
+                    >
+                      {listing.isPlaceholder
+                        ? "Finish this listing"
+                        : listing.status === "draft" || listing.status === "rejected"
+                          ? "Finish and send for review"
+                          : listing.pendingChanges
+                            ? "Carry on editing"
+                            : "Edit"}
+                    </Link>
+                  )}
                   {/* Opening hours and About & FAQs were separate links from here. They are
                       sections of the listing editor now, so the card has one way in. */}
                   {/* `url` as well as the status: a listing with no category has no public path,
