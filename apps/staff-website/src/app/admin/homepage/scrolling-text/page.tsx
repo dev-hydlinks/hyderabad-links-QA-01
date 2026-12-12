@@ -3,7 +3,7 @@ import { AccessDenied } from "@/components/AccessDenied";
 import { EmptyState } from "@/components/minia/FilterTabs";
 import { PageTitle } from "@/components/minia/PageTitle";
 import { PERMISSION_HOMEPAGE, getAdminProfile, getScrollingText } from "@/lib/admin-api";
-import { addLineAction, deleteLineAction, toggleLineAction } from "../actions";
+import { addLineAction, deleteLineAction, editLineAction, toggleLineAction } from "../actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
 
 export const metadata: Metadata = { title: "Scrolling text" };
@@ -162,6 +162,63 @@ export default async function ScrollingTextPage({ searchParams }: Props) {
                             {mayEdit ? (
                               <td className="py-3 text-end">
                                 <div className="d-flex justify-content-end gap-2">
+                                  {/* A disclosure rather than a second screen: a strip of
+                                      announcements is mostly typos and dates, and sending somebody
+                                      to another page to fix one word is how a line stays wrong. No
+                                      client JavaScript -- <details> is the control. */}
+                                  <details className="d-inline-block text-start">
+                                    <summary className="btn btn-sm btn-outline-secondary">Edit</summary>
+                                    <form
+                                      action={editLineAction.bind(null, line.id)}
+                                      className="card card-body mt-2 mb-0 shadow-sm"
+                                      style={{ minWidth: "18rem" }}
+                                    >
+                                      <div className="mb-2">
+                                        <label className="form-label font-size-12" htmlFor={`message-${line.id}`}>
+                                          What it says
+                                        </label>
+                                        <input
+                                          id={`message-${line.id}`}
+                                          name="message"
+                                          defaultValue={line.message}
+                                          maxLength={200}
+                                          required
+                                          className="form-control form-control-sm"
+                                        />
+                                      </div>
+                                      <div className="mb-2">
+                                        <label className="form-label font-size-12" htmlFor={`url-${line.id}`}>
+                                          Where it goes
+                                        </label>
+                                        <input
+                                          id={`url-${line.id}`}
+                                          name="url"
+                                          defaultValue={line.url ?? ""}
+                                          maxLength={300}
+                                          placeholder="/verified"
+                                          className="form-control form-control-sm"
+                                        />
+                                        <div className="form-text font-size-11">
+                                          A path on this site. Clear the box to remove the link.
+                                        </div>
+                                      </div>
+                                      <div className="mb-2">
+                                        <label className="form-label font-size-12" htmlFor={`sortOrder-${line.id}`}>
+                                          Position
+                                        </label>
+                                        <input
+                                          id={`sortOrder-${line.id}`}
+                                          name="sortOrder"
+                                          type="number"
+                                          defaultValue={line.sortOrder}
+                                          className="form-control form-control-sm"
+                                        />
+                                      </div>
+                                      <button type="submit" className="btn btn-sm btn-primary">
+                                        Save line
+                                      </button>
+                                    </form>
+                                  </details>
                                   <form action={toggleLineAction.bind(null, line.id, !line.isActive)}>
                                     <button type="submit" className="btn btn-sm btn-outline-secondary">
                                       {line.isActive ? "Switch off" : "Switch on"}

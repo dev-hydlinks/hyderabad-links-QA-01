@@ -49,7 +49,7 @@ BEGIN
 END
 ELSE PRINT 'ok: a new listing is on the free plan';
 
-IF (SELECT photo_limit + video_limit + logo_limit FROM plans WHERE slug = 'free') <> 0
+IF (SELECT photo_limit + video_limit + logo_limit + award_limit FROM plans WHERE slug = 'free') <> 0
 BEGIN
     SET @failed = @failed + 1; PRINT 'FAIL: the free plan should include no media';
 END
@@ -69,9 +69,11 @@ BEGIN
 END
 ELSE PRINT 'ok: Verified plan price is 39900 paise';
 
-IF (SELECT photo_limit FROM plans WHERE slug = 'verified') <> 5
+-- 4 banner images since S0041, where it was 5 under S0029 and 10 before that; 2 awards is new.
+IF (SELECT photo_limit FROM plans WHERE slug = 'verified') <> 4
    OR (SELECT video_limit FROM plans WHERE slug = 'verified') <> 1
    OR (SELECT logo_limit FROM plans WHERE slug = 'verified') <> 1
+   OR (SELECT award_limit FROM plans WHERE slug = 'verified') <> 2
    OR (SELECT grants_verified_badge FROM plans WHERE slug = 'verified') <> 1
 BEGIN
     SET @failed = @failed + 1; PRINT 'FAIL: Verified plan allowances or badge configuration are incorrect';
@@ -144,11 +146,23 @@ BEGIN TRY
 END TRY BEGIN CATCH PRINT 'ok: duplicate storage key rejected'; END CATCH;
 
 -- 7. The constraints refuse rubbish, so a bug in the API cannot store it.
+--    'poster' and not 'banner': since S0041 a banner image *is* the `photo` kind, so naming one
+--    here would be asserting that a real kind is refused. 'award' is the fourth legal kind and is
+--    asserted to be accepted just below.
 BEGIN TRY
     INSERT INTO listing_media (listing_id, kind, storage_key, content_type, byte_size, created_by_user_id)
-    VALUES (@listing, 'banner', 'listings/x/banner/a.jpg', 'image/jpeg', 10, @owner);
+    VALUES (@listing, 'poster', 'listings/x/poster/a.jpg', 'image/jpeg', 10, @owner);
     SET @failed = @failed + 1; PRINT 'FAIL: an unknown media kind was accepted';
 END TRY BEGIN CATCH PRINT 'ok: unknown kind rejected'; END CATCH;
+
+-- An award, with the heading only that kind carries (S0041).
+BEGIN TRY
+    INSERT INTO listing_media (listing_id, kind, storage_key, content_type, byte_size, label, created_by_user_id)
+    VALUES (@listing, 'award', 'listings/x/award/a.jpg', 'image/jpeg', 2048, 'FSSAI licence', @owner);
+    PRINT 'ok: an award and its heading are stored';
+END TRY BEGIN CATCH
+    SET @failed = @failed + 1; PRINT 'FAIL: an award was refused: ' + ERROR_MESSAGE();
+END CATCH;
 
 BEGIN TRY
     INSERT INTO listing_media (listing_id, kind, storage_key, content_type, byte_size, created_by_user_id)

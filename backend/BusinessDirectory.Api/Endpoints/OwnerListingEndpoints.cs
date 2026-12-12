@@ -89,7 +89,15 @@ public static class OwnerListingEndpoints
         /// -- can be added before anything is saved. It is kept out of the five-listing limit and
         /// labelled in the owner's list, and the first save clears it.
         /// </summary>
-        bool IsPlaceholder = false);
+        bool IsPlaceholder = false,
+
+        /// <summary>
+        /// Who to ask for (S0041). The <b>stored</b> value, not the published one: an owner editing
+        /// a lapsed listing still sees what they wrote, the way they still see their link labels.
+        /// Whether it reaches the public page is decided by the public read, and whether it may be
+        /// changed is decided by <see cref="Verified"/>.
+        /// </summary>
+        string? ManagedBy = null);
 
     /// <param name="ListingId">The staged copy's own id. This is what the editor opens.</param>
     /// <param name="Status">draft (private), pending_review (in the queue) or rejected (with a note).</param>
@@ -109,7 +117,7 @@ public static class OwnerListingEndpoints
                  e.effective_plan_slug, e.effective_plan_name, e.is_verified, e.paid_until,
                  (SELECT COUNT_BIG(*) FROM dbo.listing_alerts a
                   WHERE a.listing_id = li.id AND a.acknowledged_at IS NULL) AS open_alerts,
-                 li.staged_for_listing_id, li.is_placeholder
+                 li.staged_for_listing_id, li.is_placeholder, li.managed_by
           FROM dbo.listings li
           JOIN dbo.business_members bm ON bm.business_id = li.business_id AND bm.user_id = @user
           JOIN dbo.listing_entitlements e ON e.listing_id = li.id
@@ -276,6 +284,11 @@ public static class OwnerListingEndpoints
             return Results.ValidationProblem(validation.Errors);
         }
 
+        /* A listing being created is on the Free plan -- `listings.plan_slug` defaults to 'free'
+           and nothing has been bought for a row that does not exist yet -- so it cannot carry a
+           "managed by" name. Dropped rather than refused, as on the save path. */
+        value = value with { ManagedBy = null };
+
         long existing;
         await using (var count = new SqlCommand(
             /* Real listings only. A staged edit is a copy of one that already counts, and a
@@ -436,6 +449,17 @@ public static class OwnerListingEndpoints
         if (validation.Value is not { } value)
         {
             return Results.ValidationProblem(validation.Errors);
+        }
+
+        /* Who to ask for is a Verified field (S0041). A listing that may not set it keeps whatever
+           is stored rather than being refused: the field is not on the free form, so a 400 would be
+           describing something the owner never saw -- the same call `OwnerLinkEndpoints` makes
+           about a link label. Keeping the stored value rather than clearing it is what makes a
+           lapse non-destructive: the name stays in the row, the public SELECT stops publishing it,
+           and renewing brings it straight back. */
+        if (!lockResult.Value.Verified)
+        {
+            value = value with { ManagedBy = lockResult.Value.ManagedBy };
         }
 
         var currentStatus = lockResult.Value.Status;
@@ -695,7 +719,8 @@ public static class OwnerListingEndpoints
                nobody has saved yet. */
             PendingChanges: null,
             StagedForListingId: r.IsDBNull(24) ? null : r.GetInt64(24),
-            IsPlaceholder: r.GetBoolean(25));
+            IsPlaceholder: r.GetBoolean(25),
+            ManagedBy: r.IsDBNull(26) ? null : r.GetString(26));
     }
 
     private static async Task<OwnerListingDto?> LoadOwned(SqlConnection conn, SqlTransaction? tx, long userId, long listingId, CancellationToken ct)
@@ -1117,7 +1142,7 @@ public static class OwnerListingEndpoints
     }
 
     /// <summary>Locks the row so two edits cannot interleave. Returns null if the listing is not the caller's.</summary>
-    private static async Task<(string Status, double Latitude, double Longitude, string LocalitySlug, bool Staged, bool IsPlaceholder)?> LockOwned(
+    private static async Task<(string Status, double Latitude, double Longitude, string LocalitySlug, bool Staged, bool IsPlaceholder, bool Verified, string? ManagedBy)?> LockOwned(
         SqlConnection conn, SqlTransaction tx, long userId, long listingId, CancellationToken ct)
     {
         await using var command = new SqlCommand(
@@ -1127,16 +1152,22 @@ public static class OwnerListingEndpoints
                transaction, which is what FOR UPDATE did. */
             @"SELECT li.status, li.location.Lat, li.location.Long, lo.slug,
                      CASE WHEN li.staged_for_listing_id IS NULL THEN 0 ELSE 1 END,
-                     li.is_placeholder
+                     li.is_placeholder,
+                     -- Whether this listing may set `managed_by`, and what it has stored now.
+                     -- From the entitlement view, so a lapsed period loses the right on the next
+                     -- save while the saved name itself stays in the row.
+                     e.is_verified, li.managed_by
               FROM dbo.listings li WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
               JOIN dbo.business_members bm ON bm.business_id = li.business_id AND bm.user_id = @user
+              JOIN dbo.listing_entitlements e ON e.listing_id = li.id
               JOIN dbo.localities lo ON lo.id = li.locality_id
               WHERE li.id = @id AND li.status <> 'archived'", conn, tx);
         command.Parameters.AddWithValue("user", userId);
         command.Parameters.AddWithValue("id", listingId);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
-            ? (reader.GetString(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetString(3), reader.GetInt32(4) == 1, reader.GetBoolean(5))
+            ? (reader.GetString(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetString(3), reader.GetInt32(4) == 1, reader.GetBoolean(5),
+               reader.GetBoolean(6), reader.IsDBNull(7) ? null : reader.GetString(7))
             : null;
     }
 

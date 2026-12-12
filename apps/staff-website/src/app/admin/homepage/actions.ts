@@ -8,6 +8,7 @@ import {
   setCategoryPopular,
   setCategorySortOrder,
   setScrollingTextActive,
+  updateScrollingText,
 } from "@/lib/admin-api";
 import { revalidatePublicPages } from "@/lib/revalidate";
 
@@ -64,6 +65,31 @@ export async function addLineAction(formData: FormData): Promise<void> {
   }
 
   await back("/admin/homepage/scrolling-text", "Added.");
+}
+
+/**
+ * Fixes a line's wording, link or position.
+ *
+ * The link is passed through exactly as typed, blank included: the API reads a blank one as
+ * "take the link off" and a missing one as "leave it alone", and from a form the field is always
+ * present, so a cleared box has to mean what it looks like it means.
+ */
+export async function editLineAction(id: number, formData: FormData): Promise<void> {
+  const message = String(formData.get("message") ?? "").trim();
+  const url = String(formData.get("url") ?? "").trim();
+  const sortOrder = Number.parseInt(String(formData.get("sortOrder") ?? ""), 10);
+
+  if (message === "") fail("/admin/homepage/scrolling-text", "A line needs something to say.");
+  if (!Number.isSafeInteger(sortOrder)) {
+    fail("/admin/homepage/scrolling-text", "That position is not a number.");
+  }
+
+  const result = await updateScrollingText(id, { message, url, sortOrder });
+  if (!result.ok) {
+    fail("/admin/homepage/scrolling-text", Object.values(result.fieldErrors)[0] ?? result.message);
+  }
+
+  await back("/admin/homepage/scrolling-text", "Line saved.");
 }
 
 export async function toggleLineAction(id: number, isActive: boolean): Promise<void> {

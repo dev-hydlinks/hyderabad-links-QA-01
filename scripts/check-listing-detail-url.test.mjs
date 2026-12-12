@@ -503,12 +503,18 @@ test("the select list of DetailSelect is read by position, correctly", () => {
   assert.equal(constant.name, "DetailSelect");
 
   const list = selectList(constant.sql);
-  assert.equal(list.length, 28, `DetailSelect should select 28 columns, read ${list.length}`);
+  /* 29 since S0041 added `li.managed_by` on the end, so the super-admin form can show the stored
+     contact name instead of only ever being able to send a blank. The count is asserted rather
+     than derived on purpose: this result set is read by index, a column inserted in the middle
+     shifts every read after it, and that has already happened once here (see below). A new column
+     goes last, and this number goes up by one with it. */
+  assert.equal(list.length, 29, `DetailSelect should select 29 columns, read ${list.length}`);
   assert.equal(list[11], "li.location.Lat");
   assert.equal(list[12], "li.location.Long");
   assert.equal(list[13], "ci.slug");
   assert.equal(list[14], "lo.slug");
   assert.equal(list[16], "pc.slug");
+  assert.equal(list[28], "li.managed_by");
 });
 
 test("the checker calls the defect a defect, and the fix a fix", () => {

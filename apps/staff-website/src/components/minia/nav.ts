@@ -114,7 +114,13 @@ export const ADMIN_NAV: MiniaNavItem[] = [
       { label: "Categories & Subcategories", href: "/admin/categories", permission: PERM.taxonomyManage },
       { label: "Areas / Locations", href: "/admin/locations", permission: PERM.taxonomyManage },
       { label: "Requests", href: "/admin/suggestions", permission: PERM.taxonomyManage },
-      { label: "Listing Groups", href: "/super-admin/featured", permission: PERM.listingsFeature },
+      /* "Listing Groups" is deliberately not here. It pointed at `/super-admin/featured` and was
+         gated on `listings.feature`, which is on `AdminPermissions.SuperAdminOnly`: the admin role
+         is not granted it by R003, and `AdminAccess.Authorize` refuses it on the admin surface even
+         to an account that somehow held it. So `visibleNav` dropped the row for every admin who
+         has ever signed in, and on the one account that could see it the link was cross-surface and
+         rendered inert. It described a capability this surface does not have. Curating the shelves
+         is a super-admin job and the super-admin menu is where it is offered. */
     ],
   },
   { label: "SEO Management", href: "/admin/seo", icon: "fas fa-chart-line", permission: PERM.seoManage },

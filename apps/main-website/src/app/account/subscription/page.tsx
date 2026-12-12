@@ -55,15 +55,21 @@ export default async function SubscriptionsPage() {
               </span>
             </p>
           </div>
-          {/* The same six things the per-listing Plan and payment screen lists, in the same order.
-              They had drifted: this screen offered four and left out Promote and Ads entirely, so
-              an owner who reached it from the dashboard nav saw a smaller plan than the one the
-              listing's own screen was selling for the same ₹399. The two not finished yet say so
-              rather than being quietly dropped. */}
+          {/* The same things the per-listing Plan and payment screen lists, in the same order.
+              They had drifted once already: this screen offered four and left out Promote and Ads
+              entirely, so an owner who reached it from the dashboard nav saw a smaller plan than
+              the one the listing's own screen was selling for the same ₹399. The two not finished
+              yet say so rather than being quietly dropped. */}
           <ul className="mt-4 grid gap-2 text-sm font-medium text-ink sm:grid-cols-2">
             <li>The Verified badge on the public page</li>
-            <li>Up to {paidPlan.photoLimit} photos and a logo</li>
+            <li>Up to {paidPlan.photoLimit} banner images and a logo</li>
             <li>Up to {paidPlan.videoLimit} videos</li>
+            <li>Up to {paidPlan.awardLimit ?? 0} awards or certifications, each with its own heading</li>
+            <li>Tell customers who to ask for</li>
+            <li>Up to {paidPlan.languageLimit ?? 0} languages spoken</li>
+            <li>Up to {paidPlan.faqLimit ?? 0} questions and answers</li>
+            <li>Up to {paidPlan.contentSectionLimit ?? 0} sections with your own headings</li>
+            <li>A contact form, so enquiries reach your dashboard</li>
             <li>Your own names for your links, instead of Link 1, Link 2</li>
             <li>
               Promote <span className="text-muted">&middot; coming soon</span>

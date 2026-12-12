@@ -27,7 +27,18 @@ public static class SchemaContract
     /// below it must be recorded in <c>dbo.SchemaVersions</c> before this build is deployed.
     ///
     /// <para>
-    /// <b>Why 34, and how it was arrived at.</b> Not because <c>S0034</c> is the highest migration
+    /// <b>Why 41.</b> It happens to be the highest migration present, which is usually the sign of
+    /// a meaningless number -- here it is not. <c>S0041</c> adds <c>plans.award_limit</c>,
+    /// <c>plans.language_limit</c>, <c>listing_media.label</c>, <c>listings.managed_by</c> and
+    /// <c>dbo.listing_visible_attributes</c>, and this build selects all five in ordinary queries
+    /// with no probe and no fallback: the owner's media and attributes screens, the public listing
+    /// page, the plan screen and the staged-copy writer. Against an <c>S0040</c> database they
+    /// answer 500. So this migration cannot be deployed after its API, which is the difference
+    /// between it and <c>S0039</c>.
+    /// </para>
+    ///
+    /// <para>
+    /// <b>Why it was 34, kept because the reasoning is the same shape.</b> Not because <c>S0034</c> was the highest migration
     /// present -- that would make this number meaningless. It is 34 because the code in this build
     /// reads objects from <c>S0034</c> in ordinary queries, with no feature flag, no
     /// <c>COL_LENGTH</c> or <c>OBJECT_ID</c> probe and no fallback, so against an <c>S0029</c>
@@ -82,7 +93,7 @@ public static class SchemaContract
 
        dbo.slug_history is *not* what sets this number. That table has existed since S0001; what
        changed is that something finally reads and writes it. */
-    public const int MinimumSchemaVersion = 38;
+    public const int MinimumSchemaVersion = 41;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately
@@ -102,25 +113,22 @@ public static class SchemaContract
     /// </summary>
     public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>
     {
-        [39] =
-            "S0039 widens notifications_kind_check and notifications_subject_type_check and adds a "
-            + "unique index, for the welcome, listing-submitted and staff-notification emails. This "
-            + "build does not need it: all three are written after the request they belong to has "
-            + "committed, in RegistrationNotifications and ListingSubmissionNotifications, which "
-            + "catch SqlException and log it -- so against an S0038 database the three new emails "
-            + "are simply not sent and nothing else changes. No ordinary query reads anything this "
-            + "migration creates. Deploy-first is therefore safe here, and the deployment does not "
-            + "have to wait on the migration. What the environment loses until S0039 is applied is "
-            + "exactly those three notifications, and a logged error each time one is attempted.",
+        /* Empty, because the minimum is now the highest migration present.
 
-        [40] =
-            "S0040 places the 17 categories under their 7 segments -- the mapping S0030 already "
-            + "carried, which never ran here -- and adds dbo.url_tombstones so a deleted listing's "
-            + "URL redirects instead of answering 404. This build does not need either. The "
-            + "placement is data: unplaced categories make the seven segment pages unindexable, "
-            + "which is what they already were. Both the read and the write of the tombstone table "
-            + "are wrapped in IF OBJECT_ID(...) IS NOT NULL in Listings/UrlTombstones.cs, so "
-            + "against an S0039 database a 404 stays a 404 and a delete still succeeds without "
-            + "recording one. Nothing throws, and nothing else reads this table.",
+           S0039 and S0040 were listed here while the minimum was 38, each with the reason this
+           build could run without it: S0039's three notification kinds are written after the
+           request has committed and the failure is caught and logged, and S0040's category
+           placement is data while its `url_tombstones` reads and writes are wrapped in
+           `IF OBJECT_ID(...) IS NOT NULL`. Both entries are gone rather than kept, because
+           `SchemaContractTests` refuses a version at or below the minimum: it is a statement about
+           what may be absent, and neither may be absent now.
+
+           S0041 is deliberately not listed either. The minimum was raised to it instead, because
+           this build reads `plans.award_limit`, `plans.language_limit`, `listing_media.label`,
+           `listings.managed_by` and `dbo.listing_visible_attributes` in ordinary queries with no
+           COL_LENGTH probe and no fallback. Against an S0040 database the owner's media screen,
+           the attributes screen, the public listing page and the plan screen all fail rather than
+           degrade, so the migration has to be applied before this API is deployed -- not after,
+           which is the order S0029 and S0039 could use and this one cannot. */
     };
 }

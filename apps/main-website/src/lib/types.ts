@@ -87,10 +87,17 @@ export type ListingDetail = {
   faqs: ListingFaq[];
   contentSections: ListingContentSection[];
   /**
-   * What the business offers, the languages it speaks and what it has on site. Free on every
-   * plan, unlike links and FAQs: these help the visitor choose.
+   * What the business offers, the languages it speaks and what it has on site. Offerings and
+   * amenities are free on every plan, because they help the visitor choose; the languages list is
+   * part of the Verified plan since S0041 and the API leaves it out of this array on a free or
+   * lapsed listing, as it does with the FAQs.
    */
   attributes: ListingAttribute[];
+  /**
+   * Who to ask for. Null on a free or lapsed listing: the API gates it on the same entitlement
+   * that drives the badge, so this page shows what it is given rather than deciding.
+   */
+  managedBy: string | null;
 };
 
 /** `kind` is "offering", "language" or "amenity". */
@@ -127,10 +134,12 @@ export type ListingLink = {
 
 /** One file on a public listing page. */
 export type ListingMedia = {
-  kind: "logo" | "photo" | "video";
+  kind: "logo" | "photo" | "video" | "award";
   url: string;
   width: number | null;
   height: number | null;
+  /** An award's own heading (S0041). Null for a logo, a photo and a video. */
+  label: string | null;
 };
 
 /** One URL for the sitemap. `lastModified` is only known for listings. */
@@ -354,6 +363,10 @@ export type PublicPlan = {
   canNameLinks?: boolean;
   faqLimit: number;
   contentSectionLimit: number;
+  /** Awards and certifications (S0041). Absent on an API from before it. */
+  awardLimit?: number;
+  /** How many languages the plan may list (S0041). Absent on an API from before it. */
+  languageLimit?: number;
   grantsVerifiedBadge: boolean;
 };
 

@@ -121,14 +121,16 @@ BEGIN
 END
 ELSE PRINT 'ok: a current subscription grants the badge, with links unlimited on both plans';
 
--- 3. The paid listing also gets the Verified media allowance, which S0029 made 5 photos, 1 video
---    and 1 logo.
+-- 3. The paid listing also gets the Verified media allowance: 4 banner images, 1 video and 1 logo.
+--    Four since S0041, five under S0029 and ten before that -- the figure the owner decided, and
+--    asserted here because a plan that quietly grants more than it sells is a promise broken on a
+--    page somebody paid for.
 SELECT @n = photo_limit FROM dbo.listing_entitlements WHERE listing_id = @paid;
-IF @n <> 5
+IF @n <> 4
 BEGIN
-    SET @failed = @failed + 1; PRINT 'FAIL: paid photo_limit was ' + CAST(@n AS varchar(10)) + ', expected 5';
+    SET @failed = @failed + 1; PRINT 'FAIL: paid photo_limit was ' + CAST(@n AS varchar(10)) + ', expected 4';
 END
-ELSE PRINT 'ok: the paid listing gets five photo slots';
+ELSE PRINT 'ok: the paid listing gets four banner slots';
 
 SELECT @n = video_limit FROM dbo.listing_entitlements WHERE listing_id = @paid;
 IF @n <> 1

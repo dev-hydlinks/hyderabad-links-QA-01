@@ -293,17 +293,33 @@ BEGIN
 END
 ELSE PRINT 'ok: Free and Verified are the only plans that exist';
 
--- 18. The paid plan is still what S0009 set it to. If the price or the allowance in the database
---     ever drifts from Rs 399 / 5 photos / 1 video, the API would charge or grant the new figure
---     silently, because it reads both from here. S0029 set these numbers.
+-- 18. The whole paid row, asserted rather than assumed. If the price or any allowance in the
+--     database ever drifts, the API would charge or grant the new figure silently, because it reads
+--     all of them from here.
+--
+--     The banner allowance is 4 (S0041; it was 5 under S0029 and 10 before that), and awards and
+--     languages are checked too, because they are what the tier now sells. R004_plans.sql carries
+--     the same numbers and re-runs after every migrate, so a figure changed in a migration and not
+--     in that seed is undone seconds later in the same command -- which is what happened to S0029.
 IF NOT EXISTS (SELECT 1 FROM dbo.plans
                WHERE slug = 'verified' AND is_active = 1 AND grants_verified_badge = 1
-                 AND price_paise = 39900 AND photo_limit = 5 AND video_limit = 1 AND logo_limit = 1)
+                 AND price_paise = 39900 AND photo_limit = 4 AND video_limit = 1 AND logo_limit = 1
+                 AND award_limit = 2 AND language_limit = 12)
 BEGIN
     SET @failed = @failed + 1;
-    PRINT 'FAIL: the verified plan is not Rs 399 for 5 photos, 1 video and 1 logo';
+    PRINT 'FAIL: the verified plan is not Rs 399 for 4 banners, 1 video, 1 logo, 2 awards and 12 languages';
 END
-ELSE PRINT 'ok: the paid plan is Rs 399 a year for the badge, 5 photos, 1 video and 1 logo';
+ELSE PRINT 'ok: the paid plan is Rs 399 a year for the badge, 4 banners, 1 video, 1 logo, 2 awards and 12 languages';
+
+-- 18b. And the Free plan grants none of the four, so nothing leaks to an unpaid listing.
+IF NOT EXISTS (SELECT 1 FROM dbo.plans
+               WHERE slug = 'free' AND photo_limit = 0 AND video_limit = 0 AND logo_limit = 0
+                 AND award_limit = 0 AND language_limit = 0 AND grants_verified_badge = 0)
+BEGIN
+    SET @failed = @failed + 1;
+    PRINT 'FAIL: the free plan grants media, awards, languages or the badge';
+END
+ELSE PRINT 'ok: the free plan grants no logo, no banners, no video, no awards and no languages';
 
 IF @failed > 0
 BEGIN

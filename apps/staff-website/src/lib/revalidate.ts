@@ -182,6 +182,29 @@ export function pagesAffectedBy(listing: {
 }
 
 /**
+ * The public pages an approved owner edit changes.
+ *
+ * `pagesAffectedBy` on the listing *as it now stands*, plus the address it used to be at.
+ *
+ * Both halves matter. An approval replaces `listing_categories` along with everything else
+ * (`StagedListings.ApproveAsync`), so an owner who refiles their business moves its canonical URL:
+ * the new address has never been rendered, and the old one has just become a redirect while still
+ * sitting in the cache as a page. Refreshing only one of them leaves the other wrong, in opposite
+ * directions.
+ *
+ * `previousUrl` is whatever the compare screen was showing before the decision. It is dropped when
+ * it is null or unchanged, so the ordinary case -- an edit that moves nothing -- asks for exactly
+ * what `pagesAffectedBy` asks for and no more.
+ */
+export function approvedChangePages(
+  listing: { url: string | null; citySlug: string; localitySlug: string; categorySlug: string | null },
+  previousUrl: string | null,
+): string[] {
+  const moved = previousUrl !== null && previousUrl !== listing.url;
+  return tidy([...pagesAffectedBy(listing), moved ? previousUrl : null]);
+}
+
+/**
  * The pages that list categories. Used when a category is added, renamed, reordered, switched off
  * or removed: all four change the lists without necessarily changing any one category's own page.
  */

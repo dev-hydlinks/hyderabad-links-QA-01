@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { EnquiryForm } from "@/components/EnquiryForm";
+import { ListingAwards } from "@/components/ListingAwards";
 import { PageHero } from "@/components/PageHero";
 import { ListingAttributes } from "@/components/ListingAttributes";
 import { ListingContent, ListingFaqs } from "@/components/ListingFaqs";
@@ -96,10 +97,11 @@ export async function listingMetadata(target: Target): Promise<Metadata> {
 /**
  * The facts panel.
  *
- * Only what the API actually returns is listed. The reference page also shows a rating, opening
- * hours, a services list, languages spoken, a contact person and social links; **none of those
- * have tables yet**, so they are left out rather than shown empty or invented. When those tables
- * exist, this is the function to extend.
+ * Only what the API actually returns is listed. Opening hours (S0019), the services and languages
+ * lists (S0024) and the social links (S0009) have since been built and render in panels of their
+ * own rather than as facts; the contact person is here as "Managed by" (S0041). A rating is still
+ * the one thing the reference page shows that has no table, so it is left out rather than shown
+ * empty or invented.
  */
 function factsFor(listing: ListingDetail): { label: string; value: React.ReactNode }[] {
   const facts: { label: string; value: React.ReactNode }[] = [];
@@ -134,6 +136,11 @@ function factsFor(listing: ListingDetail): { label: string; value: React.ReactNo
         </a>
       ),
     });
+  }
+  /* Null unless the listing is Verified: the API gates it in the SELECT, so there is nothing to
+     decide here. */
+  if (listing.managedBy) {
+    facts.push({ label: "Managed by", value: listing.managedBy });
   }
   if (listing.websiteUrl) {
     facts.push({
@@ -199,7 +206,15 @@ export async function ListingView({ target }: { target: Target }) {
   // An older listing has no media at all; a plan may also allow none. Both read as an empty list.
   const media = listing.media ?? [];
   const logo = media.find((item) => item.kind === "logo");
-  const images = media.filter((item) => item.kind !== "video").map((item) => item.url);
+  /* The logo and the banner images, which are what this business looks like. Awards are
+     deliberately left out: a certificate is a document, and listing one as the business's `image`
+     in structured data invites a search result that shows a licence where a shop front belongs.
+     Pinned to the two kinds rather than written as "not a video", so a fifth kind is left out by
+     default instead of being swept in. */
+  const images = media
+    .filter((item) => item.kind === "logo" || item.kind === "photo")
+    .map((item) => item.url);
+  const awards = media.filter((item) => item.kind === "award");
 
   return (
     <>
@@ -373,11 +388,13 @@ export async function ListingView({ target }: { target: Target }) {
         {listing.openingHours.length > 0 ||
         listing.contentSections.length > 0 ||
         listing.faqs.length > 0 ||
-        listing.attributes.length > 0 ? (
+        listing.attributes.length > 0 ||
+        awards.length > 0 ? (
           <div className="mt-10 grid gap-5 lg:grid-cols-[1fr_320px] lg:items-start">
             <div className="grid gap-5">
               <ListingContent sections={listing.contentSections} />
               <ListingAttributes attributes={listing.attributes} />
+              <ListingAwards awards={awards} businessName={listing.name} />
               <ListingFaqs faqs={listing.faqs} businessName={listing.name} />
             </div>
             <OpeningHoursPanel hours={listing.openingHours} status={listing.openStatus} />

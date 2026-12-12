@@ -346,6 +346,20 @@ public static class SuperAdminListingEndpoints
             longitude = reader.GetDouble(2);
         }
 
+        /* `managed_by` is written exactly as sent, blank included.
+
+           This used to coalesce to the stored value, because the screen had no field for it and an
+           omitted one had to mean "not sent" rather than "clear it". The screen now carries the
+           field and prefills it from `AdminListingDto.ManagedBy`, so the old guard had become the
+           bug: a super admin could set a name through no route at all and could never remove one,
+           while the owner's own form -- behind the Verified plan -- could do both.
+
+           This endpoint is a whole-listing PUT and every other field already replaces rather than
+           merges, so taking the value as given is the consistent rule rather than a special case.
+           Verified gating does not apply on this surface: it is the owner's *purchase* that is
+           gated, and a super admin corrects what a business bought. The public page still hides the
+           name unless the listing is verified, so clearing the plan still hides it. */
+
         if (status == "archived")
         {
             return Results.Problem("This listing is archived and can no longer be edited.", statusCode: StatusCodes.Status409Conflict);

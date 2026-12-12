@@ -16,7 +16,9 @@ public sealed record ListingInput(
     string? PhoneWhatsapp,
     string? WebsiteUrl,
     double? Latitude,
-    double? Longitude)
+    double? Longitude,
+    /// <summary>Who to ask for (S0041). A Verified field; the plan is checked where it is saved.</summary>
+    string? ManagedBy = null)
 {
     /// <summary>
     /// Whether the owner pressed Submit rather than Save Changes.
@@ -46,13 +48,17 @@ public sealed record ValidListing(
     string? PhoneWhatsapp,
     string? WebsiteUrl,
     double? Latitude,
-    double? Longitude);
+    double? Longitude,
+    string? ManagedBy = null);
 
 public sealed record ListingValidationResult(ValidListing? Value, Dictionary<string, string[]> Errors);
 
 public static partial class ListingValidator
 {
     public const string DefaultCity = "hyderabad";
+
+    /// <summary>`listings.managed_by` is `nvarchar(120)` in S0041.</summary>
+    public const int MaxManagedByLength = 120;
 
     // A rough box around Hyderabad. A map point outside it is almost certainly a mistake.
     public const double MinLatitude = 17.0, MaxLatitude = 17.9, MinLongitude = 78.0, MaxLongitude = 78.9;
@@ -173,6 +179,19 @@ public static partial class ListingValidator
             }
         }
 
+        /* Who to ask for. A person's name or a role, so the only rules are length and the
+           character rule every other free-text field here gets -- the plan is not consulted: that
+           is OwnerListingEndpoints' job, where the entitlement is already being read. */
+        var managedBy = Clean(input.ManagedBy);
+        if (managedBy is not null && managedBy.Length > MaxManagedByLength)
+        {
+            Fail("managedBy", $"Keep this under {MaxManagedByLength} characters.");
+        }
+        else if (managedBy is not null && HasBadCharacters(managedBy, allowNewlines: false))
+        {
+            Fail("managedBy", "This contains characters that are not allowed (such as < or >).");
+        }
+
         if (input.Latitude.HasValue != input.Longitude.HasValue)
         {
             Fail("latitude", "Send both latitude and longitude, or neither.");
@@ -190,7 +209,7 @@ public static partial class ListingValidator
         }
 
         return new ListingValidationResult(
-            new ValidListing(name!, description, city, locality, category!, address, pincode, phonePrimary!, phoneWhatsapp, website, input.Latitude, input.Longitude),
+            new ValidListing(name!, description, city, locality, category!, address, pincode, phonePrimary!, phoneWhatsapp, website, input.Latitude, input.Longitude, managedBy),
             errors);
     }
 

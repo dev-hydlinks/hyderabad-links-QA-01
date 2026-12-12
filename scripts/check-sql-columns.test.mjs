@@ -507,43 +507,32 @@ const scan = scanApi(schema);
 
 
 // ---------------------------------------------------------------------------------------------
-// 4. One defect this check found, which is real and is not fixed here.
+// 4. References known to be wrong, so that new ones still fail the build.
 // ---------------------------------------------------------------------------------------------
 
 /**
  * References that are genuinely wrong today, recorded so that <b>new</b> ones still fail the build.
  *
- * <b>`dbo.listing_entitlements` lost two columns and six readers still ask for them.</b>
- * `S0020__listing_faqs_and_content.sql` added `p.faq_limit` and `p.content_section_limit` to the
- * view, and `S0029__verified_limits_and_unlimited_links.sql` re-stated the view and kept them,
- * saying so in a comment. `S0034__listing_staging.sql` then re-stated it again -- to resolve a
- * staged listing to its parent -- and <b>left both columns out</b>. `CREATE OR ALTER VIEW` replaces
- * the whole definition, so from S0034 onwards the view does not produce them. No later migration
- * puts them back: S0034 holds the last of the four definitions.
+ * <b>Empty, and the defect it was opened for is fixed.</b> `S0020__listing_faqs_and_content.sql`
+ * added `p.faq_limit` and `p.content_section_limit` to `dbo.listing_entitlements`;
+ * `S0029__verified_limits_and_unlimited_links.sql` re-stated the view and kept them, saying so in a
+ * comment; `S0034__listing_staging.sql` re-stated it again -- from S0009's text, to resolve a
+ * staged listing to its parent -- and left both out. `CREATE OR ALTER VIEW` replaces the whole
+ * definition, so from S0034 onwards the view stopped producing them, and six readers went on
+ * selecting them: `OwnerListingContentEndpoints`, `SuperAdminListingContentEndpoints`,
+ * `dbo.listing_visible_faqs` and `dbo.listing_visible_content`.
  *
- * What that breaks, on any database with S0034 applied -- which includes the QA database, at schema
- * version 38:
+ * `S0041__awards_managed_by_and_language_allowance.sql` re-states the view once more -- it has to,
+ * to add `award_limit` and `language_limit` -- and puts both columns back while keeping S0034's
+ * `COALESCE(li.staged_for_listing_id, li.id)` join, so neither half of the history is lost. The six
+ * entries that used to be here are gone with it.
  *
- *   - `OwnerListingContentEndpoints.ReadAllowance` and `SuperAdminListingContentEndpoints.ReadAllowance`
- *     select both columns, so reading or writing a listing's FAQs or About sections answers 500;
- *   - `dbo.listing_visible_faqs` and `dbo.listing_visible_content` (S0020) read them from the view
- *     too, so selecting from either of those fails as well. A view is not schema-bound, so
- *     redefining what it depends on succeeded and only querying it afterwards fails.
- *
- * It is the same shape of fault as `users.phone`, found the same way, and it is the reason this
- * check is worth having rather than a hypothetical one. <b>It is not fixed here:</b> putting the two
- * columns back is a new migration, and migrations are not this task's to write or to run. Each entry
- * must be removed when it is fixed -- the test below fails if one of them stops being found, so the
- * list cannot outlive the bug.
+ * It was the same shape of fault as `users.phone`, found the same way, and it is the reason this
+ * check is worth having rather than a hypothetical one. The list stays, empty: an entry belongs
+ * here only while a reference is knowingly wrong, and the test below fails if one stops being
+ * found, so it cannot outlive the bug it describes.
  */
-const KNOWN_BROKEN = [
-  { file: "backend/BusinessDirectory.Api/Endpoints/OwnerListingContentEndpoints.cs", reference: "e.faq_limit" },
-  { file: "backend/BusinessDirectory.Api/Endpoints/OwnerListingContentEndpoints.cs", reference: "e.content_section_limit" },
-  { file: "backend/BusinessDirectory.Api/Endpoints/SuperAdminListingContentEndpoints.cs", reference: "e.faq_limit" },
-  { file: "backend/BusinessDirectory.Api/Endpoints/SuperAdminListingContentEndpoints.cs", reference: "e.content_section_limit" },
-  { file: "database/sqlserver/migrations/S0020__listing_faqs_and_content.sql", reference: "e.faq_limit" },
-  { file: "database/sqlserver/migrations/S0020__listing_faqs_and_content.sql", reference: "e.content_section_limit" },
-];
+const KNOWN_BROKEN = [];
 
 const asKey = (f) => `${f.file}  ${f.reference}`;
 const KNOWN_KEYS = new Set(KNOWN_BROKEN.map(asKey));
@@ -702,25 +691,27 @@ test("every alias.column in the API names a column that exists", () => {
   );
 });
 
-test("the defect this check found is still there, and is still the only one", () => {
-  /* The other half of KNOWN_BROKEN. Without this, fixing the view would leave six stale entries
-     behind and the check would go on excusing references that had become correct -- which is how an
-     allow-list quietly turns into a blindfold. When this fails, delete the entry it names. */
+test("every recorded defect is still a defect, and is still the only one", () => {
+  /* The other half of KNOWN_BROKEN. Without this, fixing a reference would leave a stale entry
+     behind and the check would go on excusing something that had become correct -- which is how an
+     allow-list quietly turns into a blindfold. When this fails, delete the entry it names.
+
+     The list is empty now, so what this asserts is that it should stay empty: `scan.findings`
+     must be 0, and any new bad reference fails here as well as in the test above. */
   const found = new Set(scan.findings.map(asKey));
 
   for (const entry of KNOWN_BROKEN) {
     assert.ok(
       found.has(asKey(entry)),
-      `${asKey(entry)} is no longer a bad reference. If dbo.listing_entitlements now produces that `
-      + `column again, remove this entry from KNOWN_BROKEN.`,
+      `${asKey(entry)} is no longer a bad reference. If the view now produces that column again, `
+      + `remove this entry from KNOWN_BROKEN.`,
     );
   }
 
-  // Every one of them is the same root cause, so the count is a fact about that cause.
   assert.equal(
     scan.findings.length,
     KNOWN_BROKEN.length,
-    "the recorded defect should account for every finding",
+    "the recorded defects should account for every finding",
   );
 });
 

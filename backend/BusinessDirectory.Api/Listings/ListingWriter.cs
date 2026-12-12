@@ -183,11 +183,11 @@ public static class ListingWriter
             @"DECLARE @inserted TABLE (id bigint);
 
               INSERT INTO dbo.listings (business_id, locality_id, slug, name, description, address_line, pincode, location,
-                                    phone_primary, phone_whatsapp, website_url, status, source, created_by_user_id, published_at)
+                                    phone_primary, phone_whatsapp, website_url, managed_by, status, source, created_by_user_id, published_at)
               OUTPUT inserted.id INTO @inserted
               VALUES (@business, @locality, @slug, @name, @description, @address, @pincode,
                       geography::Point(@lat, @lng, 4326),
-                      @phone, @whatsapp, @website, @status, @source, @user,
+                      @phone, @whatsapp, @website, @managedBy, @status, @source, @user,
                       CASE WHEN @status = 'active' THEN SYSDATETIMEOFFSET() ELSE NULL END);
 
               SELECT id FROM @inserted;", conn, tx);
@@ -203,6 +203,7 @@ public static class ListingWriter
         command.Parameters.AddWithValue("phone", value.PhonePrimary);
         AddText(command, "whatsapp", value.PhoneWhatsapp);
         AddText(command, "website", value.WebsiteUrl);
+        AddText(command, "managedBy", value.ManagedBy);
         command.Parameters.AddWithValue("status", status);
         command.Parameters.AddWithValue("source", source);
         command.Parameters.Add(new SqlParameter("user", SqlDbType.BigInt) { Value = (object?)createdByUserId ?? DBNull.Value });
@@ -228,6 +229,7 @@ public static class ListingWriter
             @"UPDATE dbo.listings SET
                   name = @name, description = @description, address_line = @address, pincode = @pincode,
                   phone_primary = @phone, phone_whatsapp = @whatsapp, website_url = @website,
+                  managed_by = @managedBy,
                   location = geography::Point(@lat, @lng, 4326),
                   updated_at = SYSDATETIMEOFFSET()
               WHERE id = @id", conn, tx);
@@ -239,6 +241,7 @@ public static class ListingWriter
         command.Parameters.AddWithValue("phone", value.PhonePrimary);
         AddText(command, "whatsapp", value.PhoneWhatsapp);
         AddText(command, "website", value.WebsiteUrl);
+        AddText(command, "managedBy", value.ManagedBy);
         // No new map point sent: keep the current one.
         command.Parameters.AddWithValue("lng", value.Longitude ?? currentLongitude);
         command.Parameters.AddWithValue("lat", value.Latitude ?? currentLatitude);

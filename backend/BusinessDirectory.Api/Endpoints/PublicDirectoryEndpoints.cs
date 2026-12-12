@@ -63,7 +63,8 @@ public static class PublicDirectoryEndpoints
     /// One file on a public listing page. Hidden media (over the plan's allowance after a downgrade,
     /// decision D10) is left out entirely, so the public response cannot leak what is not on display.
     /// </summary>
-    public sealed record PublicMediaDto(string Kind, string Url, int? Width, int? Height);
+    /// <param name="Label">An award's own heading (S0041). Null for a logo, a photo and a video.</param>
+    public sealed record PublicMediaDto(string Kind, string Url, int? Width, int? Height, string? Label = null);
 
     public sealed record ListingDetailDto(
         string Slug,
@@ -114,9 +115,18 @@ public static class PublicDirectoryEndpoints
 
         /// <summary>
         /// What the business offers, the languages it speaks and what it has on site (S0024).
-        /// Free on every plan: these are what a visitor reads to decide whether to call.
+        /// Offerings and amenities are free on every plan; the languages list is part of the
+        /// Verified plan since S0041 and is read through <c>listing_visible_attributes</c>, so it
+        /// disappears here while staying in the database when a plan lapses (D10).
         /// </summary>
-        List<PublicAttributeDto> Attributes);
+        List<PublicAttributeDto> Attributes,
+
+        /// <summary>
+        /// Who a visitor should ask for (S0041). A Verified field: null on a free listing and null
+        /// again once a paid period lapses, because the SELECT gates it on the same entitlement
+        /// that drives the badge. The name the owner saved is not deleted by a lapse.
+        /// </summary>
+        string? ManagedBy);
 
     /// <param name="Kind">offering, language or amenity.</param>
     public sealed record PublicAttributeDto(string Kind, string Label);
@@ -491,7 +501,12 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
                      ci.slug, ci.name, lo.slug, lo.name, pc.slug, pc.name, li.id,
                      -- The badge comes from the entitlement view, never from li.plan_slug: that
                      -- column says what was bought, the view says what is still paid for.
-                     e.is_verified
+                     e.is_verified,
+                     /* Who to ask for (S0041), a Verified field. Gated here in the SELECT rather
+                        than filtered out afterwards, so the name a lapsed listing saved is kept in
+                        the row and simply stops being published -- the same bargain the link
+                        labels strike (S0029) and over-allowance media strikes (D10). */
+                     CASE WHEN e.is_verified = 1 THEN li.managed_by END AS managed_by
               FROM dbo.listings li
               JOIN dbo.listing_entitlements e ON e.listing_id = li.id
               JOIN dbo.localities lo ON lo.id = li.locality_id
@@ -556,7 +571,8 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
             extras.OpenStatus,
             extras.Faqs,
             extras.Content,
-            extras.Attributes));
+            extras.Attributes,
+            reader.IsDBNull(18) ? null : reader.GetString(18)));
     }
 
     /// <summary>Everything a listing page needs beyond its own row, read in one round trip.</summary>
@@ -603,9 +619,10 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
     ///   <item>FAQs and content sections come from <c>listing_visible_faqs</c> and
     ///   <c>listing_visible_content</c>, so a lapsed plan hides them without anything being deleted
     ///   and a renewal brings them straight back.</item>
-    ///   <item>Attributes are <i>not</i> gated on the plan: they describe the business to somebody
-    ///   deciding whether to call, and a free listing that cannot say it speaks Telugu is a worse
-    ///   result for the person searching.</item>
+    ///   <item>Offerings and amenities are <i>not</i> gated on the plan: they describe the premises
+    ///   to somebody deciding whether to call. The languages list is, since S0041, so all three are
+    ///   read through <c>listing_visible_attributes</c>, which applies the allowance to that one
+    ///   kind and passes the other two through untouched.</item>
     /// </list>
     /// <para>
     /// The result sets are read in the order they are sent and <c>NextResultAsync</c> moves between
@@ -618,11 +635,11 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
         SqlDatabase db, long listingId, bool isVerified, IMediaStorage storage, CancellationToken ct)
     {
         await using var command = db.CreateCommand(
-            @"-- 1. media, logo first, then photos, then video, each in its display order
-              SELECT kind, storage_key, width, height
+            @"-- 1. media, logo first, then photos, then video, then awards, each in its display order
+              SELECT kind, storage_key, width, height, label
               FROM dbo.listing_visible_media
               WHERE listing_id = @listing
-              ORDER BY CASE kind WHEN 'logo' THEN 0 WHEN 'photo' THEN 1 ELSE 2 END, sort_order, id;
+              ORDER BY CASE kind WHEN 'logo' THEN 0 WHEN 'photo' THEN 1 WHEN 'video' THEN 2 ELSE 3 END, sort_order, id;
 
               -- 2. links, in the owner's chosen order; the label is what the plan gates
               SELECT link_type,
@@ -652,9 +669,12 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
               WHERE listing_id = @listing
               ORDER BY sort_order, id;
 
-              -- 6. offerings, languages and amenities, in display order
+              -- 6. offerings, languages and amenities, in display order. From
+              --    listing_visible_attributes (S0041), not the table: offerings and amenities are
+              --    free on every plan, but the languages list is part of the Verified plan now, so
+              --    a lapse has to hide it the way it hides a photo -- kept, not deleted (D10).
               SELECT kind, label
-              FROM dbo.listing_attributes
+              FROM dbo.listing_visible_attributes
               WHERE listing_id = @listing
               ORDER BY kind, sort_order, id;");
         command.Parameters.AddWithValue("listing", listingId);
@@ -677,7 +697,8 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
                 reader.GetString(0),
                 storage.PublicUrl(reader.GetString(1)),
                 reader.IsDBNull(2) ? null : reader.GetInt32(2),
-                reader.IsDBNull(3) ? null : reader.GetInt32(3)));
+                reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4)));
         }
 
         // 2. links

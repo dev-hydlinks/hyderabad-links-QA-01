@@ -299,16 +299,26 @@ function planLines(plan: {
   photoLimit: number;
   videoLimit: number;
   canNameLinks?: boolean;
+  awardLimit?: number;
 }): { text: string; included: boolean }[] {
+  // `?? 0` for the same reason canNameLinks has a fallback: an API from before S0041 does not send it.
+  const awardLimit = plan.awardLimit ?? 0;
   return [
     { text: "Found by name, category and area", included: true },
     { text: "Customers call or WhatsApp you directly", included: true },
-    { text: "Enquiries in your dashboard", included: true },
     { text: "Opening hours and Open now", included: true },
+    // Verified only since enquiries followed verification; this row read `true` for both plans
+    // until S0041. Call and WhatsApp above are free, which is why they are a separate row.
+    { text: "A contact form, with enquiries in your dashboard", included: plan.grantsVerifiedBadge },
     { text: "Verified badge on your page", included: plan.grantsVerifiedBadge },
     {
-      text: plan.photoLimit > 0 ? `Up to ${plan.photoLimit} photos` : "No photos",
+      text: plan.photoLimit > 0 ? `Up to ${plan.photoLimit} banner images` : "No banner images",
       included: plan.photoLimit > 0,
+    },
+    {
+      text:
+        awardLimit > 0 ? `Up to ${awardLimit} awards or certifications` : "No awards or certifications",
+      included: awardLimit > 0,
     },
     {
       text: plan.videoLimit > 0 ? `Up to ${plan.videoLimit} videos` : "No videos",

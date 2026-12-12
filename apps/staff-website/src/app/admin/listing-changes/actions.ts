@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { approveListingChanges, rejectListingChanges } from "@/lib/admin-api";
-import { revalidatePublicPages, reviewPages } from "@/lib/revalidate";
+import { approvedChangePages, revalidatePublicPages } from "@/lib/revalidate";
 import type { ChangeDecisionState } from "./decision-state";
 
 /**
@@ -26,9 +26,8 @@ export async function decideChangesAction(
     return { note, error: "Say what needs changing. The owner reads this." };
   }
 
-  const result = approving
-    ? await approveListingChanges(listingId)
-    : await rejectListingChanges(listingId, note);
+  const approved = approving ? await approveListingChanges(listingId) : null;
+  const result = approved ?? (await rejectListingChanges(listingId, note));
 
   if (!result.ok) {
     return {
@@ -44,9 +43,16 @@ export async function decideChangesAction(
 
   /* Only an approval changes the public site: a refusal leaves the published listing exactly as it
      was, which is the point of staging the edit. Refreshing on a refusal would be a request that
-     could only produce the same page. */
-  if (approving) {
-    await revalidatePublicPages(reviewPages(listingUrl));
+     could only produce the same page.
+
+     What is refreshed comes from the listing the API hands back, not from `listingUrl`. The edit
+     may have changed the category and so the address, and `listingUrl` is the address from *before*
+     the decision -- it is passed on as the previous one, so the path that has just become a
+     redirect is refreshed too. This used to call `reviewPages`, which asks for the listing page and
+     the homepage: it left search, the category page and both area pages showing the old details,
+     and on a refiled business it refreshed the wrong address entirely. */
+  if (approved?.ok) {
+    await revalidatePublicPages(approvedChangePages(approved.data, listingUrl));
   }
 
   redirect(`/admin/listing-changes?decided=${approving ? "approved" : "rejected"}`);

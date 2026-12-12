@@ -194,9 +194,13 @@ test("the first save of a new listing must name an area", () => {
     /requireLocality: lockResult\.Value\.IsPlaceholder/,
     "the save must require an area for a listing that has never been saved",
   );
+  /* Not anchored to the end of the tuple. It was `bool IsPlaceholder\)\?> LockOwned` and broke the
+     day S0041 added `Verified` and `ManagedBy` after it -- a true failure about nothing, because
+     what this test is for is that the flag is reported at all. The bounded gap keeps it reading the
+     same tuple rather than two unrelated matches. */
   assert.match(
     stripComments(endpoints),
-    /bool Staged, bool IsPlaceholder\)\?> LockOwned/,
+    /bool Staged, bool IsPlaceholder[\s\S]{0,160}?\)\?> LockOwned/,
     "LockOwned must report whether the row has ever been saved, or the rule above cannot be applied",
   );
 });

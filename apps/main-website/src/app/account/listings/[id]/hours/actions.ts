@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidateEditor } from "@/lib/editor-paths";
 import { saveOpeningHours, type OpeningInterval } from "@/lib/owner-api";
 
 export type HoursState = { error?: string; saved?: boolean };
@@ -43,6 +43,6 @@ export async function saveHoursAction(
     return { error: Object.values(result.fieldErrors)[0] ?? result.message };
   }
 
-  revalidatePath(`/account/listings/${listingId}/hours`);
+  revalidateEditor(listingId);
   return { saved: true };
 }

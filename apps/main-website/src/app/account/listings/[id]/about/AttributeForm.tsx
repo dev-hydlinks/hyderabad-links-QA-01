@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 import { RemoveAboutItemButton } from "@/components/account/RemoveAboutItemButton";
+import { LockIcon } from "@/components/account/VerifiedFeatures";
 import { addAttributeAction, type AboutState } from "./actions";
 
 const INPUT =
@@ -55,6 +57,11 @@ export function AttributeForm({
     {},
   );
 
+  /* Nothing allowed at all, which is the Free plan's languages list (S0041). Kept separate from
+     `full` because the answer is "upgrade", not "remove one" -- and there is nothing to remove.
+     Only the languages list can reach this: offerings and amenities have a flat cap no plan
+     changes. */
+  const locked = max === 0;
   const full = used >= max;
   const existing = items.map((item) => item.label);
   const unused = suggestions.filter((s) => !existing.includes(s));
@@ -62,9 +69,12 @@ export function AttributeForm({
   return (
     <form action={formAction} className="rounded-lg border border-line p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-black text-ink">{heading}</h3>
+        <h3 className="flex items-center gap-1.5 font-black text-ink">
+          {locked ? <LockIcon className="size-3.5 shrink-0 text-muted" /> : null}
+          {heading}
+        </h3>
         <span className="text-xs text-muted">
-          {used} of {max}
+          {locked ? "Verified plan" : `${used} of ${max}`}
         </span>
       </div>
 
@@ -90,7 +100,20 @@ export function AttributeForm({
         </ul>
       ) : null}
 
-      {full ? (
+      {locked ? (
+        <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-sm text-muted">
+          <span>
+            {heading} is part of the Verified plan.{" "}
+            <Link
+              href={`/account/listings/${listingId}/subscription`}
+              className="font-black text-brand-700 hover:underline"
+            >
+              See the plan
+            </Link>
+            .
+          </span>
+        </p>
+      ) : full ? (
         <p className="mt-2 text-sm text-muted">
           That is the most we show. Remove one to add another.
         </p>

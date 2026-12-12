@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useListingEditor } from "@/components/account/ListingEditor";
+import { LockIcon } from "@/components/account/VerifiedFeatures";
 import { Field, fieldClass } from "@/components/ui/Field";
 import type { Category } from "@/lib/types";
 
@@ -8,6 +10,16 @@ type Props = {
   categories: Category[];
   localities?: { slug: string; name: string }[]; // only when creating
   lockedLocalityName?: string; // only when editing
+  /**
+   * Whether this listing may name a contact (S0041). Absent when creating, because a listing being
+   * created is on the Free plan and the API drops the field either way.
+   *
+   * The field is still rendered when this is false, with a padlock and no input: the dashboard
+   * stopped hiding what a plan does not include, because a feature you cannot see is a feature you
+   * cannot want. `listingId` is only needed for that link.
+   */
+  canSetManagedBy?: boolean;
+  listingId?: number;
 };
 
 /**
@@ -21,7 +33,13 @@ type Props = {
  * feeds both the fields and the action area, and there is no second copy of the state to keep in
  * step.
  */
-export function ListingForm({ categories, localities, lockedLocalityName }: Props) {
+export function ListingForm({
+  categories,
+  localities,
+  lockedLocalityName,
+  canSetManagedBy,
+  listingId,
+}: Props) {
   const { formId, state, formAction, markDirty, beginSubmit } = useListingEditor();
   const v = state.values;
   const e = state.fieldErrors;
@@ -176,6 +194,44 @@ export function ListingForm({ categories, localities, lockedLocalityName }: Prop
           {...aria("websiteUrl")}
         />
       </Field>
+
+      {/* Who to ask for. A Verified field (S0041): the API ignores a submitted value on a listing
+          that may not set one, so this is the screen agreeing with that rather than the control. */}
+      {canSetManagedBy ? (
+        <Field
+          id="managedBy"
+          label="Business managed by (optional)"
+          help="The person a customer should ask for. Shown on your listing page."
+          error={e.managedBy}
+        >
+          <input
+            id="managedBy"
+            name="managedBy"
+            defaultValue={v.managedBy}
+            maxLength={120}
+            placeholder="Ravi Kumar"
+            className={fieldClass}
+            {...aria("managedBy")}
+          />
+        </Field>
+      ) : listingId !== undefined ? (
+        <div>
+          <p className="flex items-center gap-1.5 text-sm font-bold text-ink">
+            <LockIcon className="size-3.5 shrink-0 text-muted" />
+            Business managed by
+          </p>
+          <p className="mt-1 text-[13px] text-muted">
+            Tell customers who to ask for. Part of the Verified plan.{" "}
+            <Link
+              href={`/account/listings/${listingId}/subscription`}
+              className="font-black text-brand-700 hover:underline"
+            >
+              See the plan
+            </Link>
+            .
+          </p>
+        </div>
+      ) : null}
 
       <Field
         id="description"

@@ -9,6 +9,12 @@ public enum MediaKind
     Logo,
     Photo,
     Video,
+
+    /// <summary>
+    /// An award or certification (S0041). An image like the others, but it carries a heading of its
+    /// own -- the only kind that does -- and it counts against its own allowance, never the photos'.
+    /// </summary>
+    Award,
 }
 
 /// <summary>

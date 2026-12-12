@@ -277,6 +277,8 @@ export type ListingDetail = {
   paidUntil: string | null;
   /** When a super admin put this on the homepage Featured shelf, or null (S0017). */
   featuredAt: string | null;
+  /** The person a visitor is told to ask for (S0041), or null. */
+  managedBy: string | null;
 };
 
 export const LISTING_STATUSES = ["pending_review", "active", "rejected", "draft", "suspended", "archived"] as const;
@@ -355,6 +357,7 @@ export type ListingFormInput = {
   phonePrimary: string;
   phoneWhatsapp: string;
   websiteUrl: string;
+  managedBy: string;
 };
 
 const orNull = (value: string | undefined) => (value && value.trim() !== "" ? value.trim() : null);
@@ -370,6 +373,9 @@ function toPayload(input: ListingFormInput) {
     phonePrimary: orNull(input.phonePrimary),
     phoneWhatsapp: orNull(input.phoneWhatsapp),
     websiteUrl: orNull(input.websiteUrl),
+    /* Sent on every save, blank included, because the API takes this field as given rather than
+       merging it -- which is what lets a super admin clear a name as well as set one. */
+    managedBy: orNull(input.managedBy),
   };
 }
 

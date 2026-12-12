@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidateEditor } from "@/lib/editor-paths";
 import { addListingLink, deleteListingLink, renameListingLink } from "@/lib/owner-api";
 import type { LinkFormState } from "./form-state";
 
@@ -51,7 +51,7 @@ export async function addLinkAction(
     return { rev, message: result.message, fieldErrors: result.fieldErrors };
   }
 
-  revalidatePath(`/account/listings/${listingId}/links`);
+  revalidateEditor(listingId);
   return { rev, success: true, message: "Link added." };
 }
 
@@ -61,7 +61,7 @@ export async function deleteLinkAction(listingId: number, linkId: number): Promi
     return { rev: 0, message: result.message };
   }
 
-  revalidatePath(`/account/listings/${listingId}/links`);
+  revalidateEditor(listingId);
   return { rev: 0, success: true };
 }
 
@@ -91,6 +91,6 @@ export async function renameLinkAction(
     return { rev, message: result.message, fieldErrors: result.fieldErrors };
   }
 
-  revalidatePath(`/account/listings/${listingId}/links`);
+  revalidateEditor(listingId);
   return { rev, success: true, message: "Name saved." };
 }

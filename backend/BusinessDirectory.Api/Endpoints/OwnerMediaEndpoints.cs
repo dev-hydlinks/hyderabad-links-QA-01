@@ -19,6 +19,9 @@ namespace BusinessDirectory.Api.Endpoints;
 /// </summary>
 public static class OwnerMediaEndpoints
 {
+    /// <summary>`listing_media.label` is `nvarchar(120)` in S0041, and the owner form says so.</summary>
+    public const int MaxLabelLength = 120;
+
     public sealed record MediaItemDto(
         long Id,
         string Kind,
@@ -30,7 +33,9 @@ public static class OwnerMediaEndpoints
         int SortOrder,
         /// <summary>D10: over-allowance media after a downgrade. Kept, not deleted, and not shown publicly.</summary>
         bool IsHidden,
-        DateTimeOffset CreatedAt);
+        DateTimeOffset CreatedAt,
+        /// <summary>The heading an award carries (S0041). Null for a logo, a photo and a video.</summary>
+        string? Label = null);
 
     /// <param name="LimitsConfirmed">
     /// False while the per-tier allowances are still provisional (see V0008). The owner screens say so
@@ -45,9 +50,15 @@ public static class OwnerMediaEndpoints
         int PhotoLimit,
         int VideoLimit,
         int LogoLimit,
+        /// <summary>
+        /// Awards and certifications (S0041). Its own column on `plans`, so it is enforced
+        /// independently of <paramref name="PhotoLimit"/> -- a full gallery never costs an award slot.
+        /// </summary>
+        int AwardLimit,
         int PhotosUsed,
         int VideosUsed,
         int LogosUsed,
+        int AwardsUsed,
         bool LimitsConfirmed,
         bool UploadsAvailable,
         /// <summary>
@@ -126,7 +137,34 @@ public static class OwnerMediaEndpoints
         var form = await request.ReadFormAsync(ct);
         if (!Enum.TryParse<MediaKind>(form["kind"], ignoreCase: true, out var kind))
         {
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["kind"] = ["Choose logo, photo or video."] });
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["kind"] = ["Choose logo, photo, video or award."] });
+        }
+
+        /* An award's heading. Required for an award and ignored for everything else: a certificate
+           with no caption is a picture of a piece of paper, which is the one thing this feature is
+           not. Checked here rather than by a constraint, because which kinds carry a heading is the
+           API's rule -- the same division as the link labels (S0029). */
+        var label = form["label"].ToString().Trim();
+        if (kind == MediaKind.Award)
+        {
+            if (label.Length == 0)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["label"] = ["Give this award or certification a heading."],
+                });
+            }
+            if (label.Length > MaxLabelLength)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["label"] = [$"Keep the heading under {MaxLabelLength} characters."],
+                });
+            }
+        }
+        else
+        {
+            label = string.Empty;
         }
 
         var file = form.Files["file"];
@@ -181,6 +219,7 @@ public static class OwnerMediaEndpoints
         {
             MediaKind.Logo => (allowance.LogoLimit, allowance.LogosUsed),
             MediaKind.Photo => (allowance.PhotoLimit, allowance.PhotosUsed),
+            MediaKind.Award => (allowance.AwardLimit, allowance.AwardsUsed),
             _ => (allowance.VideoLimit, allowance.VideosUsed),
         };
         if (used >= limit)
@@ -195,11 +234,11 @@ public static class OwnerMediaEndpoints
 
         long mediaId;
         await using (var insert = new SqlCommand(
-            @"INSERT INTO dbo.listing_media (listing_id, kind, storage_key, content_type, byte_size, width, height, sort_order, created_by_user_id)
+            @"INSERT INTO dbo.listing_media (listing_id, kind, storage_key, content_type, byte_size, width, height, sort_order, label, created_by_user_id)
               OUTPUT inserted.id
               VALUES (@listing, @kind, @key, @type, @size, @width, @height,
                       COALESCE((SELECT max(sort_order) + 1 FROM dbo.listing_media WHERE listing_id = @listing AND kind = @kind), 0),
-                      @user)", conn, tx))
+                      @label, @user)", conn, tx))
         {
             insert.Parameters.AddWithValue("listing", id);
             insert.Parameters.AddWithValue("kind", kind.ToString().ToLowerInvariant());
@@ -208,6 +247,10 @@ public static class OwnerMediaEndpoints
             insert.Parameters.AddWithValue("size", file.Length);
             insert.Parameters.AddWithValue("width", (object?)size?.Width ?? DBNull.Value);
             insert.Parameters.AddWithValue("height", (object?)size?.Height ?? DBNull.Value);
+            insert.Parameters.Add(new SqlParameter("label", SqlDbType.NVarChar, MaxLabelLength)
+            {
+                Value = label.Length == 0 ? DBNull.Value : label,
+            });
             insert.Parameters.AddWithValue("user", userId);
             mediaId = (long)(await insert.ExecuteScalarAsync(ct))!;
         }
@@ -240,7 +283,8 @@ public static class OwnerMediaEndpoints
 
         return Results.Created($"/api/v1/me/listings/{id}/media/{mediaId}", new MediaItemDto(
             mediaId, kind.ToString().ToLowerInvariant(), storage.PublicUrl(storageKey), contentType,
-            file.Length, size?.Width, size?.Height, 0, false, DateTimeOffset.UtcNow));
+            file.Length, size?.Width, size?.Height, 0, false, DateTimeOffset.UtcNow,
+            label.Length == 0 ? null : label));
     }
 
     // ------------------------------------------------------------------ reorder
@@ -430,7 +474,9 @@ public static class OwnerMediaEndpoints
                      (SELECT COUNT_BIG(*) FROM dbo.listing_media m WHERE m.listing_id = li.id AND m.kind = 'photo' AND m.is_hidden = 0),
                      (SELECT COUNT_BIG(*) FROM dbo.listing_media m WHERE m.listing_id = li.id AND m.kind = 'video' AND m.is_hidden = 0),
                      (SELECT COUNT_BIG(*) FROM dbo.listing_media m WHERE m.listing_id = li.id AND m.kind = 'logo' AND m.is_hidden = 0),
-                     e.paid_until, e.is_verified
+                     e.paid_until, e.is_verified,
+                     e.award_limit,
+                     (SELECT COUNT_BIG(*) FROM dbo.listing_media m WHERE m.listing_id = li.id AND m.kind = 'award' AND m.is_hidden = 0)
               FROM dbo.listings li" + (tx is null ? "" : " WITH (UPDLOCK, ROWLOCK)") + @"
               JOIN dbo.business_members bm ON bm.business_id = li.business_id AND bm.user_id = @user
               JOIN dbo.listing_entitlements e ON e.listing_id = li.id
@@ -451,9 +497,11 @@ public static class OwnerMediaEndpoints
             reader.GetInt32(2),
             reader.GetInt32(3),
             reader.GetInt32(4),
+            AwardLimit: reader.GetInt32(11),
             PhotosUsed: (int)reader.GetInt64(6),
             VideosUsed: (int)reader.GetInt64(7),
             LogosUsed: (int)reader.GetInt64(8),
+            AwardsUsed: (int)reader.GetInt64(12),
             LimitsConfirmed: reader.GetBoolean(5),
             UploadsAvailable: uploadsAvailable,
             PaidUntil: reader.IsDBNull(9) ? null : reader.GetDateTimeOffset(9),
@@ -464,7 +512,7 @@ public static class OwnerMediaEndpoints
         SqlConnection conn, long listingId, IMediaStorage storage, CancellationToken ct)
     {
         await using var command = new SqlCommand(
-            @"SELECT id, kind, storage_key, content_type, byte_size, width, height, sort_order, is_hidden, created_at
+            @"SELECT id, kind, storage_key, content_type, byte_size, width, height, sort_order, is_hidden, created_at, label
               FROM dbo.listing_media
               WHERE listing_id = @listing
               ORDER BY kind, sort_order, id", conn);
@@ -484,7 +532,8 @@ public static class OwnerMediaEndpoints
                 reader.IsDBNull(6) ? null : reader.GetInt32(6),
                 reader.GetInt32(7),
                 reader.GetBoolean(8),
-                reader.GetFieldValue<DateTimeOffset>(9)));
+                reader.GetFieldValue<DateTimeOffset>(9),
+                reader.IsDBNull(10) ? null : reader.GetString(10)));
         }
         return items;
     }

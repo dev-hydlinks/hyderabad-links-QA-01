@@ -123,6 +123,7 @@ export default async function ListingPage({ params, searchParams }: Props) {
                     phoneWhatsapp: listing.phoneWhatsapp ?? "",
                     websiteUrl: listing.websiteUrl ?? "",
                     description: listing.description ?? "",
+                    managedBy: listing.managedBy ?? "",
                   }}
                   submitLabel="Save changes"
                 />

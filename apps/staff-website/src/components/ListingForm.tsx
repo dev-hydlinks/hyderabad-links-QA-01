@@ -133,6 +133,18 @@ export function ListingForm({ action, categories, localities, lockedLocalityName
         <input id="websiteUrl" name="websiteUrl" defaultValue={v.websiteUrl} inputMode="url" maxLength={300} placeholder="example.com" className={control("websiteUrl")} {...aria("websiteUrl")} />
       </Field>
 
+      {/* A Verified-plan field for the owner, and unconditional here: a super admin corrects what
+          a business bought rather than buying it. The public page still hides it unless the listing
+          is verified, so clearing the plan hides the name without anybody editing this. */}
+      <Field
+        id="managedBy"
+        label="Business managed by (optional)"
+        hint="The person a customer should ask for. Clear this field to remove it."
+        error={e.managedBy}
+      >
+        <input id="managedBy" name="managedBy" defaultValue={v.managedBy} maxLength={120} placeholder="Ravi Kumar" className={control("managedBy")} {...aria("managedBy")} />
+      </Field>
+
       <Field id="description" label="About the business" hint="What they do, in a sentence or two." error={e.description}>
         <textarea id="description" name="description" defaultValue={v.description} rows={5} maxLength={2000} className={control("description")} {...aria("description")} />
       </Field>

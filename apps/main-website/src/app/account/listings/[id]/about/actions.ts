@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidateEditor } from "@/lib/editor-paths";
 import {
   addListingAttribute,
   addListingContent,
@@ -13,15 +13,10 @@ import type { RemoveState } from "./remove-state";
 
 export type AboutState = { error?: string; added?: string };
 
-/**
- * The page these three lists are edited on.
- *
- * It is `/edit`, not `/about`. About, questions and amenities became a section of the listing
- * editor, and `/about` is now a stub that redirects there — so every one of these actions was
- * revalidating a route that renders nothing, and the editor that does render the lists was left
- * holding the version from before the change.
- */
-const editPath = (listingId: number) => `/account/listings/${listingId}/edit`;
+/* The page these three lists are edited on is `/edit`, not `/about`: about, questions and
+   amenities became a section of the listing editor, and `/about` is now a stub that redirects
+   there. That correction now lives in `@/lib/editor-paths` along with the second editor address,
+   `/account/listings/new/{id}`, so the three screens that had the same bug share one answer. */
 
 /**
  * Adds a FAQ.
@@ -45,7 +40,7 @@ export async function addFaqAction(
     return { error: Object.values(result.fieldErrors)[0] ?? result.message };
   }
 
-  revalidatePath(editPath(listingId));
+  revalidateEditor(listingId);
   return { added: "question" };
 }
 
@@ -61,7 +56,7 @@ export async function removeFaqAction(listingId: number, faqId: number): Promise
   const result = await deleteListingFaq(listingId, faqId);
   if (!result.ok) return { message: result.message };
 
-  revalidatePath(editPath(listingId));
+  revalidateEditor(listingId);
   return {};
 }
 
@@ -80,7 +75,7 @@ export async function addContentAction(
     return { error: Object.values(result.fieldErrors)[0] ?? result.message };
   }
 
-  revalidatePath(editPath(listingId));
+  revalidateEditor(listingId);
   return { added: "section" };
 }
 
@@ -91,7 +86,7 @@ export async function removeContentAction(
   const result = await deleteListingContent(listingId, sectionId);
   if (!result.ok) return { message: result.message };
 
-  revalidatePath(editPath(listingId));
+  revalidateEditor(listingId);
   return {};
 }
 
@@ -114,7 +109,7 @@ export async function addAttributeAction(
     return { error: Object.values(result.fieldErrors)[0] ?? result.message };
   }
 
-  revalidatePath(editPath(listingId));
+  revalidateEditor(listingId);
   return { added: kind };
 }
 
@@ -125,6 +120,6 @@ export async function removeAttributeAction(
   const result = await deleteListingAttribute(listingId, attributeId);
   if (!result.ok) return { message: result.message };
 
-  revalidatePath(editPath(listingId));
+  revalidateEditor(listingId);
   return {};
 }

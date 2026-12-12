@@ -1,10 +1,10 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidateEditor } from "@/lib/editor-paths";
 import { deleteListingMedia, moveListingMedia, uploadListingMedia } from "@/lib/owner-api";
 import type { MediaFormState } from "./form-state";
 
-const KINDS = ["logo", "photo", "video"] as const;
+const KINDS = ["logo", "photo", "video", "award"] as const;
 type Kind = (typeof KINDS)[number];
 
 /** Uploads one file. Bind the listing id and the kind from the page. */
@@ -21,14 +21,22 @@ export async function uploadMediaAction(
     return { rev, message: "Choose a file first." };
   }
 
-  const result = await uploadListingMedia(listingId, kind, file);
+  /* An award carries its own heading and the API requires one. Checked here as well so the owner
+     is told before the file goes over the wire, and sent for awards only -- the API ignores it for
+     the other kinds, so passing it always would be sending a field nothing reads. */
+  const label = kind === "award" ? String(formData.get("label") ?? "").trim() : undefined;
+  if (kind === "award" && label === "") {
+    return { rev, message: "Give this award or certification a heading." };
+  }
+
+  const result = await uploadListingMedia(listingId, kind, file, label);
   if (!result.ok) {
     // The API's own wording is shown: it is the side that knows the plan's allowance and what the
     // file actually turned out to be.
     return { rev, message: result.message };
   }
 
-  revalidatePath(`/account/listings/${listingId}/photos`);
+  revalidateEditor(listingId);
   return { rev, success: true, message: kind === "video" ? "Video added." : "Added." };
 }
 
@@ -38,7 +46,7 @@ export async function deleteMediaAction(listingId: number, mediaId: number): Pro
     return { rev: 0, message: result.message };
   }
 
-  revalidatePath(`/account/listings/${listingId}/photos`);
+  revalidateEditor(listingId);
   return { rev: 0, success: true };
 }
 
@@ -53,6 +61,6 @@ export async function moveMediaAction(
     return { rev: 0, message: result.message };
   }
 
-  revalidatePath(`/account/listings/${listingId}/photos`);
+  revalidateEditor(listingId);
   return { rev: 0, success: true };
 }

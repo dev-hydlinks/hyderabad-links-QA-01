@@ -55,7 +55,7 @@ public static class StagedListings
     private static readonly (string Table, string Columns)[] ChildTables =
     [
         ("dbo.listing_categories", "category_id, category_level, is_primary"),
-        ("dbo.listing_media", "kind, storage_key, content_type, byte_size, width, height, sort_order, is_hidden, created_by_user_id"),
+        ("dbo.listing_media", "kind, storage_key, content_type, byte_size, width, height, sort_order, is_hidden, label, created_by_user_id"),
         ("dbo.listing_opening_hours", "day_of_week, opens_at, closes_at"),
         ("dbo.listing_faqs", "question, answer, sort_order"),
         ("dbo.listing_content_sections", "heading, body, sort_order"),
@@ -142,7 +142,7 @@ public static class StagedListings
 
               INSERT INTO dbo.listings
                   (business_id, locality_id, slug, name, description, address_line, pincode,
-                   location, phone_primary, phone_whatsapp, email, website_url,
+                   location, phone_primary, phone_whatsapp, email, website_url, managed_by,
                    status, source, created_by_user_id, plan_slug, staged_for_listing_id)
               OUTPUT INSERTED.id INTO @new (id)
               SELECT li.business_id, li.locality_id,
@@ -150,6 +150,7 @@ public static class StagedListings
                             CAST(DATEDIFF(second, '2020-01-01', SYSUTCDATETIME()) AS varchar(20))),
                      li.name, li.description, li.address_line, li.pincode,
                      li.location, li.phone_primary, li.phone_whatsapp, li.email, li.website_url,
+                     li.managed_by,
                      'draft', li.source, @user, li.plan_slug, li.id
               FROM dbo.listings li
               WHERE li.id = @published;
@@ -233,6 +234,7 @@ public static class StagedListings
                   phone_whatsapp = staged.phone_whatsapp,
                   email = staged.email,
                   website_url = staged.website_url,
+                  managed_by = staged.managed_by,
                   location = staged.location,
                   review_note = NULL,
                   reviewed_at = SYSDATETIMEOFFSET(),

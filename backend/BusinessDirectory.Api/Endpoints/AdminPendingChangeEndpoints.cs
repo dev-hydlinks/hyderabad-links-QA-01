@@ -134,15 +134,16 @@ public static class AdminPendingChangeEndpoints
                     + CASE WHEN ISNULL(s.phone_primary, '')  <> ISNULL(li.phone_primary, '')  THEN 1 ELSE 0 END
                     + CASE WHEN ISNULL(s.phone_whatsapp, '') <> ISNULL(li.phone_whatsapp, '') THEN 1 ELSE 0 END
                     + CASE WHEN ISNULL(s.website_url, N'')   <> ISNULL(li.website_url, N'')   THEN 1 ELSE 0 END
+                    + CASE WHEN ISNULL(s.managed_by, N'')    <> ISNULL(li.managed_by, N'')    THEN 1 ELSE 0 END
                      ) AS fields_changed,
                      (CASE WHEN EXISTS (
-                          SELECT kind, storage_key, sort_order FROM dbo.listing_media WHERE listing_id = s.id
+                          SELECT kind, storage_key, sort_order, label FROM dbo.listing_media WHERE listing_id = s.id
                           EXCEPT
-                          SELECT kind, storage_key, sort_order FROM dbo.listing_media WHERE listing_id = li.id)
+                          SELECT kind, storage_key, sort_order, label FROM dbo.listing_media WHERE listing_id = li.id)
                         OR EXISTS (
-                          SELECT kind, storage_key, sort_order FROM dbo.listing_media WHERE listing_id = li.id
+                          SELECT kind, storage_key, sort_order, label FROM dbo.listing_media WHERE listing_id = li.id
                           EXCEPT
-                          SELECT kind, storage_key, sort_order FROM dbo.listing_media WHERE listing_id = s.id)
+                          SELECT kind, storage_key, sort_order, label FROM dbo.listing_media WHERE listing_id = s.id)
                       THEN 1 ELSE 0 END
                     + CASE WHEN EXISTS (
                           SELECT day_of_week, opens_at, closes_at FROM dbo.listing_opening_hours WHERE listing_id = s.id
@@ -302,8 +303,13 @@ public static class AdminPendingChangeEndpoints
         var sections = new List<SectionComparisonDto>
         {
             await SectionAsync(conn, tx, listingId, stagedId, "media",
-                @"SELECT kind + ' ' + CAST(sort_order + 1 AS varchar(10)) AS label,
-                         storage_key AS detail, kind + '|' + storage_key AS item_key,
+                /* An award's own heading is part of what a moderator is approving, so it shows in
+                   the row's name and in its detail -- a file that is identical but renamed is a
+                   change, and a comparison on the storage key alone cannot see it. */
+                @"SELECT kind + ' ' + CAST(sort_order + 1 AS varchar(10))
+                             + ISNULL(': ' + label, '') AS label,
+                         storage_key + ISNULL(' (' + label + ')', '') AS detail,
+                         kind + '|' + storage_key AS item_key,
                          CAST(sort_order AS varchar(10)) AS position
                   FROM dbo.listing_media WHERE listing_id = @id", ct),
 
@@ -501,6 +507,22 @@ public static class AdminPendingChangeEndpoints
             conn, tx, admin.Id, "listing.changes_approved", "listing",
             listingId.ToString(CultureInfo.InvariantCulture), http,
             new { stagedListingId = staged.ListingId, filesReleased = orphaned.Count }, ct);
+
+        /* The published listing as it now stands, read inside the same transaction and returned.
+
+           This used to answer 204, which read as tidy and was the reason an approved edit only
+           half-reached the public site. The caller had nothing to work from but the URL the compare
+           screen had been showing, so it refreshed that one page and the homepage -- not the
+           search page, not the category page, not either area page, all of which list the listing
+           and all of which an approval can change.
+
+           Worse, an approved edit can change the *canonical URL itself*: `ApproveAsync` replaces
+           `listing_categories`, so a business refiled from Plumbers to Electricians lives at a new
+           address the moment this commits. A 204 could not say so, so the one page the caller did
+           refresh was the old address. Returning the listing is what lets the caller refresh the
+           new one -- and the old one, which is now a redirect. */
+        var dto = await AdminListingEndpoints.LoadDetail(conn, tx, listingId, ct);
+
         await tx.CommitAsync(ct);
 
         foreach (var key in orphaned)
@@ -511,7 +533,10 @@ public static class AdminPendingChangeEndpoints
             }
         }
 
-        return Results.NoContent();
+        /* Null only if the listing vanished between the apply and the read, inside one transaction,
+           which cannot happen -- but a 204 here is honest about having nothing to return rather
+           than inventing a body. */
+        return dto is null ? Results.NoContent() : Results.Ok(dto);
     }
 
     /// <summary>

@@ -75,7 +75,12 @@ const FIELD_SECTIONS: Record<string, string> = {
   description: SECTION.details,
 };
 
-/** The three kinds of media, exactly as the photos screen described them. */
+/**
+ * The four kinds of media, exactly as the photos screen described them.
+ *
+ * `addLabel` and the two heading fields are per kind because awards are the only kind that carries
+ * a heading of its own (S0041), and the only one whose allowance is separate from the banners'.
+ */
 const MEDIA_KINDS = [
   {
     kind: "logo" as const,
@@ -83,13 +88,15 @@ const MEDIA_KINDS = [
     blurb: "Your shop or brand mark. Shown beside the business name.",
     accept: "image/jpeg,image/png,image/webp",
     maxLabel: "JPEG, PNG or WebP, up to 8 MB.",
+    addLabel: "Add your logo",
   },
   {
     kind: "photo" as const,
-    title: "Photos",
-    blurb: "Pictures of the place, the work or the products.",
+    title: "Banner images",
+    blurb: "Pictures of the place, the work or the products. The first one is what visitors see on the search results.",
     accept: "image/jpeg,image/png,image/webp",
     maxLabel: "JPEG, PNG or WebP, up to 8 MB each.",
+    addLabel: "Add a banner image",
   },
   {
     kind: "video" as const,
@@ -97,6 +104,17 @@ const MEDIA_KINDS = [
     blurb: "A short clip. MP4 only.",
     accept: "video/mp4",
     maxLabel: "MP4, up to 64 MB.",
+    addLabel: "Add a video",
+  },
+  {
+    kind: "award" as const,
+    title: "Awards and certifications",
+    blurb: "A certificate, licence or award, each with its own heading. Shown in a section of its own.",
+    accept: "image/jpeg,image/png,image/webp",
+    maxLabel: "JPEG, PNG or WebP, up to 8 MB each.",
+    addLabel: "Add an award or certification",
+    headingLabel: "What is it called?",
+    headingPlaceholder: "FSSAI licence",
   },
 ];
 
@@ -205,6 +223,7 @@ export default async function EditListingPage({ params, searchParams }: Props) {
     phonePrimary: listing.phonePrimary,
     phoneWhatsapp: listing.phoneWhatsapp,
     websiteUrl: listing.websiteUrl,
+    managedBy: listing.managedBy,
     description: listing.description,
   };
 
@@ -230,14 +249,16 @@ export default async function EditListingPage({ params, searchParams }: Props) {
   const photos = media.ok ? media.data.items.filter((item) => item.kind === "photo") : [];
   const videos = media.ok ? media.data.items.filter((item) => item.kind === "video") : [];
   const logos = media.ok ? media.data.items.filter((item) => item.kind === "logo") : [];
+  const awards = media.ok ? media.data.items.filter((item) => item.kind === "award") : [];
   /* Nothing is required of a plan that does not include media, so the section reads 100% rather
      than holding the listing at an incompleteness the owner cannot act on without paying. */
   const photosCompletion = completionOf(
     verified
       ? [
-          { label: "at least one photo", done: photos.length > 0 },
+          { label: "at least one banner image", done: photos.length > 0 },
           { label: "a logo", done: logos.length > 0, optional: true },
           { label: "a video", done: videos.length > 0, optional: true },
+          { label: "an award or certification", done: awards.length > 0, optional: true },
         ]
       : [],
   );
@@ -572,6 +593,7 @@ export default async function EditListingPage({ params, searchParams }: Props) {
           phonePrimary: shown.phonePrimary,
           phoneWhatsapp: shown.phoneWhatsapp ?? "",
           websiteUrl: shown.websiteUrl ?? "",
+          managedBy: shown.managedBy ?? "",
           description: shown.description ?? "",
         }}
         fieldSections={FIELD_SECTIONS}
@@ -589,19 +611,29 @@ export default async function EditListingPage({ params, searchParams }: Props) {
           {/* The area is a choice until a moderator has seen the listing, and fixed afterwards.
               A staged copy keeps the area of the listing it stands in for, so it is fixed too. */}
           {mayChooseArea && localities ? (
-            <ListingForm categories={categories} localities={localities} />
+            <ListingForm
+              categories={categories}
+              localities={localities}
+              canSetManagedBy={verified}
+              listingId={id}
+            />
           ) : (
-            <ListingForm categories={categories} lockedLocalityName={listing.localityName} />
+            <ListingForm
+              categories={categories}
+              lockedLocalityName={listing.localityName}
+              canSetManagedBy={verified}
+              listingId={id}
+            />
           )}
         </ListingSection>
 
         {/* ---------------------------------------------------------------- photos and video */}
         <ListingSection
           id={SECTION.photos}
-          title="Photos and video"
+          title="Photos, video and awards"
           blurb={
             verified
-              ? "The first photo is the one visitors see on the search results."
+              ? "Your logo, up to four banner images, a video, and up to two awards or certifications."
               : undefined
           }
           completion={photosCompletion}
@@ -613,7 +645,7 @@ export default async function EditListingPage({ params, searchParams }: Props) {
             <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-muted">
               <LockIcon className="size-3.5 shrink-0" />
               <span>
-                Photos and video are part of the Verified plan.{" "}
+                Your logo, banner images, video and awards are part of the Verified plan.{" "}
                 <Link
                   href={`/account/listings/${id}/subscription`}
                   className="font-black text-brand-700 hover:underline"
@@ -641,7 +673,9 @@ export default async function EditListingPage({ params, searchParams }: Props) {
                     ? media.data.allowance.logoLimit
                     : section.kind === "photo"
                       ? media.data.allowance.photoLimit
-                      : media.data.allowance.videoLimit;
+                      : section.kind === "award"
+                        ? media.data.allowance.awardLimit
+                        : media.data.allowance.videoLimit;
                 const used = own.length;
 
                 return (
@@ -664,6 +698,9 @@ export default async function EditListingPage({ params, searchParams }: Props) {
                               /* eslint-disable-next-line @next/next/no-img-element -- an owner upload of unknown size */
                               <img src={item.url} alt="" className="aspect-square w-full rounded object-cover" />
                             )}
+                            {item.label ? (
+                              <p className="mt-2 text-xs font-bold break-words text-ink">{item.label}</p>
+                            ) : null}
                             {item.isHidden ? (
                               <p className="mt-2 text-xs text-muted">
                                 Kept, but over your plan&apos;s allowance, so it is not shown publicly.
@@ -699,11 +736,11 @@ export default async function EditListingPage({ params, searchParams }: Props) {
                         <MediaUploader
                           listingId={id}
                           kind={section.kind}
-                          label={`Add ${
-                            section.kind === "photo" ? "a photo" : section.kind === "logo" ? "your logo" : "a video"
-                          }`}
+                          label={section.addLabel}
                           accept={section.accept}
                           maxLabel={section.maxLabel}
+                          headingLabel={section.headingLabel}
+                          headingPlaceholder={section.headingPlaceholder}
                         />
                       </div>
                     ) : (
@@ -757,7 +794,13 @@ export default async function EditListingPage({ params, searchParams }: Props) {
                     .filter((a) => a.kind === section.kind)
                     .map((a) => ({ id: a.id, label: a.label }))}
                   used={attributes.data.items.filter((a) => a.kind === section.kind).length}
-                  max={attributes.data.maxPerKind}
+                  /* Languages are part of the Verified plan (S0041) and carry their own allowance;
+                     offerings and amenities keep the flat cap. 0 renders the row locked. */
+                  max={
+                    section.kind === "language"
+                      ? attributes.data.languageLimit
+                      : attributes.data.maxPerKind
+                  }
                 />
               ))}
             </div>

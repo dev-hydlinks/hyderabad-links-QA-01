@@ -31,6 +31,7 @@ const FIELDS = [
   "phoneWhatsapp",
   "websiteUrl",
   "description",
+  "managedBy",
 ] as const;
 
 function readInput(formData: FormData): { input: ListingFormInput; values: Record<string, string> } {

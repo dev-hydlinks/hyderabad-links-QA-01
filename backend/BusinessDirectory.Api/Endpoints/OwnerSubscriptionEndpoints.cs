@@ -30,7 +30,13 @@ public static class OwnerSubscriptionEndpoints
         int VideoLimit,
         int LinkLimit,
         bool CanNameLinks,
-        int PeriodMonths);
+        int PeriodMonths,
+        /// <summary>Added in S0041, so the plan screen can quote these without hard-coding them.</summary>
+        int LogoLimit = 0,
+        int AwardLimit = 0,
+        int FaqLimit = 0,
+        int ContentSectionLimit = 0,
+        int LanguageLimit = 0);
 
     public sealed record OrderDto(
         string OrderId,
@@ -366,7 +372,8 @@ public static class OwnerSubscriptionEndpoints
         CancellationToken ct)
     {
         await using var command = new SqlCommand(
-            @"SELECT slug, name, price_paise, photo_limit, video_limit
+            @"SELECT slug, name, price_paise, photo_limit, video_limit,
+                     logo_limit, award_limit, faq_limit, content_section_limit, language_limit
               FROM dbo.plans
               WHERE slug = @slug
                 AND is_active = 1
@@ -389,6 +396,11 @@ public static class OwnerSubscriptionEndpoints
             reader.GetInt32(4),
             LinkLimit: 5,
             CanNameLinks: true,
-            PeriodMonths: periodMonths);
+            PeriodMonths: periodMonths,
+            LogoLimit: reader.GetInt32(5),
+            AwardLimit: reader.GetInt32(6),
+            FaqLimit: reader.GetInt32(7),
+            ContentSectionLimit: reader.GetInt32(8),
+            LanguageLimit: reader.GetInt32(9));
     }
 }

@@ -62,8 +62,9 @@ VALUES (@paid,   'verified', 'active', DATEADD(day, -1,   SYSDATETIMEOFFSET()), 
        (@lapsed, 'verified', 'active', DATEADD(day, -400, SYSDATETIMEOFFSET()), DATEADD(day, -1,  SYSDATETIMEOFFSET()));
 UPDATE dbo.listings SET plan_slug = 'verified' WHERE id IN (@paid, @lapsed);
 
--- The same media on all three: a logo, twelve photos and four videos. Twelve and four are over the
--- Verified allowance (10 and 3) on purpose, so the cap is visible even on a paying listing.
+-- The same media on all three: a logo, twelve photos, four videos and five awards. Every count is
+-- over the Verified allowance (1, 4, 1 and 2 since S0041) on purpose, so the cap is visible even on
+-- a paying listing.
 INSERT INTO dbo.listing_media (listing_id, kind, storage_key, content_type, byte_size, width, height, sort_order)
 SELECT l.id, 'logo', CONCAT('smoke-mv/', l.id, '/logo'), 'image/png', 1024, 64, 64, 0
 FROM dbo.listings l WHERE l.slug LIKE 'smoke-mv-%';
@@ -86,22 +87,34 @@ BEGIN
     SET @i = @i + 1;
 END;
 
+-- Awards (S0041). Each carries the heading its owner gave it, which is the only kind that does.
+SET @i = 0;
+WHILE @i < 5
+BEGIN
+    INSERT INTO dbo.listing_media (listing_id, kind, storage_key, content_type, byte_size, width, height, sort_order, label)
+    SELECT l.id, 'award', CONCAT('smoke-mv/', l.id, '/award-', @i), 'image/jpeg', 2048, 400, 560, @i,
+           CONCAT('Certificate ', @i)
+    FROM dbo.listings l WHERE l.slug LIKE 'smoke-mv-%';
+    SET @i = @i + 1;
+END;
+
 -- 1. The rows really are all there, so the assertions below are about visibility and not about a
 --    failed insert.
 SET @n = (SELECT COUNT(*) FROM dbo.listing_media WHERE listing_id = @paid);
-IF @n <> 17
+IF @n <> 22
 BEGIN
-    SET @failed = @failed + 1; PRINT 'FAIL: expected 17 media rows, found ' + CAST(@n AS varchar(10));
+    SET @failed = @failed + 1; PRINT 'FAIL: expected 22 media rows, found ' + CAST(@n AS varchar(10));
 END
-ELSE PRINT 'ok: a logo, twelve photos and four videos are stored';
+ELSE PRINT 'ok: a logo, twelve photos, four videos and five awards are stored';
 
--- 2. A paying listing shows its logo, five photos and one video — the allowance, not everything.
+-- 2. A paying listing shows its logo, four banner images and one video — the allowance, not
+--    everything. Four since S0041; it was five under S0029 and ten before that.
 SET @n = (SELECT COUNT(*) FROM dbo.listing_visible_media WHERE listing_id = @paid AND kind = 'photo');
-IF @n <> 5
+IF @n <> 4
 BEGIN
-    SET @failed = @failed + 1; PRINT 'FAIL: a Verified listing showed ' + CAST(@n AS varchar(10)) + ' photos, not 5';
+    SET @failed = @failed + 1; PRINT 'FAIL: a Verified listing showed ' + CAST(@n AS varchar(10)) + ' photos, not 4';
 END
-ELSE PRINT 'ok: a Verified listing shows five of its twelve photos';
+ELSE PRINT 'ok: a Verified listing shows four of its twelve photos';
 
 SET @n = (SELECT COUNT(*) FROM dbo.listing_visible_media WHERE listing_id = @paid AND kind = 'video');
 IF @n <> 1
@@ -119,11 +132,36 @@ ELSE PRINT 'ok: a Verified listing shows its logo';
 
 -- 3. The cap keeps the *oldest* of each kind, so a downgrade is explainable rather than arbitrary.
 IF EXISTS (SELECT 1 FROM dbo.listing_visible_media
-           WHERE listing_id = @paid AND kind = 'photo' AND sort_order >= 5)
+           WHERE listing_id = @paid AND kind = 'photo' AND sort_order >= 4)
 BEGIN
-    SET @failed = @failed + 1; PRINT 'FAIL: the photo cap did not keep the earliest five';
+    SET @failed = @failed + 1; PRINT 'FAIL: the photo cap did not keep the earliest four';
 END
 ELSE PRINT 'ok: the cap keeps the earliest photos, in order';
+
+-- 2a. **The two image quotas are independent (S0041).** A full banner gallery must not cost an
+--     award slot, and a full award list must not cost a banner. This is the assertion the feature
+--     is defined by: both are at their own limit at the same time, from the same table.
+SET @n = (SELECT COUNT(*) FROM dbo.listing_visible_media WHERE listing_id = @paid AND kind = 'award');
+IF @n <> 2
+BEGIN
+    SET @failed = @failed + 1; PRINT 'FAIL: a Verified listing showed ' + CAST(@n AS varchar(10)) + ' awards, not 2';
+END
+ELSE PRINT 'ok: a Verified listing shows two of its five awards, with four banners alongside';
+
+-- 2b. The heading travels with the award and is not confused with another kind's row.
+IF NOT EXISTS (SELECT 1 FROM dbo.listing_visible_media
+               WHERE listing_id = @paid AND kind = 'award' AND sort_order = 0 AND label = 'Certificate 0')
+BEGIN
+    SET @failed = @failed + 1; PRINT 'FAIL: an award lost its heading';
+END
+ELSE PRINT 'ok: an award carries its own heading';
+
+IF EXISTS (SELECT 1 FROM dbo.listing_visible_media
+           WHERE listing_id = @paid AND kind <> 'award' AND label IS NOT NULL)
+BEGIN
+    SET @failed = @failed + 1; PRINT 'FAIL: a logo, photo or video carried a heading';
+END
+ELSE PRINT 'ok: only an award carries a heading';
 
 -- 4. **The bug.** A listing whose period has run out shows nothing at all: the Free plan allows no
 --    logo, no photos and no video. Before S0012 this returned all seventeen rows for ever.
@@ -147,10 +185,12 @@ ELSE PRINT 'ok: a listing that never paid shows no media';
 -- 6. Nothing was deleted or edited to achieve that. The files are all still there for the day the
 --    owner renews, which is what "a downgrade never silently deletes media" means.
 SET @n = (SELECT COUNT(*) FROM dbo.listing_media WHERE listing_id = @lapsed);
-IF @n <> 17
+-- 22, the same number assertion 1 counted: one logo, twelve photos, four videos and five awards.
+-- It was 17 before S0041 added the awards to the fixture above and not to this line.
+IF @n <> 22
 BEGIN
     SET @failed = @failed + 1;
-    PRINT 'FAIL: the lapsed listing lost rows; ' + CAST(@n AS varchar(10)) + ' of 17 remain';
+    PRINT 'FAIL: the lapsed listing lost rows; ' + CAST(@n AS varchar(10)) + ' of 22 remain';
 END
 ELSE PRINT 'ok: a lapsed listing keeps every file it uploaded';
 
@@ -160,12 +200,12 @@ SET expires_at = DATEADD(day, 364, SYSDATETIMEOFFSET())
 WHERE listing_id = @lapsed;
 
 SET @n = (SELECT COUNT(*) FROM dbo.listing_visible_media WHERE listing_id = @lapsed);
-IF @n <> 7
+IF @n <> 8
 BEGIN
     SET @failed = @failed + 1;
-    PRINT 'FAIL: after renewing, ' + CAST(@n AS varchar(10)) + ' files were visible, not 7';
+    PRINT 'FAIL: after renewing, ' + CAST(@n AS varchar(10)) + ' files were visible, not 8';
 END
-ELSE PRINT 'ok: renewing restores the logo, five photos and one video at once';
+ELSE PRINT 'ok: renewing restores the logo, four banners, one video and two awards at once';
 
 -- 8. is_hidden still wins. It is a deliberate "do not show this one", which is a different question
 --    from how many the plan allows, so the two must both apply.
@@ -181,10 +221,10 @@ ELSE PRINT 'ok: a hidden file stays hidden whatever the plan allows';
 
 -- 9. Hiding one promotes the next into the allowance rather than leaving a gap, so the count holds.
 SET @n = (SELECT COUNT(*) FROM dbo.listing_visible_media WHERE listing_id = @lapsed AND kind = 'photo');
-IF @n <> 5
+IF @n <> 4
 BEGIN
     SET @failed = @failed + 1;
-    PRINT 'FAIL: hiding one photo left ' + CAST(@n AS varchar(10)) + ' visible, not 5';
+    PRINT 'FAIL: hiding one photo left ' + CAST(@n AS varchar(10)) + ' visible, not 4';
 END
 ELSE PRINT 'ok: hiding a file lets the next one into the allowance';
 

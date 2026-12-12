@@ -30,19 +30,30 @@ function features(plan: {
   canNameLinks?: boolean;
   faqLimit: number;
   contentSectionLimit: number;
+  awardLimit?: number;
+  languageLimit?: number;
 }): { text: string; included: boolean }[] {
+  /* `?? 0` reads an older API as "not sent", which renders the row as not included rather than
+     crashing or claiming an allowance. The same reading `canNameLinks` gets below. */
+  const awardLimit = plan.awardLimit ?? 0;
+  const languageLimit = plan.languageLimit ?? 0;
   return [
     { text: "Your business found by name, category and area", included: true },
     { text: "Customers call or WhatsApp you directly", included: true },
-    { text: "Enquiries in your dashboard", included: true },
     { text: "Opening hours and Open now", included: true },
+    /* Verified only. The contact form is the *recorded* channel, which is what the plan buys;
+       call and WhatsApp above reach the owner on every plan, which is why those two rows are
+       separate from this one and still read `true`. This row said `included: true` for both plans
+       until S0041 -- left over from before enquiries followed verification, so the page people buy
+       from was advertising a paid feature as free. */
+    { text: "A contact form, with enquiries in your dashboard", included: plan.grantsVerifiedBadge },
     { text: "Verified badge on your page", included: plan.grantsVerifiedBadge },
     {
       text: plan.logoLimit > 0 ? "A logo" : "No logo",
       included: plan.logoLimit > 0,
     },
     {
-      text: plan.photoLimit > 0 ? `Up to ${plan.photoLimit} photos` : "No photos",
+      text: plan.photoLimit > 0 ? `Up to ${plan.photoLimit} banner images` : "No banner images",
       included: plan.photoLimit > 0,
     },
     {
@@ -67,9 +78,25 @@ function features(plan: {
     {
       text:
         plan.contentSectionLimit > 0
-          ? `Up to ${plan.contentSectionLimit} description sections`
-          : "No description sections",
+          ? `Up to ${plan.contentSectionLimit} sections with your own headings`
+          : "No sections of your own",
       included: plan.contentSectionLimit > 0,
+    },
+    {
+      text:
+        awardLimit > 0
+          ? `Up to ${awardLimit} awards or certifications, each with its own heading`
+          : "No awards or certifications",
+      included: awardLimit > 0,
+    },
+    {
+      text:
+        languageLimit > 0 ? `Up to ${languageLimit} languages spoken` : "No languages spoken",
+      included: languageLimit > 0,
+    },
+    {
+      text: plan.grantsVerifiedBadge ? "Tell customers who to ask for" : "No contact person",
+      included: plan.grantsVerifiedBadge,
     },
   ];
 }

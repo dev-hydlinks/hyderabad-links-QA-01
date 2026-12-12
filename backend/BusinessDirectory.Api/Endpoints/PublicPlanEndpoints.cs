@@ -43,6 +43,10 @@ public static class PublicPlanEndpoints
         bool CanNameLinks,
         int FaqLimit,
         int ContentSectionLimit,
+        /// <summary>Award and certification images (S0041). Its own allowance, not the photos'.</summary>
+        int AwardLimit,
+        /// <summary>How many languages this plan may list (S0041). 0 on Free.</summary>
+        int LanguageLimit,
         bool GrantsVerifiedBadge);
 
     public static RouteGroupBuilder MapPublicPlanEndpoints(this RouteGroupBuilder group)
@@ -67,7 +71,8 @@ public static class PublicPlanEndpoints
             @"SELECT slug, name, price_paise, photo_limit, video_limit, logo_limit,
                      CAST(NULL AS int) AS link_limit,
                      grants_verified_badge AS can_name_links,
-                     faq_limit, content_section_limit, grants_verified_badge
+                     faq_limit, content_section_limit, award_limit, language_limit,
+                     grants_verified_badge
               FROM dbo.plans
               WHERE is_active = 1
               ORDER BY sort_order, price_paise");
@@ -89,7 +94,9 @@ public static class PublicPlanEndpoints
                 reader.GetBoolean(7),
                 reader.GetInt32(8),
                 reader.GetInt32(9),
-                reader.GetBoolean(10)));
+                reader.GetInt32(10),
+                reader.GetInt32(11),
+                reader.GetBoolean(12)));
         }
 
         return Results.Ok(plans);

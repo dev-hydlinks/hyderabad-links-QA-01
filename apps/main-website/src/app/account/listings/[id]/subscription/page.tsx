@@ -170,7 +170,7 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
                   usage: "Active",
                 },
                 {
-                  title: "Photos",
+                  title: "Banner images",
                   benefit: `Up to ${paidPlan.photoLimit} pictures of the place, the work or the products.`,
                   usage: usage(media?.photosUsed, paidPlan.photoLimit),
                   href: `/account/listings/${id}/photos`,
@@ -184,8 +184,44 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
                 {
                   title: "Business logo",
                   benefit: "Your shop or brand mark beside the business name, everywhere you appear.",
-                  usage: usage(media?.logosUsed, media?.logoLimit ?? 1),
+                  usage: usage(media?.logosUsed, paidPlan.logoLimit ?? 1),
                   href: `/account/listings/${id}/photos`,
+                },
+                {
+                  title: "Awards and certifications",
+                  benefit: `Up to ${paidPlan.awardLimit ?? 0} certificates or awards, each with its own heading, in a section of their own.`,
+                  usage: usage(media?.awardsUsed, paidPlan.awardLimit ?? 0),
+                  href: `/account/listings/${id}/edit`,
+                },
+                {
+                  title: "Business managed by",
+                  benefit: "Tell customers who to ask for when they call or visit.",
+                  usage: "Enabled",
+                  href: `/account/listings/${id}/edit`,
+                },
+                {
+                  title: "Languages spoken",
+                  benefit: `Up to ${paidPlan.languageLimit ?? 0} languages, so somebody can see you speak theirs before they ring.`,
+                  usage: `up to ${paidPlan.languageLimit ?? 0}`,
+                  href: `/account/listings/${id}/edit`,
+                },
+                {
+                  title: "Questions and answers",
+                  benefit: `Up to ${paidPlan.faqLimit ?? 0} of the questions you are asked every day, answered on your page.`,
+                  usage: `up to ${paidPlan.faqLimit ?? 0}`,
+                  href: `/account/listings/${id}/edit`,
+                },
+                {
+                  title: "Your own headings",
+                  benefit: `Up to ${paidPlan.contentSectionLimit ?? 0} sections in your own words, with your own headings.`,
+                  usage: `up to ${paidPlan.contentSectionLimit ?? 0}`,
+                  href: `/account/listings/${id}/edit`,
+                },
+                {
+                  title: "Enquiries",
+                  benefit: "A contact form on your page, so a missed call is not a lost customer.",
+                  usage: "Enabled",
+                  href: "/account/enquiries",
                 },
                 {
                   title: "Make your own field",

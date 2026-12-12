@@ -38,6 +38,13 @@ export type OwnerListing = {
   url: string | null;
 
   /**
+   * Who to ask for (S0041). The stored value, so an owner whose plan has lapsed still sees what
+   * they wrote — whether it reaches the public page is the API's decision, not this screen's.
+   * Only a Verified listing may change it.
+   */
+  managedBy: string | null;
+
+  /**
    * The plan this one listing is on. Each listing is paid for separately, so a user with three
    * businesses can hold a Verified plan on two and leave the third Free — which is why this is on
    * the listing and not on the account.
@@ -174,6 +181,8 @@ export type ListingFormInput = {
   phonePrimary: string;
   phoneWhatsapp: string;
   websiteUrl: string;
+  /** Who to ask for. A Verified field; the API ignores it on a listing that may not set one. */
+  managedBy?: string;
   /** True when the owner pressed Submit. Absent or false is Save Changes. */
   submitForReview?: boolean;
 };
@@ -204,6 +213,7 @@ function toPayload(input: ListingFormInput) {
     phonePrimary: orNull(input.phonePrimary),
     phoneWhatsapp: orNull(input.phoneWhatsapp),
     websiteUrl: orNull(input.websiteUrl),
+    managedBy: orNull(input.managedBy),
     /* Which button was pressed. The API creates a draft and leaves an existing listing where
        it is unless this is true, so omitting it is the safe default rather than a silent
        submission. */
@@ -477,10 +487,10 @@ export const listListingAlerts = (id: number) => authed<ListingAlert[]>(`/api/v1
 export const acknowledgeListingAlert = (id: number, alertId: number) =>
   authed<void>(`/api/v1/me/listings/${id}/alerts/${alertId}/acknowledge`, { method: "POST" });
 
-/** One photo, logo or video on a listing. `url` is the address the browser loads the file from. */
+/** One photo, logo, video or award on a listing. `url` is the address the browser loads the file from. */
 export type ListingMediaItem = {
   id: number;
-  kind: "logo" | "photo" | "video";
+  kind: "logo" | "photo" | "video" | "award";
   url: string;
   contentType: string;
   byteSize: number;
@@ -490,6 +500,8 @@ export type ListingMediaItem = {
   /** Hidden after a downgrade: kept, but not shown on the public page (decision D10). */
   isHidden: boolean;
   createdAt: string;
+  /** The heading an award carries (S0041). Null for the other three kinds. */
+  label: string | null;
 };
 
 /**
@@ -503,9 +515,12 @@ export type ListingMediaAllowance = {
   photoLimit: number;
   videoLimit: number;
   logoLimit: number;
+  /** Awards and certifications (S0041). Its own allowance, never shared with the banners'. */
+  awardLimit: number;
   photosUsed: number;
   videosUsed: number;
   logosUsed: number;
+  awardsUsed: number;
   limitsConfirmed: boolean;
   uploadsAvailable: boolean;
 };
@@ -631,6 +646,15 @@ export type PaidPlan = {
    */
   canNameLinks?: boolean;
   periodMonths: number;
+  /* The rest of the allowances, so the plan screens can quote them instead of hard-coding a
+     number the database might disagree with. Optional: a website build can be served while the
+     API in front of it is still the one from before S0041, and `?? 0` reads as "not sent" rather
+     than as a promise of nothing. */
+  logoLimit?: number;
+  awardLimit?: number;
+  faqLimit?: number;
+  contentSectionLimit?: number;
+  languageLimit?: number;
 };
 
 /**
@@ -709,8 +733,9 @@ export const startSubscriptionPayment = (id: number) =>
  */
 export async function uploadListingMedia(
   id: number,
-  kind: "logo" | "photo" | "video",
+  kind: "logo" | "photo" | "video" | "award",
   file: File,
+  label?: string,
 ): Promise<ApiResult<ListingMediaItem>> {
   const { access } = await readTokens();
   if (!access) redirect("/login/reset");
@@ -718,6 +743,10 @@ export async function uploadListingMedia(
   const body = new FormData();
   body.set("kind", kind);
   body.set("file", file);
+  /* Only an award has a heading, and the API requires one for an award. Sent whenever it is
+     supplied and ignored by the API for the other kinds, so this helper does not have to know
+     which is which. */
+  if (label !== undefined) body.set("label", label);
 
   let response: Response;
   try {
@@ -822,7 +851,11 @@ export type ListingAttributes = {
   items: ListingAttribute[];
   kinds: Record<string, string>;
   suggestions: Record<string, string[]>;
+  /** The flat cap on offerings and amenities, which no plan changes. */
   maxPerKind: number;
+  /** What the plan allows in the languages list (S0041). 0 on Free. */
+  languageLimit: number;
+  planName: string;
 };
 
 export const getListingAttributes = (id: number) =>

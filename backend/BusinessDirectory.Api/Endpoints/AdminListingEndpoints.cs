@@ -84,7 +84,15 @@ public static class AdminListingEndpoints
         /// the admin surface, which can see the state but cannot change it: choosing the homepage
         /// needs listings.feature, which the admin role does not hold.
         /// </summary>
-        DateTimeOffset? FeaturedAt);
+        DateTimeOffset? FeaturedAt,
+
+        /// <summary>
+        /// The person a visitor is told to ask for (S0041). Carried here so the super-admin edit
+        /// form can show what is stored: without it the form could only ever send a blank, and a
+        /// staff correction to an address would clear a paying owner's contact name as a
+        /// side effect. The admin surface sees it read-only.
+        /// </summary>
+        string? ManagedBy);
 
     // The category joins are LEFT joins on purpose: a listing with no primary category must still be
     // visible to a reviewer (that missing category is exactly the kind of thing to reject it for),
@@ -99,7 +107,7 @@ public static class AdminListingEndpoints
                  e.is_verified, e.paid_until,
                  -- New columns go on the end: this result set is read by position, and
                  -- inserting one in the middle silently shifts every index after it.
-                 li.featured_at
+                 li.featured_at, li.managed_by
           FROM dbo.listings li
           JOIN dbo.listing_entitlements e ON e.listing_id = li.id
           JOIN dbo.localities lo ON lo.id = li.locality_id
@@ -549,7 +557,8 @@ public static class AdminListingEndpoints
             PublicUrl.ForListing(city, locality, category, slug),
             reader.GetBoolean(25),
             reader.IsDBNull(26) ? null : reader.GetFieldValue<DateTimeOffset>(26),
-            reader.IsDBNull(27) ? null : reader.GetFieldValue<DateTimeOffset>(27));
+            reader.IsDBNull(27) ? null : reader.GetFieldValue<DateTimeOffset>(27),
+            reader.IsDBNull(28) ? null : reader.GetString(28));
     }
 
     /// <summary>

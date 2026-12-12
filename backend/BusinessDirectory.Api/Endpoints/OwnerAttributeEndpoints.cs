@@ -12,19 +12,32 @@ namespace BusinessDirectory.Api.Endpoints;
 /// One set of routes for all three lists, because they are one table with a kind (S0024). The
 /// original had three of everything; this is the same product with a third of the surface.
 ///
-/// Free on every plan. These are what a visitor reads to decide whether to call, so putting them
-/// behind the paid tier would charge the business for something that mostly benefits the person
-/// looking for it — the same reasoning that kept opening hours free.
+/// Offerings and amenities are free on every plan. These are what a visitor reads to decide
+/// whether to call, so putting them behind the paid tier would charge the business for something
+/// that mostly benefits the person looking for it — the same reasoning that kept opening hours free.
+///
+/// <b>The languages list is not, since S0041</b> (owner's instruction). It has its own allowance,
+/// `plans.language_limit`, read through `listing_entitlements` the way every other allowance is, so
+/// a lapsed period loses it on the next request with no job having run. The rows an owner saved
+/// under Verified stay in the table and stop being published — `dbo.listing_visible_attributes`
+/// applies the allowance at read time (D10) — so renewing brings them back unchanged.
 /// </summary>
 public static class OwnerAttributeEndpoints
 {
     public sealed record AttributeRequest(string? Kind, string? Label);
 
+    /// <param name="MaxPerKind">The flat cap on offerings and amenities, which no plan changes.</param>
+    /// <param name="LanguageLimit">
+    /// What this listing's plan allows in the languages list. 0 on Free, which is what the editor
+    /// reads to show the row locked rather than offering a form the API would refuse.
+    /// </param>
     public sealed record AttributesDto(
         IReadOnlyList<ListingAttributes.AttributeDto> Items,
         IReadOnlyDictionary<string, string> Kinds,
         IReadOnlyDictionary<string, string[]> Suggestions,
-        int MaxPerKind);
+        int MaxPerKind,
+        int LanguageLimit = 0,
+        string PlanName = "");
 
     public static RouteGroupBuilder MapOwnerAttributeEndpoints(this RouteGroupBuilder listings)
     {
@@ -47,7 +60,7 @@ public static class OwnerAttributeEndpoints
         }
 
         await using var conn = await db.OpenConnectionAsync(ct);
-        if (!await OwnsListing(conn, null, userId, id, ct))
+        if (await ReadAllowance(conn, null, userId, id, ct) is not { } allowance)
         {
             // 404, not 403: a stranger learns nothing about whether this listing exists.
             return Results.NotFound();
@@ -57,7 +70,9 @@ public static class OwnerAttributeEndpoints
             await ReadAsync(conn, null, id, ct),
             ListingAttributes.Kinds,
             ListingAttributes.Suggestions,
-            ListingAttributes.MaxPerKind));
+            ListingAttributes.MaxPerKind,
+            allowance.LanguageLimit,
+            allowance.PlanName));
     }
 
     private static async Task<IResult> Add(
@@ -79,10 +94,16 @@ public static class OwnerAttributeEndpoints
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginSqlTransactionAsync(ct);
 
-        if (!await OwnsListing(conn, tx, userId, id, ct))
+        if (await ReadAllowance(conn, tx, userId, id, ct) is not { } allowance)
         {
             return Results.NotFound();
         }
+
+        /* Languages are part of the Verified plan (S0041); offerings and amenities keep their flat
+           cap, which no plan changes. A Free listing's language allowance is 0, so the refusal says
+           what the plan allows rather than simply "no" -- an owner who hits this should learn what
+           the paid plan does, which is the line OwnerListingContentEndpoints takes for the FAQs. */
+        var limit = kind == "language" ? allowance.LanguageLimit : ListingAttributes.MaxPerKind;
 
         /* Counted inside the transaction with the listing locked, the same way media and FAQs are,
            so two tabs cannot both take the last slot. */
@@ -92,10 +113,12 @@ public static class OwnerAttributeEndpoints
         {
             count.Parameters.AddWithValue("listing", id);
             count.Parameters.AddWithValue("kind", kind);
-            if ((long)(await count.ExecuteScalarAsync(ct))! >= ListingAttributes.MaxPerKind)
+            if ((long)(await count.ExecuteScalarAsync(ct))! >= limit)
             {
                 return Results.Problem(
-                    $"You can list {ListingAttributes.MaxPerKind}. Remove one first.",
+                    limit == 0
+                        ? $"The {allowance.PlanName} plan does not include languages spoken."
+                        : $"You can list {limit}. Remove one first.",
                     statusCode: StatusCodes.Status409Conflict);
             }
         }
@@ -151,7 +174,9 @@ public static class OwnerAttributeEndpoints
         }
 
         await using var conn = await db.OpenConnectionAsync(ct);
-        if (!await OwnsListing(conn, null, userId, id, ct))
+        // Removing is allowed whatever the plan allows: an owner may always take down something
+        // they wrote, including a language row their plan no longer publishes.
+        if (await ReadAllowance(conn, null, userId, id, ct) is null)
         {
             return Results.NotFound();
         }
@@ -190,17 +215,33 @@ public static class OwnerAttributeEndpoints
         return items;
     }
 
-    private static async Task<bool> OwnsListing(
+    private sealed record Allowance(int LanguageLimit, string PlanName);
+
+    /// <summary>
+    /// The listing's language allowance, or null when this user does not own it -- so this is the
+    /// ownership check as well as the plan read, and there is one query where there were two.
+    ///
+    /// Read from `listing_entitlements`, never from `listings.plan_slug`: the view works the plan
+    /// out against the clock, so a lapsed subscription is Free here the instant it expires. Passed
+    /// a transaction, it also locks the listing row, which is what makes the count taken next
+    /// reliable.
+    /// </summary>
+    private static async Task<Allowance?> ReadAllowance(
         SqlConnection conn, SqlTransaction? tx, long userId, long listingId, CancellationToken ct)
     {
         var lockHint = tx is null ? string.Empty : " WITH (UPDLOCK, ROWLOCK)";
         await using var command = new SqlCommand(
-            $@"SELECT TOP (1) 1
+            $@"SELECT e.language_limit, e.effective_plan_name
                FROM dbo.listings li{lockHint}
                JOIN dbo.business_members bm ON bm.business_id = li.business_id AND bm.user_id = @user
+               JOIN dbo.listing_entitlements e ON e.listing_id = li.id
                WHERE li.id = @listing", conn, tx);
         command.Parameters.AddWithValue("user", userId);
         command.Parameters.AddWithValue("listing", listingId);
-        return await command.ExecuteScalarAsync(ct) is not null;
+
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new Allowance(reader.GetInt32(0), reader.GetString(1))
+            : null;
     }
 }

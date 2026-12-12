@@ -471,8 +471,15 @@ export const listListingChanges = (status?: string) =>
 export const getListingChanges = (listingId: number) =>
   authed<ListingChangeComparison>("/api/v1/admin/listing-changes/" + listingId);
 
+/**
+ * Publishes an owner's staged edit, and answers with the listing as it now stands.
+ *
+ * The listing is what the caller needs: an approval can change the category, and therefore the
+ * public URL, so the pages to refresh cannot be worked out from what the screen was showing before
+ * the decision. This endpoint answered 204 until that was fixed.
+ */
 export const approveListingChanges = (listingId: number) =>
-  authed<void>("/api/v1/admin/listing-changes/" + listingId + "/approve", { method: "POST" });
+  authed<AdminListing>("/api/v1/admin/listing-changes/" + listingId + "/approve", { method: "POST" });
 
 export const rejectListingChanges = (listingId: number, reason: string) =>
   authed<void>("/api/v1/admin/listing-changes/" + listingId + "/reject", {
@@ -819,6 +826,27 @@ export const addScrollingText = (message: string, url: string | null, sortOrder:
 
 export const setScrollingTextActive = (id: number, isActive: boolean) =>
   authed<void>(`/api/v1/admin/scrolling-text/${id}`, { method: "PUT", body: json({ isActive }) });
+
+/**
+ * Corrects a line's wording, its link or its position.
+ *
+ * `PUT /scrolling-text/{id}` has accepted all four fields since S0025 and every field on it is
+ * optional, so switching a line off never meant retyping it. Nothing here ever sent the other
+ * three, though: staff could add a line and delete a line but not fix a typo in one, which is the
+ * one thing a strip of announcements most needs.
+ *
+ * `url` is sent as given, empty string included, because the API tells an empty one from an absent
+ * one on purpose: empty removes the link, absent leaves it alone. So this is the call that can also
+ * take a link off a line.
+ */
+export const updateScrollingText = (
+  id: number,
+  fields: { message: string; url: string; sortOrder: number },
+) =>
+  authed<void>(`/api/v1/admin/scrolling-text/${id}`, {
+    method: "PUT",
+    body: json({ message: fields.message, url: fields.url, sortOrder: fields.sortOrder }),
+  });
 
 export const deleteScrollingText = (id: number) =>
   authed<void>(`/api/v1/admin/scrolling-text/${id}`, { method: "DELETE" });
