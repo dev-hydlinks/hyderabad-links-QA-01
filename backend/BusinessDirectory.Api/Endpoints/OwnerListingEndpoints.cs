@@ -507,19 +507,32 @@ public static class OwnerListingEndpoints
                 statusCode: StatusCodes.Status409Conflict);
         }
 
-        /* The area may still be chosen while a listing has never been public (S0034).
+        /* The area is a choice, on a listing nobody has reviewed yet *and* on a staged copy.
+
            A new listing is started as a draft before the owner has said anything, so it has to
            begin in *some* area -- the one their first listing is in -- and this is where they
-           correct it. Once a listing has been on the site the area is fixed: it is part of what a
-           moderator approved, and a staged copy must keep the area of the listing it stands in for,
-           which is why a copy is excluded even though it is a draft.
+           correct it.
+
+           A staged copy used to be excluded, which meant the area was the one thing about a
+           published business its owner could never change: a shop that actually moved across the
+           city stayed filed where it opened, and the only route was to ask staff, who had no field
+           for it either. The reason given was that the area is part of the public address -- which
+           is true and turns out not to be an obstacle. A listing's slug alone is unique across the
+           directory (S0015), so `UrlResolver` verifies the category and area segments in front of
+           it instead of searching on them, and answers a permanent one-hop redirect when they do
+           not match. Moving a business has therefore always been URL-safe; nothing was relying on
+           the lock.
+
+           On a published listing the change goes through moderation like every other field, which
+           is the point of editing a copy: `StagedListings.ApplyAsync` copies `locality_id` onto the
+           published row when a moderator approves it.
 
            Moving it also moves the map point, because the point it has is the old area's centre:
            an owner who has set no point of their own would otherwise keep a pin in the area they
            just moved out of. An explicit point in the request still wins. */
         var latitude = lockResult.Value.Latitude;
         var longitude = lockResult.Value.Longitude;
-        var mayChooseArea = neverPublic && !lockResult.Value.Staged;
+        var mayChooseArea = neverPublic || lockResult.Value.Staged;
         if (mayChooseArea
             && value.LocalitySlug is { Length: > 0 } chosenArea
             && !string.Equals(chosenArea, lockResult.Value.LocalitySlug, StringComparison.Ordinal))

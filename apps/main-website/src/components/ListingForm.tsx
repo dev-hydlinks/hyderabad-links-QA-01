@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useListingEditor } from "@/components/account/ListingEditor";
 import { LockIcon } from "@/components/account/VerifiedFeatures";
 import { Field, fieldClass } from "@/components/ui/Field";
+import { SearchableSelect } from "@/components/account/SearchableSelect";
 import type { Category } from "@/lib/types";
 
 type Props = {
@@ -66,64 +67,80 @@ export function ListingForm({
         <input id="name" name="name" defaultValue={v.name} required maxLength={120} className={fieldClass} {...aria("name")} />
       </Field>
 
+      {/* Both selectors are searchable and both accept an answer that is not on the list.
+
+          They were plain `<select>`s. A `<select>` cannot be typed into, so finding one area among
+          103 or one trade among 158 meant scrolling a list -- and when the right answer was not in
+          it at all, there was nothing to do but pick something wrong. The same control has been on
+          `/onboarding` since it was built; this is the screen it was missing from, which is the
+          screen an owner uses for the rest of the listing's life.
+
+          "Not listed" posts `OTHER_VALUE` and reveals a text box. The save does not go through:
+          `saveListingAction` records the name as a taxonomy request, tells the owner which of the
+          three things happened, and asks them to choose the nearest for now. The sentinel is never
+          sent to the API as a slug -- see the note in `lib/searchable-other.ts` for the bug that
+          rule is written from. */}
       <Field id="categorySlug" label="What kind of business is it?" error={e.categorySlug}>
-        <select
+        <SearchableSelect
           id="categorySlug"
           name="categorySlug"
+          /* Flattened, with the path above it as the hint: the groups a `<select>` showed cannot be
+             typed into, and carrying the parent along means typing "food" still finds the trades
+             under it. The segment is included when the category has one (S0030). */
+          options={categories.flatMap((parent) =>
+            parent.children.map((child) => ({
+              value: child.slug,
+              label: child.name,
+              hint: parent.segmentName ? `in ${parent.segmentName} · ${parent.name}` : `in ${parent.name}`,
+            })),
+          )}
           defaultValue={v.categorySlug ?? ""}
-          required
-          className={fieldClass}
-          {...aria("categorySlug")}
-        >
-          <option value="">Choose a category</option>
-          {/* The group label carries the segment when there is one, so the three tiers of the
-              taxonomy are all visible in a list that can only show two. */}
-          {categories.map((parent) => (
-            <optgroup
-              key={parent.slug}
-              label={parent.segmentName ? `${parent.segmentName} · ${parent.name}` : parent.name}
-            >
-              {parent.children.map((child) => (
-                <option key={child.slug} value={child.slug}>
-                  {child.name}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+          placeholder="Start typing what you do"
+          otherLabel="My category is not listed"
+          otherName="categoryOther"
+          otherPlaceholder="What your business does"
+          otherDefaultValue={v.categoryOther ?? ""}
+          invalid={!!e.categorySlug}
+          describedBy={e.categorySlug ? "categorySlug-error" : undefined}
+        />
       </Field>
 
       {localities ? (
         <Field
           id="localitySlug"
           label="Area"
-          help="This sets your page address and cannot be changed later."
+          help="This sets your page address. Changing it moves your page, and the old address keeps working."
           error={e.localitySlug}
         >
-          <select
+          <SearchableSelect
             id="localitySlug"
             name="localitySlug"
+            options={localities.map((l) => ({ value: l.slug, label: l.name }))}
             defaultValue={v.localitySlug ?? ""}
-            required
-            className={fieldClass}
-            {...aria("localitySlug")}
-          >
-            <option value="">Choose the area</option>
-            {localities.map((l) => (
-              <option key={l.slug} value={l.slug}>
-                {l.name}
-              </option>
-            ))}
-          </select>
+            placeholder="Start typing your area"
+            otherLabel="My area is not listed"
+            otherName="localityOther"
+            otherPlaceholder="The name of your area"
+            otherDefaultValue={v.localityOther ?? ""}
+            invalid={!!e.localitySlug}
+            describedBy={e.localitySlug ? "localitySlug-error" : undefined}
+          />
         </Field>
       ) : (
-        // Editing: the area is fixed, because it is part of the listing's public address.
+        /* No area list was passed, so this listing may not move right now -- a listing waiting for
+           review or suspended, where the area is part of what a moderator is looking at. It is
+           shown rather than hidden, and the reason is the state rather than the rule it used to be:
+           a business that has actually moved can now say so, on a draft or on a copy of its live
+           listing. */
         <div>
           <p className="text-xs font-black tracking-[0.12em] text-muted uppercase">Area</p>
           <p className="mt-1.5 rounded-lg border border-line bg-brand-50 px-3 py-2.5 text-base font-bold text-ink">
             {lockedLocalityName}
           </p>
-          <p className="mt-1.5 text-sm text-muted">The area sets your page address, so it cannot be changed.</p>
+          <p className="mt-1.5 text-sm text-muted">
+            This is where your business is listed. You can change it while your listing is a draft,
+            or by editing your live listing.
+          </p>
         </div>
       )}
 

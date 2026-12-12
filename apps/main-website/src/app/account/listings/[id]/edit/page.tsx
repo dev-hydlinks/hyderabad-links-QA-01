@@ -204,9 +204,20 @@ export default async function EditListingPage({ params, searchParams }: Props) {
      field is genuinely blank. */
   const displayName = listing.isPlaceholder ? "Your new listing" : listing.name;
   const isCopy = (listing.stagedForListingId ?? null) !== null;
-  /* The area is still a choice while no moderator has seen the listing. The API applies the same
-     rule, and refuses the change otherwise; this only decides which control is drawn. */
-  const mayChooseArea = !isCopy && (listing.status === "draft" || listing.status === "rejected");
+  /* Whether the area is a choice. The API applies the same rule and refuses the change otherwise;
+     this only decides which control is drawn.
+
+     A staged copy is now included, which is what lets a business that has actually moved say so.
+     It used to be excluded -- the area was the single thing about a live listing its owner could
+     never change, and staff had no field for it either, so a shop that moved across the city
+     stayed filed where it opened. The reason given was that the area is part of the public address,
+     which is true and turns out not to be an obstacle: a listing's slug alone is unique across the
+     directory (S0015), so `UrlResolver` verifies the category and area segments rather than
+     searching on them and answers a one-hop redirect from the old path. On a live listing the move
+     goes through moderation like every other field, and `StagedListings.ApplyAsync` copies
+     `locality_id` across when it is approved. */
+  const mayChooseArea =
+    isCopy || listing.status === "draft" || listing.status === "rejected";
   const shown = {
     name: listing.isPlaceholder ? "" : listing.name,
     categorySlug: listing.categorySlug,
@@ -542,8 +553,9 @@ export default async function EditListingPage({ params, searchParams }: Props) {
           completion={detailsCompletion}
           defaultOpen={firstIncomplete === "details" || firstIncomplete === undefined}
         >
-          {/* The area is a choice until a moderator has seen the listing, and fixed afterwards.
-              A staged copy keeps the area of the listing it stands in for, so it is fixed too. */}
+          {/* The area is a choice on a draft, on a rejected listing and on a copy of a live one --
+              see the note on `mayChooseArea`. It is fixed while a listing is in the queue or
+              suspended, because then it is part of what somebody is looking at. */}
           {mayChooseArea && localities ? (
             <ListingForm
               categories={categories}

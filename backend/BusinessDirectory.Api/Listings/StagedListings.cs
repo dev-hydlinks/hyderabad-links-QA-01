@@ -235,6 +235,25 @@ public static class StagedListings
                   email = staged.email,
                   website_url = staged.website_url,
                   managed_by = staged.managed_by,
+                  /* The area, and the map point that goes with it.
+
+                     An owner may move their business to another area, and on a listing that is
+                     already public that change is an edit like any other: it is made on the staged
+                     copy and published here. Without this line the approval applied every other
+                     field and left the listing in its old area -- so an owner who had moved to
+                     Kompally would have been approved, told it was done, and still be listed in
+                     Alwal with no way to tell why.
+
+                     `location` was already copied, which made the omission worse rather than
+                     better: the pin moved and the area did not.
+
+                     This moves the public URL, because a business address is
+                     `/{category}/{area}/{business}`. That is safe and deliberate: the listing slug
+                     alone is unique directory-wide (S0015), so `UrlResolver` verifies the two
+                     segments in front of it rather than searching on them and answers a one-hop
+                     redirect from the old path. `slug` is still *not* copied -- an owner renaming
+                     their business does not move its address (D63). */
+                  locality_id = staged.locality_id,
                   location = staged.location,
                   review_note = NULL,
                   reviewed_at = SYSDATETIMEOFFSET(),

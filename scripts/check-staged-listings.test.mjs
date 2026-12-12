@@ -125,12 +125,24 @@ test("every section's writes are refused on a published listing, by a filter and
   }
 });
 
-test("a new listing's area can still be chosen, and a published one's cannot", () => {
+test("a business can be moved to another area, including one already on the site", () => {
   /* A placeholder is created in the area of the owner's first listing, because a row needs one
      before the owner has said anything. Without a way to change it afterwards, every second
-     business an owner adds would be filed under the first one's area for good. */
+     business an owner adds would be filed under the first one's area for good.
+
+     A staged copy is included too, and that is the change worth describing. The area used to be
+     the one thing about a live listing nobody could alter -- the owner's form fixed it, and the
+     staff form had no field for it -- so a shop that actually moved across Hyderabad stayed filed
+     where it opened. The stated reason was that the area is part of the public address. It is, and
+     that turns out not to be an obstacle: a listing's slug alone is unique across the directory
+     (S0015), so `UrlResolver` verifies the category and area segments in front of it rather than
+     searching on them, and answers a permanent one-hop redirect when they do not match. Moving a
+     business has always been URL-safe.
+
+     A listing in the review queue, or suspended, still cannot move: then the area is part of what
+     somebody is looking at. */
   const endpoints = code(read(api, "Endpoints", "OwnerListingEndpoints.cs"));
-  assert.match(endpoints, /mayChooseArea\s*=\s*neverPublic\s*&&\s*!lockResult\.Value\.Staged/);
+  assert.match(endpoints, /mayChooseArea\s*=\s*neverPublic\s*\|\|\s*lockResult\.Value\.Staged/);
   assert.match(endpoints, /ListingWriter\.MoveToLocality\(/);
 
   // The lock reads both facts the rule needs, so neither is a second query that could disagree.
@@ -139,15 +151,35 @@ test("a new listing's area can still be chosen, and a published one's cannot", (
   const writer = code(read(api, "Listings", "ListingWriter.cs"));
   assert.match(writer, /UPDATE dbo\.listings SET locality_id = @locality WHERE id = @id/);
 
-  // And the editor draws the select only for a listing no moderator has seen.
+  // And the editor draws the selector for exactly those three states.
   const editor = read(mainSrc, "app", "account", "listings", "[id]", "edit", "page.tsx");
-  assert.match(editor, /mayChooseArea = !isCopy && \(listing\.status === "draft" \|\| listing\.status === "rejected"\)/);
+  assert.match(
+    editor,
+    /mayChooseArea =\s*isCopy \|\| listing\.status === "draft" \|\| listing\.status === "rejected"/,
+  );
   assert.match(editor, /mayChooseArea && localities \?/);
   assert.match(editor, /lockedLocalityName=\{listing\.localityName\}/);
 
   // And the save actually carries it. It used to be stripped out of the request on purpose.
   const ownerApi = read(mainSrc, 'lib', 'owner-api.ts');
   assert.ok(!/localitySlug: undefined/.test(ownerApi), 'the area is stripped out of the save again');
+});
+
+test("approving a move actually moves the published listing", () => {
+  /* The half that would make the rest a lie. The apply copies a fixed column list onto the
+     published row, and `locality_id` was not in it -- while `location` was. So an approved move
+     would have shifted the map pin and left the listing in its old area: approved, confirmed, and
+     still wrong, with nothing to show the owner why. */
+  const staged = code(read(api, "Listings", "StagedListings.cs"));
+  assert.match(staged, /locality_id = staged\.locality_id/);
+  assert.match(staged, /location = staged\.location/);
+
+  /* And the slug is still *not* copied: an owner renaming their business does not move its
+     address (D63). If this ever starts copying `slug`, the rename rules need reading again. */
+  assert.ok(
+    !/\bslug = staged\.slug\b/.test(staged),
+    "An owner's rename must not move the public URL (D63).",
+  );
 });
 
 test("a staged copy cannot buy a plan of its own", () => {

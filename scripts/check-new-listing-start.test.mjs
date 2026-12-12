@@ -179,10 +179,18 @@ test("an existing draft keeps the area it was saved with", () => {
   );
 });
 
-test("the area selector offers an empty choice and refuses to submit without one", () => {
+test("the area selector starts on nothing, so a seeded area cannot be saved by accident", () => {
+  /* It was a `<select>` with an empty `<option>` and `required`. It is a `SearchableSelect` now --
+     typeable, and able to say "not listed" -- so the guarantee is stated against that control
+     instead of against markup it no longer has: it starts on no value and shows a prompt rather
+     than the first area in the list.
+
+     The browser-side half is a convenience either way. The control that matters is the server, and
+     it is asserted in the next test: a listing nobody has saved yet must name an area. */
   const body = stripComments(form);
-  assert.match(body, /<option value="">/, "the select needs an empty option to start on");
-  assert.match(body, /name="localitySlug"[\s\S]{0,200}?required/, "the select must be required");
+  assert.match(body, /name="localitySlug"/);
+  assert.match(body, /placeholder="Start typing your area"/, "the selector must begin empty");
+  assert.match(body, /defaultValue=\{v\.localitySlug \?\? ""\}/, "and on no value, not on the first area");
 });
 
 test("the first save of a new listing must name an area", () => {
