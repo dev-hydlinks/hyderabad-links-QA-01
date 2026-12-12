@@ -3440,3 +3440,58 @@ our own ledger at the moment of upload. What it is not:
   and the kill switch.
 - **Not a production delivery story.** `r2.dev` is a development domain, rate-limited by Cloudflare
   by design. It is right for QA and would need a custom domain for production.
+
+### 31m. The deployed public API, measured directly — 2026-12-12, later the same day
+
+Section 31g's matrix was run against the deployed *package*, started as a private instance inside
+the App Service container. This re-runs it against the **public endpoint** on
+`hyderabad-links-qa-api-01`, over TLS from outside, so nothing about it depends on how the process
+was started.
+
+An owner session was opened the same way as before — the deployed package run privately with
+`Sms__Provider=console` and `Email__Provider=console`, so the login code went to a file inside the
+container and no message left Azure. The token that session returns is accepted by the public API
+(`GET /api/v1/me/listings` → 200), because both read the same `Auth__JwtSigningKey` from the same
+App Service settings. That is what made a public measurement possible without a second sign-in.
+
+**The corrected 413, from the public API.** This is section 31j's fix, measured rather than
+inferred:
+
+| Request | Answer |
+|---|---|
+| 512,001-byte valid PNG as a photo | **413** — "That image is 5,12,001 bytes. The limit is 5,12,000 bytes, so resize or re-export it first." |
+| 5,242,881-byte valid MP4 as a video | **413** — "That video is 52,42,881 bytes. The limit is 52,42,880 bytes." |
+
+The grouping is the pinned `en-IN`, and it is pinned in the right direction: a Linux container with
+no locale would have produced `512,001` from the host's culture, and both the API and the websites
+now say `5,12,001`.
+
+**The full matrix, on the public endpoint.** Twenty validation cases and three authorisation cases,
+every one as specified: empty file **400**; one byte over **413** for both kinds; exactly at the
+limit passing validation; GIF, WebP and executable bytes behind a `.png` or `.jpg` name **415**;
+a valid PNG declared `video/mp4` and a valid MP4 declared `image/png` **415**; SVG, GIF, WebP, MOV
+(`qt  `), 3GP (`3gp4`), AVI and MKV **415**; a truncated PNG and an MP4 with no `moov` **422**; no
+token **401**; a malformed token **401**; a valid token against another owner's listing **404**.
+
+Why "exactly at the limit" shows as **404** here rather than section 31g's 409: gate 1 (what the
+file actually is) runs before gate 2 (the listing and its allowance), so an over-limit or wrong-type
+file is refused on its own merits whatever listing is named, while a *valid* file reaches the
+listing lookup and is refused there. The pair is the evidence that the limits are inclusive, and it
+is also the reason none of these twenty attempts read or touched another owner's listing.
+
+**No refusal left a trace.** After twenty rejected uploads, `media-reconcile` reports
+`reservations: 0 pending key(s)` and `drift: 0 byte(s)`. The cheap refusals happen before a
+reservation is taken, exactly as designed, so an abusive caller cannot fill the ledger with
+rejected attempts — which is also why the per-IP limit exists, since those attempts leave nothing
+for the per-owner counter to see.
+
+**Still outstanding: one upload through the application's own storage path.** A Verified listing was
+granted for this purpose, but its id did not reach this session (the instruction arrived with the
+placeholder `[INSERT LISTING ID]` unfilled), and it is not held by the disposable test owner —
+`GET /api/v1/me/listings` for that account returns an empty array, and listing 1032 from section 31i
+stays 404 after its deletion. Signing in as whichever owner does hold it would mean opening a
+different person's account, so this step waits on the id.
+
+`npm run verify` exit 0 (628 script, 80 web, 1,285 unit, 387 integration, two builds, 0 warnings,
+0 errors) and `npm run db:check` 39 of 39, both re-run at `e568c12`. Bucket and ledger both zero,
+drift zero, nothing to clean up.
