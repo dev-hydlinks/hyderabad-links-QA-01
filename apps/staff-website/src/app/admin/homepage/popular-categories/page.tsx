@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { AccessDenied } from "@/components/AccessDenied";
+import { CategoryIconPicker } from "@/components/CategoryIconPicker";
+import { CategoryIconSwatch } from "@/components/CategoryIconSwatch";
 import { PageTitle } from "@/components/minia/PageTitle";
 import { PERMISSION_HOMEPAGE, getAdminProfile, getPopularCategories } from "@/lib/admin-api";
-import { moveCategoryAction, togglePopularAction } from "../actions";
+import { moveCategoryAction, setCategoryIconAction, togglePopularAction } from "../actions";
 
 export const metadata: Metadata = { title: "Popular categories" };
 
@@ -42,6 +44,11 @@ function CategoryLabel({
  *
  * Choosing nothing is a valid state. The homepage then shows the first seven top-level categories,
  * which is what it did before this screen existed, so clearing the list cannot empty the page.
+ *
+ * The icon on each card is chosen here too (S0042). Only on the chosen list, deliberately: the
+ * other list runs to every category and subcategory on the site, and forty radio buttons on each of
+ * a hundred and fifty rows is a page nobody can use. An icon matters where it is drawn, and it is
+ * drawn on the homepage card.
  */
 export default async function PopularCategoriesPage({ searchParams }: Props) {
   const { done, error } = await searchParams;
@@ -102,6 +109,7 @@ export default async function PopularCategoriesPage({ searchParams }: Props) {
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Category</th>
+                          <th scope="col">Icon</th>
                           {mayEdit ? (
                             <th scope="col" className="text-end">
                               Position
@@ -132,6 +140,26 @@ export default async function PopularCategoriesPage({ searchParams }: Props) {
                                       category.listingCount === 1 ? "listing" : "listings"
                                     }`}
                               </span>
+                            </td>
+                            <td className="py-3">
+                              <div className="d-flex align-items-center gap-2">
+                                <span className="text-body">
+                                  <CategoryIconSwatch
+                                    iconKey={category.iconKey}
+                                    slug={category.slug}
+                                    name={category.name}
+                                  />
+                                </span>
+                                {mayEdit ? (
+                                  <CategoryIconPicker
+                                    categoryId={category.id}
+                                    slug={category.slug}
+                                    name={category.name}
+                                    iconKey={category.iconKey}
+                                    action={setCategoryIconAction}
+                                  />
+                                ) : null}
+                              </div>
                             </td>
                             {mayEdit ? (
                               <td className="py-3">

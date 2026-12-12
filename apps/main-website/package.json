@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@hl/category-icons": "*",
     "@cashfreepayments/cashfree-js": "^1.0.7",
     "next": "^16.4.1",
     "react": "^19.3.1",

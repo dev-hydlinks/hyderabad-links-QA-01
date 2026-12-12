@@ -93,7 +93,13 @@ public static class SchemaContract
 
        dbo.slug_history is *not* what sets this number. That table has existed since S0001; what
        changed is that something finally reads and writes it. */
-    public const int MinimumSchemaVersion = 41;
+    /* Raised to 42 by the category icon picker. `categories.icon_key` is selected unconditionally
+       by two endpoints a visitor and a staff member hit immediately -- `/public/homepage`, which is
+       the homepage's own data, and `/admin/popular-categories` -- and written by
+       `/admin/popular-categories/{id}`. There is no COL_LENGTH probe and no fallback, so against an
+       S0041 database the public homepage answers 500 rather than showing fewer icons. S0042 must
+       therefore be applied before this build is deployed, the same order S0041 needed. */
+    public const int MinimumSchemaVersion = 42;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately
@@ -122,6 +128,9 @@ public static class SchemaContract
            `IF OBJECT_ID(...) IS NOT NULL`. Both entries are gone rather than kept, because
            `SchemaContractTests` refuses a version at or below the minimum: it is a statement about
            what may be absent, and neither may be absent now.
+
+           S0042 is deliberately not listed either, for the same reason as S0041 and recorded above
+           the constant: its column is read on the homepage's own query path.
 
            S0041 is deliberately not listed either. The minimum was raised to it instead, because
            this build reads `plans.award_limit`, `plans.language_limit`, `listing_media.label`,

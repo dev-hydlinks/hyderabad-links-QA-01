@@ -118,11 +118,15 @@ export default async function HomePage() {
         slug: category.slug,
         name: category.name,
         href: categoryPath(category.slug),
+        iconKey: category.iconKey,
       }))
+    /* The fallback list comes from the category tree, which carries no icon: these seven are
+       top-level categories, so each one falls back to the icon its slug has always had. */
     : tree.slice(0, 7).map((parent) => ({
         slug: parent.slug,
         name: parent.name,
         href: categoryPath(parent.slug),
+        iconKey: null,
       }));
 
   return (
@@ -215,7 +219,12 @@ export default async function HomePage() {
                     aria-hidden="true"
                     className="grid h-10 w-10 place-items-center rounded-full border border-brand-300/70 bg-white/5 text-lg font-black text-[#7de3e9] transition hover:-translate-y-0.5 hover:bg-brand-500 hover:text-white sm:h-11 sm:w-11"
                   >
-                    <CategoryIcon slug={parent.slug} name={parent.name} className="h-5 w-5 sm:h-[22px] sm:w-[22px]" />
+                    <CategoryIcon
+                      slug={parent.slug}
+                      name={parent.name}
+                      iconKey={parent.iconKey}
+                      className="h-5 w-5 sm:h-[22px] sm:w-[22px]"
+                    />
                   </span>
                   {parent.name}
                 </a>

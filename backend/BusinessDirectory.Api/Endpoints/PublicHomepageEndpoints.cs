@@ -22,7 +22,11 @@ public static class PublicHomepageEndpoints
         string Name,
         /// <summary>The top-level category above it, or null when this *is* a top-level one. The
         /// public URL of a subcategory is /parent/child, so a card cannot link without it.</summary>
-        string? ParentSlug);
+        string? ParentSlug,
+        /// <summary>The icon staff chose (S0042), or null. Null is ordinary, not missing data: the
+        /// website falls back to the icon the slug has always had, then to the first letter of the
+        /// name, so a card never renders an empty square.</summary>
+        string? IconKey);
 
     /// <summary>One line on the scrolling strip. <c>Url</c> is a site-relative path or null.</summary>
     public sealed record ScrollingTextDto(string Message, string? Url);
@@ -48,7 +52,8 @@ public static class PublicHomepageEndpoints
                /food/restaurants-and-food, which is not a page. A segment and a category are both
                one path segment deep; only a subcategory is two. */
             @"SELECT c.slug, c.name,
-                     CASE WHEN c.level = 2 THEN parent.slug END AS parent_slug
+                     CASE WHEN c.level = 2 THEN parent.slug END AS parent_slug,
+                     c.icon_key
               FROM dbo.categories c
               LEFT JOIN dbo.categories parent ON parent.id = c.parent_id
               WHERE c.is_popular = 1
@@ -64,7 +69,8 @@ public static class PublicHomepageEndpoints
                 categories.Add(new PopularCategoryDto(
                     reader.GetString(0),
                     reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetString(2)));
+                    reader.IsDBNull(2) ? null : reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3)));
             }
         }
 

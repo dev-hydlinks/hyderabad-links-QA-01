@@ -1,0 +1,16 @@
+{
+  "name": "@hl/category-icons",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The icons staff can choose for a category, shared by the public site and the staff site.",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts"]
+}

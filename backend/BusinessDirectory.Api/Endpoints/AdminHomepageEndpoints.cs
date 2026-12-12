@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using BusinessDirectory.Api.Auth;
 using BusinessDirectory.Api.Data;
+using BusinessDirectory.Api.Listings;
 using Microsoft.Data.SqlClient;
 
 namespace BusinessDirectory.Api.Endpoints;
@@ -49,12 +50,15 @@ public static class AdminHomepageEndpoints
         bool IsActive,
         bool IsPopular,
         /// <summary>Live listings on it. A popular category with none is an empty shelf, and staff should see that before choosing it.</summary>
-        int ListingCount);
+        int ListingCount,
+        /// <summary>The icon on its homepage card (S0042), or null for the website's own fallback.</summary>
+        string? IconKey);
 
     public static RouteGroupBuilder MapAdminHomepageEndpoints(this RouteGroupBuilder admin)
     {
         var popular = admin.MapGroup("/popular-categories");
         popular.MapGet("", ListPopularCategories);
+        popular.MapGet("/icons", ListIcons);
         popular.MapPut("/{id:int}", SetPopular);
 
         var strip = admin.MapGroup("/scrolling-text");
@@ -98,7 +102,8 @@ public static class AdminHomepageEndpoints
                      c.sort_order, c.is_active, c.is_popular,
                      (SELECT COUNT(*) FROM dbo.listing_categories lc
                       JOIN dbo.listings li ON li.id = lc.listing_id AND li.status = 'active'
-                      WHERE lc.category_id = c.id) AS listing_count
+                      WHERE lc.category_id = c.id) AS listing_count,
+                     c.icon_key
               FROM dbo.categories c
               LEFT JOIN dbo.categories parent ON parent.id = c.parent_id
               -- Categories and subcategories only. A segment (level 0, S0030) is a grouping for the
@@ -122,13 +127,41 @@ public static class AdminHomepageEndpoints
                 reader.GetInt32(5),
                 reader.GetBoolean(6),
                 reader.GetBoolean(7),
-                reader.GetInt32(8)));
+                reader.GetInt32(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9)));
         }
 
         return Results.Ok(items);
     }
 
-    public sealed record SetPopularRequest(bool? IsPopular, int? SortOrder);
+    /// <summary>One choosable icon. The drawing is the website's business; this is its name.</summary>
+    public sealed record IconDto(string Key);
+
+    /// <summary>
+    /// Every icon that may be saved, so the staff panel's picker and the API's allow-list cannot
+    /// disagree about what exists.
+    ///
+    /// Gated like the rest of the group: this says what this installation offers, and an unauthorised
+    /// caller has no business enumerating it.
+    /// </summary>
+    private static async Task<IResult> ListIcons(
+        ClaimsPrincipal principal, SqlDatabase db, CancellationToken ct)
+    {
+        var (_, refused) = await Gate(principal, db, ct);
+        if (refused is not null)
+        {
+            return refused;
+        }
+
+        return Results.Ok(CategoryIcons.Keys.Select(key => new IconDto(key)).ToList());
+    }
+
+    /// <summary>
+    /// <c>IconKey</c> follows the rule the scrolling strip's URL already follows: absent means
+    /// "leave it alone", and present-but-blank means "take it off". A form always sends the field,
+    /// so a cleared dropdown has to mean what it looks like it means.
+    /// </summary>
+    public sealed record SetPopularRequest(bool? IsPopular, int? SortOrder, string? IconKey);
 
     /// <summary>
     /// Flags or unflags one category, and optionally moves it. `sort_order` is the category's own,
@@ -145,22 +178,44 @@ public static class AdminHomepageEndpoints
             return refused;
         }
 
-        if (request?.IsPopular is null && request?.SortOrder is null)
+        if (request?.IsPopular is null && request?.SortOrder is null && request?.IconKey is null)
         {
-            return Results.BadRequest(new { message = "Send isPopular, sortOrder, or both." });
+            return Results.BadRequest(new { message = "Send isPopular, sortOrder, iconKey, or any of them." });
+        }
+
+        /* The icon is checked here rather than trusted from the panel, because the panel is a
+           client: `AdminPermissions` decides who may call this, and `CategoryIcons` decides what a
+           caller may say. A key the website cannot draw would render as nothing at all on the
+           homepage, which is why an unknown one is a 400 and not a stored row. */
+        string? iconKey = null;
+        var clearIcon = false;
+        if (request.IconKey is not null)
+        {
+            var (key, clear, error) = CategoryIcons.Read(request.IconKey);
+            if (error is not null)
+            {
+                return Results.BadRequest(new { message = error });
+            }
+            iconKey = key;
+            clearIcon = clear;
         }
 
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
         await using var command = new SqlCommand(
+            /* `@setIcon` separates "leave the icon alone" from "clear it", which a COALESCE alone
+               cannot: both arrive as NULL. The flag is set only when the request carried the field. */
             @"UPDATE dbo.categories
                  SET is_popular = COALESCE(@isPopular, is_popular),
-                     sort_order = COALESCE(@sortOrder, sort_order)
+                     sort_order = COALESCE(@sortOrder, sort_order),
+                     icon_key   = CASE WHEN @setIcon = 1 THEN @iconKey ELSE icon_key END
                WHERE id = @id;
               SELECT @@ROWCOUNT;", conn, tx);
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("isPopular", (object?)request.IsPopular ?? DBNull.Value);
         command.Parameters.AddWithValue("sortOrder", (object?)request.SortOrder ?? DBNull.Value);
+        command.Parameters.AddWithValue("setIcon", request.IconKey is not null);
+        command.Parameters.AddWithValue("iconKey", clearIcon ? DBNull.Value : (object?)iconKey ?? DBNull.Value);
 
         var changed = (int)(await command.ExecuteScalarAsync(ct) ?? 0);
         if (changed == 0)
@@ -170,7 +225,15 @@ public static class AdminHomepageEndpoints
 
         await AuditLog.WriteAsync(
             conn, tx, admin!.Id, "category.popular", "category", id.ToString(), http,
-            new { isPopular = request.IsPopular, sortOrder = request.SortOrder }, ct);
+            new
+            {
+                isPopular = request.IsPopular,
+                sortOrder = request.SortOrder,
+                // Recorded as the stored value, so a cleared icon reads as a change and not as an
+                // absent field: "" in the request, null in the row.
+                iconKey = request.IconKey is null ? null : (clearIcon ? null : iconKey),
+                iconChanged = request.IconKey is not null,
+            }, ct);
         await tx.CommitAsync(ct);
 
         return Results.NoContent();

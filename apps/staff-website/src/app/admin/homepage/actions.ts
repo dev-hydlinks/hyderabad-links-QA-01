@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import {
   addScrollingText,
   deleteScrollingText,
+  setCategoryIcon,
   setCategoryPopular,
   setCategorySortOrder,
   setScrollingTextActive,
@@ -48,6 +49,26 @@ export async function moveCategoryAction(formData: FormData): Promise<void> {
   if (!result.ok) fail("/admin/homepage/popular-categories", result.message);
 
   await back("/admin/homepage/popular-categories", "Order saved.");
+}
+
+/**
+ * Puts an icon on a category's homepage card, or takes it off.
+ *
+ * The field is passed through exactly as the radio sent it, blank included: a form always sends it,
+ * so "No icon" arrives as "" and has to clear the row rather than be read as "nothing to change".
+ * The key itself is checked by the API against the icons that exist — not here, and not by the
+ * picker, which only decides what is easy to choose.
+ */
+export async function setCategoryIconAction(formData: FormData): Promise<void> {
+  const id = Number.parseInt(String(formData.get("id") ?? ""), 10);
+  if (!Number.isSafeInteger(id)) {
+    fail("/admin/homepage/popular-categories", "That category id is not a number.");
+  }
+
+  const result = await setCategoryIcon(id, String(formData.get("iconKey") ?? ""));
+  if (!result.ok) fail("/admin/homepage/popular-categories", result.message);
+
+  await back("/admin/homepage/popular-categories", "Icon saved.");
 }
 
 export async function addLineAction(formData: FormData): Promise<void> {

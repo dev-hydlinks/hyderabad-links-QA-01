@@ -789,6 +789,8 @@ export type PopularCategory = {
   isPopular: boolean;
   /** Live listings on it. A popular category with none would be an empty shelf. */
   listingCount: number;
+  /** The icon on its homepage card (S0042), or null for the public site's own fallback. */
+  iconKey: string | null;
 };
 
 export type ScrollingText = {
@@ -814,6 +816,20 @@ export const setCategorySortOrder = (id: number, sortOrder: number) =>
   authed<void>(`/api/v1/admin/popular-categories/${id}`, {
     method: "PUT",
     body: json({ sortOrder }),
+  });
+
+/**
+ * Sets or clears a category's icon.
+ *
+ * An empty string is sent deliberately, not omitted: the API reads a blank `iconKey` as "take the
+ * icon off" and a missing one as "leave it alone", and the picker's "No icon" radio has to be able
+ * to mean the first. It refuses a key it does not know, so the panel's own list of icons is a
+ * convenience and never the control.
+ */
+export const setCategoryIcon = (id: number, iconKey: string) =>
+  authed<void>(`/api/v1/admin/popular-categories/${id}`, {
+    method: "PUT",
+    body: json({ iconKey }),
   });
 
 export const getScrollingText = () => authed<ScrollingText[]>("/api/v1/admin/scrolling-text");

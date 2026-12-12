@@ -375,6 +375,8 @@ export type PopularCategory = {
   slug: string;
   name: string;
   parentSlug: string | null;
+  /** The icon staff chose (S0042), or null to let the card fall back. */
+  iconKey: string | null;
 };
 
 /** One line on the scrolling strip. `url` is a site-relative path, or null for an announcement. */
