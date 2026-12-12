@@ -16,6 +16,14 @@
 -- leftover row. **No existing account is read, changed or relied upon**, so this says nothing about
 -- and does nothing to the real super admin.
 --
+-- S0043's half is the one worth reading closely. `R003_roles_permissions.sql` re-runs on every
+-- migrate, and its grants are written as "insert unless already present" -- which cannot tell a
+-- permission nobody has considered from one a super admin deliberately revoked, so it used to grant
+-- every revocation straight back. The assertions below take a permission away from a throwaway
+-- custom role, then run **the seed's own grant statement, copied verbatim**, and require that the
+-- permission stays away. Copied rather than simplified, for the reason given above: a simplified
+-- version would pass while the real one failed.
+--
 -- Run:
 --   npm run db:check -- admin_permissions
 
@@ -32,6 +40,7 @@ DECLARE @adminRole int, @superRole int;
 DECLARE @withAdmin bigint, @withSuper bigint, @disabled bigint, @noRoles bigint;
 DECLARE @roles nvarchar(max), @perms nvarchar(max);
 DECLARE @n int, @mustChange bit;
+DECLARE @customRole int, @blogPerm int, @viewPerm int;
 
 -- ------------------------------------------------------------------ 0. prerequisites
 /* The two system roles and their grants come from R003 and from S0014/S0021/S0023/S0025. If they
@@ -230,6 +239,110 @@ BEGIN
 END
 ELSE PRINT 'ok: an audit row records an admin action with JSON details';
 
+-- ------------------------------------------------------------------ a revocation outlives the seed (S0043)
+-- A throwaway role, so nothing here touches `admin` or `super_admin` and no real person's access
+-- changes even for the duration of the transaction.
+INSERT INTO dbo.roles (slug, name, description, is_system)
+VALUES ('smoke_adm_role', 'Smoke role', 'Created and rolled back by admin_permissions_smoke', 0);
+SET @customRole = SCOPE_IDENTITY();
+
+SELECT @blogPerm = id FROM dbo.permissions WHERE code = 'blog.manage';
+SELECT @viewPerm = id FROM dbo.permissions WHERE code = 'listings.view';
+
+INSERT INTO dbo.role_permissions (role_id, permission_id)
+VALUES (@customRole, @blogPerm), (@customRole, @viewPerm);
+
+-- 1. The tombstone table exists and takes a row.
+IF OBJECT_ID('dbo.role_permission_revocations', 'U') IS NULL
+BEGIN
+    SET @failed = @failed + 1; PRINT 'FAIL: dbo.role_permission_revocations is missing (S0043)';
+END
+ELSE PRINT 'ok: the revocation table exists';
+
+-- 2. Revoking, the way SuperAdminRoleEndpoints.SetPermissions does it: delete the grant and record
+--    that it was deliberate, in one go.
+DELETE FROM dbo.role_permissions WHERE role_id = @customRole AND permission_id = @blogPerm;
+INSERT INTO dbo.role_permission_revocations (role_id, permission_id)
+VALUES (@customRole, @blogPerm);
+
+SET @n = (SELECT COUNT(*) FROM dbo.role_permissions
+          WHERE role_id = @customRole AND permission_id = @blogPerm);
+IF @n <> 0
+BEGIN
+    SET @failed = @failed + 1; PRINT 'FAIL: the permission was not removed';
+END
+ELSE PRINT 'ok: a permission can be taken off a role';
+
+-- 3. **The point of all this.** The seed's grant statement, copied verbatim from R003 with only the
+--    role slug changed, and run against a role that has had something revoked. It must grant the
+--    permission the role still should have and leave the revoked one alone.
+DELETE FROM dbo.role_permissions WHERE role_id = @customRole AND permission_id = @viewPerm;
+
+INSERT INTO dbo.role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM dbo.roles r
+JOIN dbo.permissions p ON p.code IN ('blog.manage', 'listings.view')
+WHERE r.slug = 'smoke_adm_role'
+  AND NOT EXISTS (
+      SELECT 1 FROM dbo.role_permissions rp WHERE rp.role_id = r.id AND rp.permission_id = p.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM dbo.role_permission_revocations rev
+      WHERE rev.role_id = r.id AND rev.permission_id = p.id
+  );
+
+IF EXISTS (SELECT 1 FROM dbo.role_permissions
+           WHERE role_id = @customRole AND permission_id = @blogPerm)
+BEGIN
+    SET @failed = @failed + 1;
+    PRINT 'FAIL: the seed granted a revoked permission back; S0043 is not being honoured';
+END
+ELSE PRINT 'ok: a revoked permission is NOT granted back by the seed';
+
+IF NOT EXISTS (SELECT 1 FROM dbo.role_permissions
+               WHERE role_id = @customRole AND permission_id = @viewPerm)
+BEGIN
+    SET @failed = @failed + 1;
+    PRINT 'FAIL: the seed did not grant a permission that was never revoked; new permissions would never land';
+END
+ELSE PRINT 'ok: a permission nobody revoked is still granted by the seed';
+
+-- 4. Granting it back is allowed, and clears the tombstone -- otherwise the table would claim a
+--    permission is revoked while the role holds it.
+INSERT INTO dbo.role_permissions (role_id, permission_id) VALUES (@customRole, @blogPerm);
+DELETE FROM dbo.role_permission_revocations
+ WHERE role_id = @customRole AND permission_id = @blogPerm;
+
+IF EXISTS (SELECT 1 FROM dbo.role_permission_revocations
+           WHERE role_id = @customRole AND permission_id = @blogPerm)
+BEGIN
+    SET @failed = @failed + 1; PRINT 'FAIL: the tombstone survived the permission being granted back';
+END
+ELSE PRINT 'ok: granting a permission back clears its revocation';
+
+-- 5. A pair cannot be tombstoned twice. Without the primary key, two revocations of the same thing
+--    would both have to be deleted before a grant stuck.
+BEGIN TRY
+    INSERT INTO dbo.role_permission_revocations (role_id, permission_id)
+    VALUES (@customRole, @viewPerm), (@customRole, @viewPerm);
+    SET @failed = @failed + 1; PRINT 'FAIL: the same pair was tombstoned twice';
+END TRY BEGIN CATCH PRINT 'ok: a pair can only be revoked once'; END CATCH;
+
+-- 6. Deleting the role takes its tombstones with it, so nothing is left pointing at a role that is
+--    gone -- which would make the seed skip a grant for a reason nobody could find.
+INSERT INTO dbo.role_permission_revocations (role_id, permission_id)
+SELECT @customRole, @viewPerm
+WHERE NOT EXISTS (SELECT 1 FROM dbo.role_permission_revocations
+                  WHERE role_id = @customRole AND permission_id = @viewPerm);
+DELETE FROM dbo.role_permissions WHERE role_id = @customRole;
+DELETE FROM dbo.roles WHERE id = @customRole;
+
+IF EXISTS (SELECT 1 FROM dbo.role_permission_revocations WHERE role_id = @customRole)
+BEGIN
+    SET @failed = @failed + 1; PRINT 'FAIL: a revocation survived its role being deleted';
+END
+ELSE PRINT 'ok: deleting a role removes its revocations';
+
 -- ------------------------------------------------------------------ summary
 IF @failed > 0
 BEGIN
@@ -237,7 +350,7 @@ BEGIN
     RAISERROR('%d check(s) failed', 16, 1, @failed);
 END
 ELSE PRINT '';
-PRINT 'permissions resolve from roles, disabled accounts resolve to nothing, and the privilege boundary holds';
+PRINT 'permissions resolve from roles, disabled accounts resolve to nothing, the privilege boundary holds, and a revocation outlives the seed';
 GO
 
 ROLLBACK TRANSACTION;

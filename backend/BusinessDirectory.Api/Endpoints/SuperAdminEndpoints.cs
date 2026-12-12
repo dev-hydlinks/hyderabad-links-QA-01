@@ -36,7 +36,20 @@ public static class SuperAdminEndpoints
         DateTimeOffset? LastSignInAt,
         DateTimeOffset CreatedAt);
 
-    public sealed record RoleDto(string Slug, string Name, IReadOnlyList<string> Permissions);
+    public sealed record RoleDto(
+        string Slug,
+        string Name,
+        IReadOnlyList<string> Permissions,
+        /// <summary>What it is for, as whoever made it described it. Null on the two seeded roles
+        /// until somebody writes one.</summary>
+        string? Description,
+        /// <summary>True for the two roles the reference seed owns. They can be renamed and (except
+        /// for super_admin) re-permissioned, but they are always present.</summary>
+        bool IsSystem,
+        /// <summary>Active accounts holding it. A role nobody holds is safe to narrow.</summary>
+        int AdminCount,
+        /// <summary>Permissions deliberately taken away (S0043), which the seed will not grant back.</summary>
+        IReadOnlyList<string> Revoked);
 
     /// <summary>Platform figures, every one counted from real rows. Nothing here is an estimate.</summary>
     public sealed record OverviewDto(
@@ -77,6 +90,9 @@ public static class SuperAdminEndpoints
         group.MapGet("/overview", GetOverview);
         group.MapGet("/admins", ListAdmins);
         group.MapGet("/roles", ListRoles);
+        // Making a role, naming it, and deciding what it may do -- including taking something away
+        // in a way the reference seed cannot undo (S0043).
+        group.MapSuperAdminRoleEndpoints();
         group.MapPut("/admins/{id:long}/roles", SetRoles);
         group.MapPut("/admins/{id:long}/status", SetStatus);
         group.MapPost("/admins/{id:long}/reset-mfa", ResetMfa);
@@ -254,15 +270,34 @@ public static class SuperAdminEndpoints
                      (SELECT STRING_AGG(p.code, ',') WITHIN GROUP (ORDER BY p.code)
                       FROM dbo.role_permissions rp
                       JOIN dbo.permissions p ON p.id = rp.permission_id
-                      WHERE rp.role_id = r.id)
+                      WHERE rp.role_id = r.id),
+                     r.description,
+                     r.is_system,
+                     (SELECT COUNT(*)
+                      FROM dbo.admin_user_roles aur
+                      JOIN dbo.admin_users au ON au.id = aur.admin_user_id AND au.status = 'active'
+                      WHERE aur.role_id = r.id),
+                     -- What was taken away on purpose. Shown beside what is held, because a screen
+                     -- that lists only grants cannot explain why a deployment did not restore one.
+                     (SELECT STRING_AGG(p.code, ',') WITHIN GROUP (ORDER BY p.code)
+                      FROM dbo.role_permission_revocations rev
+                      JOIN dbo.permissions p ON p.id = rev.permission_id
+                      WHERE rev.role_id = r.id)
               FROM dbo.roles r
-              ORDER BY r.name");
+              ORDER BY r.is_system DESC, r.name");
 
         await using var reader = await command.ExecuteReaderAsync(ct);
         var roles = new List<RoleDto>();
         while (await reader.ReadAsync(ct))
         {
-            roles.Add(new RoleDto(reader.GetString(0), reader.GetString(1), SplitList(reader, 2)));
+            roles.Add(new RoleDto(
+                reader.GetString(0),
+                reader.GetString(1),
+                SplitList(reader, 2),
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                reader.GetBoolean(4),
+                reader.GetInt32(5),
+                SplitList(reader, 6)));
         }
         return Results.Ok(roles);
     }

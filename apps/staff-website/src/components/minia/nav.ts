@@ -204,7 +204,18 @@ export const SUPER_ADMIN_NAV: MiniaNavItem[] = [
     icon: "fas fa-rupee-sign",
     permission: PERM.plansManage,
   },
-  { label: "Admin Management", href: "/super-admin/admins", icon: "fas fa-cogs", permission: PERM.adminsManage },
+  {
+    label: "Admin Management",
+    icon: "fas fa-cogs",
+    permission: PERM.adminsManage,
+    children: [
+      { label: "Admin accounts", href: "/super-admin/admins" },
+      /* Roles are a separate screen rather than a panel on Admin Accounts: deciding what a role may
+         do is a different job from deciding who holds it, and mixing them is how somebody edits a
+         permission while meaning to edit a person. */
+      { label: "Roles & permissions", href: "/super-admin/roles" },
+    ],
+  },
   { label: "Audit Logs", href: "/super-admin/audit", icon: "fas fa-history", permission: PERM.auditView },
   { label: "My Password", href: "/super-admin/password", icon: "fas fa-key" },
 ];

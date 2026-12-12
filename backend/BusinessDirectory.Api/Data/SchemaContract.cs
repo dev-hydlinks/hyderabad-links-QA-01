@@ -99,7 +99,13 @@ public static class SchemaContract
        `/admin/popular-categories/{id}`. There is no COL_LENGTH probe and no fallback, so against an
        S0041 database the public homepage answers 500 rather than showing fewer icons. S0042 must
        therefore be applied before this build is deployed, the same order S0041 needed. */
-    public const int MinimumSchemaVersion = 42;
+    /* Raised to 43 by custom roles. `SuperAdminEndpoints.ListRoles` selects from
+       `dbo.role_permission_revocations` on every read of the Roles screen, and
+       `SuperAdminRoleEndpoints.SetPermissions` writes to it, with no OBJECT_ID probe and no
+       fallback -- and `R003_roles_permissions.sql`, which runs on every migrate, now joins against
+       it too. Against an S0042 database the Roles screen fails and the seed errors, so S0043 is
+       applied before this build. */
+    public const int MinimumSchemaVersion = 43;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately
@@ -128,6 +134,9 @@ public static class SchemaContract
            `IF OBJECT_ID(...) IS NOT NULL`. Both entries are gone rather than kept, because
            `SchemaContractTests` refuses a version at or below the minimum: it is a statement about
            what may be absent, and neither may be absent now.
+
+           S0043 is deliberately not listed either: a reference seed that re-runs on every migrate
+           reads its table, so there is no deployment in which it may be absent.
 
            S0042 is deliberately not listed either, for the same reason as S0041 and recorded above
            the constant: its column is read on the homepage's own query path.

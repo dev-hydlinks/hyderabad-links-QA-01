@@ -2,6 +2,19 @@
 -- permission to super_admin. Nobody can change their own role (enforced in the application), and the
 -- first super_admin is created by a CLI bootstrap.
 --
+-- **A revoked permission is not granted back.** Both grants below skip any pair recorded in
+-- `dbo.role_permission_revocations` (S0043). Without that, this file undid every revocation on the
+-- next deployment: "insert unless already present" cannot tell a permission nobody has considered
+-- from one a super admin deliberately took away, and it re-granted both. The tombstone is what
+-- separates them, so a new permission still reaches an existing role while a revoked one stays
+-- gone. Granting one back deletes its tombstone, which the API does in the same transaction.
+--
+-- This file therefore requires S0043. Seeds run after migrations in the same pass
+-- (`MigrationRunner`), so the table is always there by the time this executes.
+--
+-- Custom roles are untouched by every statement here: each one is keyed on a slug this file names.
+-- A role somebody created in the panel is neither modified nor emptied by a deployment.
+--
 -- The SQL Server counterpart of database/seeds/reference/R003_roles_permissions.sql.
 
 SET ANSI_NULLS ON;
@@ -56,6 +69,14 @@ CROSS JOIN dbo.permissions p
 WHERE r.slug = 'super_admin'
   AND NOT EXISTS (
       SELECT 1 FROM dbo.role_permissions rp WHERE rp.role_id = r.id AND rp.permission_id = p.id
+  )
+  /* Even the super admin. The last-super-admin guard in the API is what keeps the platform
+     reachable, and it guards the *role on an account*, not the contents of the role -- so if a
+     super admin has deliberately narrowed this role, re-widening it behind their back is the same
+     silent reversal this tombstone exists to stop. */
+  AND NOT EXISTS (
+      SELECT 1 FROM dbo.role_permission_revocations rev
+      WHERE rev.role_id = r.id AND rev.permission_id = p.id
   );
 GO
 
@@ -82,5 +103,9 @@ JOIN dbo.permissions p ON p.code IN (
 WHERE r.slug = 'admin'
   AND NOT EXISTS (
       SELECT 1 FROM dbo.role_permissions rp WHERE rp.role_id = r.id AND rp.permission_id = p.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM dbo.role_permission_revocations rev
+      WHERE rev.role_id = r.id AND rev.permission_id = p.id
   );
 GO

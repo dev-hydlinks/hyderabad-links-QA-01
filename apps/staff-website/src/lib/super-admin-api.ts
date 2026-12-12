@@ -47,7 +47,30 @@ export type AdminAccount = {
   createdAt: string;
 };
 
-export type Role = { slug: string; name: string; permissions: string[] };
+export type Role = {
+  slug: string;
+  name: string;
+  permissions: string[];
+  description: string | null;
+  /** True for the two roles the reference seed owns. They are always present. */
+  isSystem: boolean;
+  /** Active accounts holding it. */
+  adminCount: number;
+  /** Permissions deliberately taken away (S0043). A deployment will not grant these back. */
+  revoked: string[];
+};
+
+/** One permission, with what the screen needs to warn about it. */
+export type Permission = {
+  code: string;
+  description: string;
+  /** "admin" or "super_admin": which surface may check it. */
+  surface: string;
+  /** True for `admins.manage` only: holding it is what issues a super-admin token. */
+  grantsSuperAdmin: boolean;
+  /** True when no endpoint checks it any more. */
+  obsolete: boolean;
+};
 
 export type AuditEntry = {
   id: number;
@@ -183,6 +206,29 @@ export const getProfile = () => authed<SuperAdminProfile>("/api/v1/super-admin/m
 export const getOverview = () => authed<Overview>("/api/v1/super-admin/overview");
 export const listAdmins = () => authed<AdminAccount[]>("/api/v1/super-admin/admins");
 export const listRoles = () => authed<Role[]>("/api/v1/super-admin/roles");
+
+export const listPermissions = () => authed<Permission[]>("/api/v1/super-admin/permissions");
+
+export const createRole = (input: { name: string; description: string; permissions: string[] }) =>
+  authed<{ slug: string }>("/api/v1/super-admin/roles", { method: "POST", body: json(input) });
+
+export const updateRole = (slug: string, input: { name: string; description: string }) =>
+  authed<void>(`/api/v1/super-admin/roles/${encodeURIComponent(slug)}`, {
+    method: "PUT",
+    body: json(input),
+  });
+
+/**
+ * Replaces a role's permissions with the set given.
+ *
+ * Everything not in the list is revoked, and the API records each removal so the reference seed
+ * cannot grant it back on the next deployment -- which is what used to happen, silently.
+ */
+export const setRolePermissions = (slug: string, permissions: string[]) =>
+  authed<void>(`/api/v1/super-admin/roles/${encodeURIComponent(slug)}/permissions`, {
+    method: "PUT",
+    body: json({ permissions }),
+  });
 
 export const setAdminRoles = (id: number, roles: string[]) =>
   authed<void>(`/api/v1/super-admin/admins/${id}/roles`, { method: "PUT", body: json({ roles }) });
