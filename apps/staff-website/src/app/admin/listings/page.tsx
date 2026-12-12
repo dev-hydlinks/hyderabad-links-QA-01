@@ -25,6 +25,8 @@ type Props = {
     page?: string;
     decided?: string;
     added?: string;
+    q?: string;
+    corrected?: string;
   }>;
 };
 
@@ -37,15 +39,23 @@ type Props = {
  * API call, same statuses, same URL-as-state.
  */
 export default async function ModerationQueuePage({ searchParams }: Props) {
-  const { status: rawStatus, plan: rawPlan, page: rawPage, decided } = await searchParams;
+  const {
+    status: rawStatus,
+    plan: rawPlan,
+    page: rawPage,
+    decided,
+    q: rawQuery,
+    corrected,
+  } = await searchParams;
 
   // Anything unknown falls back to the review queue; the API validates the value again.
   const known = QUEUE_STATUSES.includes(rawStatus as (typeof QUEUE_STATUSES)[number]);
   const status = known || rawStatus === ALL_STATUSES ? rawStatus! : "pending_review";
   const plan = LISTING_PLANS.includes(rawPlan as ListingPlan) ? (rawPlan as ListingPlan) : undefined;
   const page = Math.max(Number.parseInt(rawPage ?? "1", 10) || 1, 1);
+  const search = rawQuery?.trim() ? rawQuery.trim() : undefined;
 
-  const [result, me] = await Promise.all([getQueue(status, page, plan), getAdminProfile()]);
+  const [result, me] = await Promise.all([getQueue(status, page, plan, search), getAdminProfile()]);
 
   /* The two filters are independent, so changing one keeps the other. Page is deliberately not
      carried over: the first page of a different filter is where you want to be. */
@@ -53,6 +63,18 @@ export default async function ModerationQueuePage({ searchParams }: Props) {
     const query = new URLSearchParams({ status: next.status ?? status });
     const wanted = next.plan === undefined ? plan : next.plan;
     if (wanted) query.set("plan", wanted);
+    // The search survives a filter change: narrowing a result you are already looking at is the
+    // normal next move, and losing the term is how somebody types it three times.
+    if (search) query.set("q", search);
+    return `/admin/listings?${query.toString()}`;
+  };
+
+  /* The same filters with the search taken off, which is what Clear goes to. Built from the parts
+     rather than by editing the string filterHref returns: a regular expression over a query string
+     is how `?status=all` becomes `?status=al`. */
+  const clearedHref = () => {
+    const query = new URLSearchParams({ status });
+    if (plan) query.set("plan", plan);
     return `/admin/listings?${query.toString()}`;
   };
 
@@ -71,6 +93,37 @@ export default async function ModerationQueuePage({ searchParams }: Props) {
                 Owners submit listings for review. Nothing reaches the public site until someone
                 approves it.
               </p>
+
+              {/* A GET form, so the search is in the URL like every other filter here: the page
+                  can be bookmarked, the back button works, and no client JavaScript is involved.
+                  The hidden fields carry the current filters, because a search inside "Suspended"
+                  should stay inside it. */}
+              <form method="get" action="/admin/listings" className="mb-3" role="search">
+                <input type="hidden" name="status" value={status} />
+                {plan ? <input type="hidden" name="plan" value={plan} /> : null}
+                <label className="form-label font-size-13" htmlFor="listing-search">
+                  Find a listing
+                </label>
+                <div className="d-flex gap-2" style={{ maxWidth: "32rem" }}>
+                  <input
+                    id="listing-search"
+                    name="q"
+                    type="search"
+                    defaultValue={search ?? ""}
+                    maxLength={80}
+                    placeholder="Business name, URL or phone number"
+                    className="form-control"
+                  />
+                  <button type="submit" className="btn btn-primary">
+                    Search
+                  </button>
+                  {search ? (
+                    <Link href={clearedHref()} className="btn btn-outline-secondary">
+                      Clear
+                    </Link>
+                  ) : null}
+                </div>
+              </form>
 
               <FilterTabs
                 tabs={[
@@ -95,6 +148,12 @@ export default async function ModerationQueuePage({ searchParams }: Props) {
                 hrefFor={(value) => filterHref({ plan: value })}
               />
 
+              {corrected ? (
+                <div role="status" className="alert alert-success">
+                  Listing updated. The public page shows the change within a minute.
+                </div>
+              ) : null}
+
               {decided ? (
                 <div role="status" className="alert alert-success">
                   {decided === "approved"
@@ -111,16 +170,20 @@ export default async function ModerationQueuePage({ searchParams }: Props) {
                 <EmptyState
                   icon="bx bx-check-double"
                   title={
-                    status === "pending_review"
-                      ? "Nothing is waiting for review"
-                      : "No listings with this status"
+                    search
+                      ? `Nothing matches “${search}”`
+                      : status === "pending_review"
+                        ? "Nothing is waiting for review"
+                        : "No listings with this status"
                   }
                 >
                   {result.data.total > 0
                     ? "That page is past the end of the list."
-                    : status === "pending_review"
-                      ? "Submitted listings appear here as soon as an owner sends one in."
-                      : "Try another status."}
+                    : search
+                      ? "The search looks at the business name, the page address and the phone number. The status filter still applies, so try All."
+                      : status === "pending_review"
+                        ? "Submitted listings appear here as soon as an owner sends one in."
+                        : "Try another status."}
                 </EmptyState>
               ) : (
                 <>
@@ -205,7 +268,13 @@ export default async function ModerationQueuePage({ searchParams }: Props) {
                   <Pagination
                     page={result.data.page}
                     totalPages={result.data.totalPages}
-                    params={{ status }}
+                    /* Every filter travels with the page number. `plan` was missing here, so
+                       page two of Verified Listings quietly showed every plan. */
+                    params={{
+                      status,
+                      ...(plan ? { plan } : {}),
+                      ...(search ? { q: search } : {}),
+                    }}
                     basePath="/admin/listings"
                   />
                 </>

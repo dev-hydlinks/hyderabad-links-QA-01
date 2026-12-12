@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import {
   adminLogout,
   approveListing,
+  correctListing,
   reinstateListing,
   rejectListing,
   sendListingAlert,
@@ -13,6 +14,7 @@ import {
 import { pagesAffectedBy, revalidatePublicPages } from "@/lib/revalidate";
 import { clearSessionCookies, readTokens } from "@/lib/session";
 import type { AlertState } from "./alert-state";
+import type { CorrectionState } from "./correction-state";
 import type { DecisionState } from "./decision-state";
 
 /**
@@ -102,4 +104,53 @@ export async function sendAlertAction(
   // The listing page lists what has already been asked for, so staff can see it without resending.
   revalidatePath("/admin/listings/" + listingId);
   return { sent: true };
+}
+
+/**
+ * Corrects the details of a listing that is already on the site.
+ *
+ * The proportionate tool beside the other two. Asking the owner to fix it is right when the owner
+ * is the one who knows; suspending is right when the listing should not be up. Neither of those
+ * helps when a moderator is looking at a transposed digit in a phone number with the business on
+ * the other end of the line.
+ *
+ * Like every action here it checks nothing itself: the API decides whether this admin holds
+ * `listings.edit.moderated`, validates each field, and refuses to touch a name, a status or what
+ * the Verified plan sells however this form is submitted.
+ *
+ * An empty box means "clear this", not "leave it alone" -- the form is prefilled from what is
+ * stored, so a box somebody emptied was emptied on purpose. The phone number is the exception the
+ * API enforces: a listing without one is a listing nobody can reach.
+ */
+export async function correctListingAction(
+  listingId: number,
+  previous: CorrectionState,
+  formData: FormData,
+): Promise<CorrectionState> {
+  const text = (field: string) => String(formData.get(field) ?? "").trim();
+
+  const result = await correctListing(listingId, {
+    description: text("description"),
+    addressLine: text("addressLine"),
+    pincode: text("pincode"),
+    phonePrimary: text("phonePrimary"),
+    phoneWhatsapp: text("phoneWhatsapp"),
+    websiteUrl: text("websiteUrl"),
+    categorySlug: text("categorySlug"),
+  });
+
+  if (!result.ok) {
+    // The field error first: "Enter a valid phone number" is more use than "One or more
+    // validation errors occurred".
+    return { error: Object.values(result.fieldErrors)[0] ?? result.message };
+  }
+
+  /* The public pages that now show something different, refreshed at once rather than left to the
+     public site's own 60-second window. `pagesAffectedBy` works out which ones from the listing
+     itself, so a category correction refreshes both the old and the new page it belongs on. */
+  await revalidatePublicPages(pagesAffectedBy(result.data));
+
+  revalidatePath("/admin/listings");
+  revalidatePath("/admin/listings/" + listingId);
+  return { saved: true, rev: (previous.rev ?? 0) + 1 };
 }

@@ -25,6 +25,30 @@ public static class AdminListingEndpoints
 {
     public sealed record RejectRequest(string? Reason);
 
+    /// <summary>
+    /// A correction to a listing that is already on the site.
+    ///
+    /// Notice what is not on it. There is no <c>Name</c>, because a staff rename moves the public
+    /// URL and leaves a permanent redirect behind it (D62, D65) -- that is identity, not a
+    /// correction, and it stays on the super-admin surface. There is no <c>ManagedBy</c>, which is
+    /// part of what the Verified plan sells. There is no status, no locality and no featured flag:
+    /// approve, reject, suspend and reinstate are their own routes with their own notifications, and
+    /// moving a business to another area is not a typo being fixed.
+    ///
+    /// Leaving those fields off the record rather than ignoring them if sent is deliberate: a field
+    /// the endpoint silently drops is a field somebody will build a form for.
+    /// </summary>
+    public sealed record ModeratedEditRequest(
+        string? Description,
+        string? AddressLine,
+        string? Pincode,
+        string? PhonePrimary,
+        string? PhoneWhatsapp,
+        string? WebsiteUrl,
+        string? CategorySlug,
+        double? Latitude,
+        double? Longitude);
+
     /// <summary>One row in the queue: enough to triage without opening the listing.</summary>
     public sealed record QueueItemDto(
         long Id,
@@ -130,6 +154,11 @@ public static class AdminListingEndpoints
         var group = admin.MapGroup("/listings");
         group.MapGet("", Queue);
         group.MapGet("/{id:long}", Get);
+        /* Correcting the facts of a listing that is already published. Gated on
+           `listings.edit.moderated`, which is an admin-surface permission of its own: the
+           super-admin `listings.edit` is a whole-listing PUT that can rename a business, and
+           `AdminAccess.Authorize` refuses that code here whatever the account holds. */
+        group.MapPut("/{id:long}", ModeratedEdit);
         group.MapPost("/{id:long}/approve", Approve);
         group.MapPost("/{id:long}/reject", Reject);
         group.MapPost("/{id:long}/suspend", Suspend);
@@ -148,7 +177,8 @@ public static class AdminListingEndpoints
         string? status = null,
         string? plan = null,
         int? page = null,
-        int? pageSize = null)
+        int? pageSize = null,
+        string? q = null)
     {
         var admin = await AdminAccess.Load(db, principal, ct);
         if (admin is null)
@@ -160,7 +190,7 @@ public static class AdminListingEndpoints
             return refused;
         }
 
-        var query = ModerationQueueQuery.TryCreate(status, plan, page, pageSize, out var error);
+        var query = ModerationQueueQuery.TryCreate(status, plan, page, pageSize, out var error, q);
         if (query is null)
         {
             return Results.Problem(error, statusCode: StatusCodes.Status400BadRequest);
@@ -192,6 +222,19 @@ public static class AdminListingEndpoints
                     AND li.is_placeholder = 0
                     AND (@status IS NULL OR li.status = @status)
                     AND (@verified IS NULL OR e.is_verified = @verified)
+                    /* What a moderator actually has to hand when somebody rings up: a name, or a
+                       phone number. Both, in one box, because asking which kind of thing you are
+                       about to type is a question the screen can answer itself. The slug is in
+                       there too -- it is what a URL somebody pasted contains.
+
+                       LIKE '%term%' rather than the full-text index the public search uses: this
+                       has to find a listing the moment it is submitted, and a full-text index
+                       cannot see a row until its population catches up. A moderator looking for
+                       the listing somebody just complained about cannot be told to wait. */
+                    AND (@q IS NULL
+                         OR li.name LIKE '%' + @q + '%'
+                         OR li.slug LIKE '%' + @q + '%'
+                         OR li.phone_primary LIKE '%' + @q + '%')
               ),
               page AS (
                   SELECT * FROM matches
@@ -214,6 +257,10 @@ public static class AdminListingEndpoints
         command.Parameters.Add(new SqlParameter("verified", SqlDbType.Bit)
         {
             Value = query.VerifiedOnly is { } only ? only : DBNull.Value,
+        });
+        command.Parameters.Add(new SqlParameter("q", SqlDbType.NVarChar, ModerationQueueQuery.MaxSearchLength)
+        {
+            Value = (object?)query.Search ?? DBNull.Value,
         });
         command.Parameters.AddWithValue("limit", query.PageSize);
         command.Parameters.AddWithValue("offset", query.Offset);
@@ -262,6 +309,143 @@ public static class AdminListingEndpoints
         await using var conn = await db.OpenConnectionAsync(ct);
         var listing = await LoadDetail(conn, null, id, ct);
         return listing is null ? Results.NotFound() : Results.Ok(listing);
+    }
+
+    // ------------------------------------------------------------------ correct a live listing
+    /// <summary>
+    /// Fixes what a listing says, without changing what it is.
+    /// </summary>
+    /// <remarks>
+    /// The name, the area and `managed_by` are read from the stored row and written back unchanged,
+    /// so the one SQL statement that updates a listing stays the only one and this handler does not
+    /// grow a second, narrower UPDATE that would drift from it. That also means the fields this
+    /// surface may not touch cannot be touched by accident: they are not read from the request at
+    /// all.
+    ///
+    /// The public pages are refreshed by the caller, not by this handler: the staff site asks the
+    /// public site to revalidate the paths the listing appears on, the same way an approval does.
+    /// Even with that call skipped -- it is fire-and-forget, and does nothing when the public
+    /// site's address is not configured -- the change still appears within the public listing
+    /// page's own 60-second window. Slower, never wrong.
+    /// </remarks>
+    private static async Task<IResult> ModeratedEdit(
+        long id,
+        ModeratedEditRequest request,
+        ClaimsPrincipal principal,
+        HttpContext http,
+        SqlDatabase db,
+        CancellationToken ct)
+    {
+        var admin = await AdminAccess.Load(db, principal, ct);
+        if (admin is null)
+        {
+            return Results.Unauthorized();
+        }
+        if (AdminAccess.Authorize(admin, AdminPermissions.ListingsEditModerated) is { } refused)
+        {
+            return refused;
+        }
+
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginSqlTransactionAsync(ct);
+
+        /* Locked, so a correction and a moderation decision cannot interleave: without this an
+           admin could be saving a corrected address while another suspends the listing, and which
+           of the two `updated_at` values survived would be down to timing. */
+        string storedName, storedStatus, storedCity, storedLocality;
+        string? storedManagedBy;
+        double latitude, longitude;
+        await using (var find = new SqlCommand(
+            @"SELECT li.name, li.status, li.managed_by, li.location.Lat, li.location.Long,
+                     ci.slug, lo.slug
+              FROM dbo.listings li WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
+              JOIN dbo.localities lo ON lo.id = li.locality_id
+              JOIN dbo.cities ci ON ci.id = lo.city_id
+              WHERE li.id = @id AND li.staged_for_listing_id IS NULL AND li.is_placeholder = 0",
+            conn, tx))
+        {
+            find.Parameters.AddWithValue("id", id);
+            await using var reader = await find.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+            {
+                return Results.NotFound();
+            }
+            storedName = reader.GetString(0);
+            storedStatus = reader.GetString(1);
+            storedManagedBy = reader.IsDBNull(2) ? null : reader.GetString(2);
+            latitude = reader.GetDouble(3);
+            longitude = reader.GetDouble(4);
+            storedCity = reader.GetString(5);
+            storedLocality = reader.GetString(6);
+        }
+
+        if (storedStatus == "archived")
+        {
+            return Results.Problem(
+                "This listing is archived and can no longer be edited.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        /* The stored values for everything this surface may not change. Passing them through the
+           validator rather than around it means a listing whose stored name is somehow invalid is
+           reported rather than silently rewritten. */
+        var input = new ListingInput(
+            storedName,
+            request.Description,
+            storedCity,
+            storedLocality,
+            request.CategorySlug,
+            request.AddressLine,
+            request.Pincode,
+            request.PhonePrimary,
+            request.PhoneWhatsapp,
+            request.WebsiteUrl,
+            request.Latitude,
+            request.Longitude,
+            storedManagedBy);
+
+        // A published listing always has a phone number already, so there is no fallback to supply.
+        var validation = ListingValidator.Validate(input, requireLocality: false, fallbackPhone: null);
+        if (validation.Value is not { } value)
+        {
+            return Results.ValidationProblem(validation.Errors);
+        }
+
+        var categoryId = await ListingWriter.FindCategoryId(conn, tx, value.CategorySlug, ct);
+        if (categoryId is null)
+        {
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]> { ["categorySlug"] = ["Unknown category."] });
+        }
+
+        await ListingWriter.UpdateListing(conn, tx, id, value, latitude, longitude, ct);
+        await ListingWriter.SetPrimaryCategory(conn, tx, id, categoryId.Value, ct);
+
+        /* No RenameByStaffAsync. That is what makes this an edit rather than a rename: the slug is
+           untouched, no URL moves, and no tombstone is written. */
+
+        /* In the same transaction as the change, so a correction cannot be applied without being
+           recorded. The fields are named rather than their values logged: an audit row is read by
+           people and `{"fields":["phonePrimary"]}` answers "what did they change" without copying a
+           phone number into a second table. */
+        var changed = new List<string>();
+        if (request.Description is not null) changed.Add("description");
+        if (request.AddressLine is not null) changed.Add("addressLine");
+        if (request.Pincode is not null) changed.Add("pincode");
+        if (request.PhonePrimary is not null) changed.Add("phonePrimary");
+        if (request.PhoneWhatsapp is not null) changed.Add("phoneWhatsapp");
+        if (request.WebsiteUrl is not null) changed.Add("websiteUrl");
+        if (request.CategorySlug is not null) changed.Add("categorySlug");
+        if (request.Latitude is not null || request.Longitude is not null) changed.Add("location");
+
+        await AuditLog.WriteAsync(
+            conn, tx, admin.Id, "listing.corrected_by_admin", "listing",
+            id.ToString(System.Globalization.CultureInfo.InvariantCulture), http,
+            new { status = storedStatus, fields = changed }, ct);
+
+        var dto = await LoadDetail(conn, tx, id, ct);
+        await tx.CommitAsync(ct);
+        return Results.Ok(dto);
     }
 
     // ------------------------------------------------------------------ approve

@@ -84,6 +84,14 @@ export const PERMISSION_TAXONOMY = "taxonomy.manage";
 export const PERMISSION_REPORTS = "reports.handle";
 /** Writing to an owner to ask them to correct something (S0017). Admin work, unlike deleting. */
 export const PERMISSION_ALERT = "listings.alert";
+/**
+ * Correcting the details of a listing that is already on the site.
+ *
+ * Not `listings.edit`, which is the super admin's whole-listing edit and can rename a business.
+ * This one cannot: no name, no status, no contact name. The two codes look alike and mean different
+ * things, which is why they are spelled out here rather than built from a prefix.
+ */
+export const PERMISSION_CORRECT = "listings.edit.moderated";
 
 export type ApiFailure = { ok: false; status: number; message: string; fieldErrors: Record<string, string> };
 export type ApiResult<T> = { ok: true; data: T } | ApiFailure;
@@ -199,11 +207,40 @@ export const ALL_STATUSES = "all";
 export const LISTING_PLANS = ["free", "verified"] as const;
 export type ListingPlan = (typeof LISTING_PLANS)[number];
 
-export const getQueue = (status: string, page: number, plan?: ListingPlan) => {
+/**
+ * The moderation queue.
+ *
+ * `q` matches a name, a slug or a phone number -- the three things somebody has to hand when a
+ * business rings up about its listing. The API trims it and ignores a blank one, so an empty box
+ * means "no search" rather than "match nothing".
+ */
+export const getQueue = (status: string, page: number, plan?: ListingPlan, q?: string) => {
   const query = new URLSearchParams({ status, page: String(page) });
   if (plan) query.set("plan", plan);
+  if (q) query.set("q", q);
   return authed<QueuePage>(`/api/v1/admin/listings?${query.toString()}`);
 };
+
+/**
+ * A correction to a listing that is already on the site. Needs `listings.edit.moderated`.
+ *
+ * Deliberately has no name, no status and no managed-by: renaming a business moves its public URL
+ * and is super-admin work, the status has its own four routes, and the contact name is part of what
+ * the Verified plan sells. The API does not read those fields from the body at all, so adding them
+ * here would be a form that silently does nothing.
+ */
+export type ListingCorrection = {
+  description?: string | null;
+  addressLine?: string | null;
+  pincode?: string | null;
+  phonePrimary?: string | null;
+  phoneWhatsapp?: string | null;
+  websiteUrl?: string | null;
+  categorySlug?: string | null;
+};
+
+export const correctListing = (id: number, body: ListingCorrection) =>
+  authed<AdminListing>(`/api/v1/admin/listings/${id}`, { method: "PUT", body: json(body) });
 
 export const getListing = (id: number) => authed<AdminListing>(`/api/v1/admin/listings/${id}`);
 

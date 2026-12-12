@@ -75,6 +75,27 @@ public static class AdminPermissions
     /// </summary>
     public const string ServicesManage = "services.manage";
 
+    /// <summary>
+    /// Correcting the facts of a listing that is already on the site, from the admin surface.
+    ///
+    /// A deliberately narrower thing than <see cref="ListingsEdit"/>, which stays super-admin only.
+    /// The moderator who finds a wrong phone number or a business filed under the wrong category is
+    /// the person who should be able to put it right -- the alternatives are rejecting a live
+    /// listing or writing to the owner and waiting, and neither fixes a number a visitor is dialling
+    /// today. What this permission does <b>not</b> reach is everything that is identity or money:
+    ///
+    ///   * the <b>name</b>, because a staff rename moves the public URL and leaves a permanent
+    ///     redirect behind it (D62, D65). Changing what a business is called is not a correction.
+    ///   * <b>managed_by</b>, which is part of what the Verified plan sells.
+    ///   * creating, deleting, archiving or featuring, and the status: approve, reject, suspend and
+    ///     reinstate already have their own routes and their own notifications.
+    ///
+    /// So an account holding this cannot reach anything on <see cref="SuperAdminOnly"/>, and
+    /// <see cref="AdminAccess.Authorize"/> still refuses those codes on this surface whatever the
+    /// account holds. Every edit is written to the audit log in the same transaction as the change.
+    /// </summary>
+    public const string ListingsEditModerated = "listings.edit.moderated";
+
     // ---- super-admin only (listed so the separation is visible in one place; not checked here)
     /* Writing listings lives here rather than on the admin surface. An admin reviews what owners
        submit and nothing more -- approve, reject, suspend, reinstate. Adding a business by hand,
@@ -115,7 +136,7 @@ public static class AdminPermissions
     /// <summary>Permissions an /api/v1/admin endpoint is allowed to require.</summary>
     public static readonly string[] AdminSurface =
     [
-        ListingsView, ListingsReview, ListingsAlert,
+        ListingsView, ListingsReview, ListingsAlert, ListingsEditModerated,
         ReportsHandle, TaxonomyManage, SeoManage, BlogManage, HomepageManage, ServicesManage,
     ];
 

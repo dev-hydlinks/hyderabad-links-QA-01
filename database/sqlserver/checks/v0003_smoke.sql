@@ -118,7 +118,9 @@ VALUES ('listings.view'), ('listings.create'), ('listings.edit'), ('listings.del
        -- S0021 and S0023.
        ('seo.manage'), ('blog.manage'), ('homepage.manage'),  -- S0021, S0023, S0025
        -- S0044: answering what a business owner has asked us for. Admin-surface work.
-       ('services.manage');
+       ('services.manage'),
+       -- Correcting a published listing from the admin surface, without renaming it.
+       ('listings.edit.moderated');
 
 DECLARE @missingPermissions int =
     (SELECT COUNT(*) FROM (SELECT code FROM @expectedPermissions EXCEPT SELECT code FROM permissions) AS m);
@@ -161,7 +163,11 @@ VALUES ('listings.view'), ('listings.review'), ('listings.verify'), ('listings.a
        /* S0044. Answering a service request is replying to somebody who asked us for advertising or
           a video, and it grants nothing over the listing itself -- so it belongs with the admin
           work above and not behind the Super Admin boundary. */
-       ('services.manage');
+       ('services.manage'),
+       /* Correcting a wrong phone number or a wrong category on a listing that is already on the
+          site. Granted to the admin; listings.create, listings.edit and listings.delete are still
+          not, and the assertion below still says so. */
+       ('listings.edit.moderated');
 
 DECLARE @adminGrants TABLE (code varchar(50) PRIMARY KEY);
 INSERT INTO @adminGrants (code)
@@ -184,7 +190,32 @@ BEGIN
           + CAST(@adminExtra AS varchar(10))
           + ' extra; writing, deleting or featuring a listing must not be among them';
 END
-ELSE PRINT 'ok: admin holds the seven day-to-day permissions, and neither writes nor features a listing';
+ELSE PRINT 'ok: admin holds exactly the day-to-day permissions, and neither creates nor features a listing';
+
+/* The one pair that is easy to confuse, stated on its own because the set assertion above would
+   pass if the two were swapped for each other and nothing else changed. The admin may correct a
+   listing that is on the site; it may not rewrite one, which is what listings.edit allows and what
+   moves a business's public URL. An exact IN, never a LIKE: 'listings.edit.moderated' starts with
+   'listings.edit' and a prefix match here would read a correct database as a leak. */
+DECLARE @mayCorrect int = (
+    SELECT COUNT(*) FROM roles r
+    JOIN role_permissions rp ON rp.role_id = r.id
+    JOIN permissions p ON p.id = rp.permission_id
+    WHERE r.slug = 'admin' AND p.code = 'listings.edit.moderated');
+DECLARE @mayRewrite int = (
+    SELECT COUNT(*) FROM roles r
+    JOIN role_permissions rp ON rp.role_id = r.id
+    JOIN permissions p ON p.id = rp.permission_id
+    WHERE r.slug = 'admin' AND p.code = 'listings.edit');
+
+IF @mayCorrect <> 1 OR @mayRewrite <> 0
+BEGIN
+    SET @failed = @failed + 1;
+    PRINT 'FAIL: the admin role holds listings.edit.moderated ' + CAST(@mayCorrect AS varchar(10))
+          + ' time(s) and listings.edit ' + CAST(@mayRewrite AS varchar(10))
+          + ' time(s); it must be exactly one and none';
+END
+ELSE PRINT 'ok: an admin may correct a listing and may not rewrite one';
 
 -- 8. The super-admin-only permissions are not reachable through the ordinary admin role. Named
 -- here as well as being absent from the set above, so the one hole that matters is stated twice.

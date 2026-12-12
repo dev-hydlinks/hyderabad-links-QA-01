@@ -51,7 +51,12 @@ FROM (VALUES
   /* S0044. Answering owners who ask us for advertising, promotion, a website or a video. Added
      here rather than in the migration for the reason above: a migration runs before dbo.roles
      exists on a fresh database, so its grant would match nothing. */
-  ('services.manage',  'Handle service requests from business owners')
+  ('services.manage',  'Handle service requests from business owners'),
+  /* Correcting the details of a listing that is already on the site, from the admin surface. A
+     narrower thing than listings.edit, which stays super-admin only: this one cannot rename a
+     business (a staff rename moves the public URL), cannot touch what the Verified plan sells, and
+     cannot create, delete, archive or feature anything. */
+  ('listings.edit.moderated', 'Correct the details of a live listing, without renaming it')
 ) AS v(code, description)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.permissions p WHERE p.code = v.code);
 GO
@@ -92,6 +97,14 @@ GO
 -- listings.feature (S0017): choosing who the platform recommends on its homepage is not moderation.
 -- listings.alert IS granted below: writing to an owner about a wrong detail is the admin's own job.
 --
+-- listings.edit.moderated IS granted, and it is not a way around the line above. It corrects the
+-- facts of a listing that is already published -- a wrong number, a wrong category, a missing
+-- address -- and reaches nothing that is identity or money: not the name, because a staff rename
+-- moves the public URL and leaves a redirect behind it; not managed_by, which the Verified plan
+-- sells; not creating, deleting, archiving or featuring. The alternatives for a moderator who finds
+-- a wrong phone number are to reject a live listing or to write to the owner and wait, and neither
+-- of those fixes the number somebody is dialling today.
+--
 -- seo.manage, blog.manage and homepage.manage are granted to the admin here because that is who
 -- S0021, S0023 and S0025 each grant them to. They are editorial work on the site's own pages, not
 -- authority over accounts, plans or who the platform recommends -- so they sit with the admin, and
@@ -102,7 +115,8 @@ FROM dbo.roles r
 JOIN dbo.permissions p ON p.code IN (
     'listings.view', 'listings.review', 'listings.verify', 'listings.alert',
     'reports.handle', 'users.view', 'taxonomy.manage',
-    'seo.manage', 'blog.manage', 'homepage.manage', 'services.manage'
+    'seo.manage', 'blog.manage', 'homepage.manage', 'services.manage',
+    'listings.edit.moderated'
 )
 WHERE r.slug = 'admin'
   AND NOT EXISTS (

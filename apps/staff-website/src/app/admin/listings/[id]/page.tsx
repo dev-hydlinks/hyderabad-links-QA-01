@@ -5,13 +5,17 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { PageTitle } from "@/components/minia/PageTitle";
 import {
   PERMISSION_ALERT,
+  PERMISSION_CORRECT,
   PERMISSION_REVIEW,
   formatWhen,
+  getAdminCategories,
   getAdminProfile,
   getListing,
   getListingAlerts,
 } from "@/lib/admin-api";
+import { correctListingAction } from "../actions";
 import { AlertForm } from "./AlertForm";
+import { CorrectionForm } from "./CorrectionForm";
 import { DecisionForm } from "./DecisionForm";
 import { LiveStatusForm } from "./LiveStatusForm";
 
@@ -72,7 +76,12 @@ export default async function ReviewListingPage({ params, searchParams }: Props)
   const id = Number.parseInt(rawId, 10);
   if (!Number.isSafeInteger(id) || id < 1) notFound();
 
-  const [result, me, alerts] = await Promise.all([getListing(id), getAdminProfile(), getListingAlerts(id)]);
+  const [result, me, alerts, categories] = await Promise.all([
+    getListing(id),
+    getAdminProfile(),
+    getListingAlerts(id),
+    getAdminCategories(),
+  ]);
 
   if (!result.ok) {
     if (result.status === 404) notFound();
@@ -91,6 +100,7 @@ export default async function ReviewListingPage({ params, searchParams }: Props)
   // The API enforces this; the page only avoids showing a form that would be refused.
   const mayReview = me.ok && me.data.permissions.includes(PERMISSION_REVIEW);
   const mayAlert = me.ok && me.data.permissions.includes(PERMISSION_ALERT);
+  const mayCorrect = me.ok && me.data.permissions.includes(PERMISSION_CORRECT);
 
   return (
     <>
@@ -235,6 +245,58 @@ export default async function ReviewListingPage({ params, searchParams }: Props)
                   Your account can view listings but not approve or reject them. Ask a super admin
                   for the &quot;Approve or reject listings&quot; permission.
                 </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Correcting it ourselves. Above asking the owner, because when a moderator is looking at
+          a wrong number with the business on the phone, waiting for the owner to log in is the
+          worse of the two options.
+
+          What this card cannot do is as important as what it can, and it says so rather than
+          leaving somebody to find out: the name, the area and the contact name are not here, and
+          the status has its own card above. */}
+      <div className="row g-3 align-items-start mb-4">
+        <div className="col-12">
+          <div className="card">
+            <div className="card-body">
+              <h4 className="card-title mb-1">Correct the details</h4>
+              <p className="card-title-desc mb-3">
+                Fixes what the listing says without changing what it is. The business name, the
+                area and the contact name are not editable here — renaming a business moves its web
+                address, so a super admin does that. The status is decided above.
+              </p>
+
+              {listing.status === "archived" ? (
+                <div className="alert alert-light border mb-0 font-size-13">
+                  This listing is archived, so it can no longer be edited.
+                </div>
+              ) : !mayCorrect ? (
+                <p className="text-muted font-size-13 mb-0">
+                  Your account cannot edit listings. Ask a super admin for the “Correct the details
+                  of a live listing” permission.
+                </p>
+              ) : !categories.ok ? (
+                <div role="alert" className="alert alert-danger mb-0 font-size-13">
+                  We could not load the category list, so the form is not safe to show: saving would
+                  offer no category to choose. Reload the page to try again.
+                </div>
+              ) : (
+                <CorrectionForm
+                  action={correctListingAction.bind(null, listing.id)}
+                  categories={categories.data}
+                  values={{
+                    description: listing.description ?? "",
+                    addressLine: listing.addressLine ?? "",
+                    pincode: listing.pincode ?? "",
+                    phonePrimary: listing.phonePrimary,
+                    phoneWhatsapp: listing.phoneWhatsapp ?? "",
+                    websiteUrl: listing.websiteUrl ?? "",
+                    categorySlug: listing.categorySlug ?? "",
+                  }}
+                />
               )}
             </div>
           </div>

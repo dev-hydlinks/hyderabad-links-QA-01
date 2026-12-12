@@ -89,21 +89,66 @@ public class AdminModerationAccessTests(WebApplicationFactory<Program> factory) 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
-    // ---------------------------------------------------------------- writing listings has moved
+    // ---------------------------------------------------------------- creating and removing have moved
     [Theory]
     [InlineData("POST", "/api/v1/admin/listings")]
-    [InlineData("PUT", "/api/v1/admin/listings/1")]
     [InlineData("DELETE", "/api/v1/admin/listings/1")]
-    public async Task An_admin_cannot_write_a_listing_at_all(string method, string path)
+    public async Task An_admin_cannot_create_or_remove_a_listing_at_all(string method, string path)
     {
-        /* These routes used to exist here. An admin reviews what owners submit; adding, correcting
-           and removing a business is super-admin work on /api/v1/super-admin/listings. The route is
-           gone rather than merely refused, so the answer is 404 or 405 and not 401 -- asserted
+        /* These routes used to exist here. An admin reviews what owners submit; adding a business
+           by hand and removing one are super-admin work on /api/v1/super-admin/listings. The route
+           is gone rather than merely refused, so the answer is 404 or 405 and not 401 -- asserted
            explicitly, because a route quietly reappearing is exactly the regression that would put
-           listing writes back on the admin surface. */
+           listing creation back on the admin surface.
+
+           PUT is no longer on this list, and that is a deliberate change rather than a hole: it is
+           now `listings.edit.moderated`, an admin-surface permission that corrects the facts of a
+           published listing and cannot rename it, touch what the Verified plan sells, or change its
+           status. The two assertions below are what keep that narrow.
+
+           What makes this safe to assert by route shape alone: an admin token that does not hold
+           the permission is refused by `AdminAccess.Authorize` reading the database, which these
+           tests cannot reach -- so the refusal they *can* prove is the one the handler takes first,
+           authentication. The permission half is pinned by AdminPermissionBindingTests and by
+           database/sqlserver/checks/admin_permissions_smoke.sql. */
         var response = await Send(new HttpMethod(method), path, body: new { name = "X" });
 
         Assert.Contains(response.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed });
+    }
+
+    [Fact]
+    public async Task Correcting_a_listing_still_needs_an_admin_token()
+    {
+        // The new PUT is a route now, so the thing to prove is that it is not an open one.
+        var anonymous = await Send(HttpMethod.Put, "/api/v1/admin/listings/1", body: new { phonePrimary = "+919999900001" });
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        var asOwner = await Send(HttpMethod.Put, "/api/v1/admin/listings/1", OwnerToken(), new { phonePrimary = "+919999900001" });
+        Assert.Equal(HttpStatusCode.Unauthorized, asOwner.StatusCode);
+    }
+
+    [Fact]
+    public void The_correction_request_cannot_carry_what_this_surface_may_not_change()
+    {
+        /* Asserted on the request type, because this is the whole of the boundary and a form is
+           easier to add than to notice. A `Name` on this record would move the public URL; a
+           `ManagedBy` would hand out what the Verified plan sells; a `Status` would bypass the
+           approve, reject, suspend and reinstate routes and the notifications they send. */
+        var fields = typeof(Api.Endpoints.AdminListingEndpoints.ModeratedEditRequest)
+            .GetProperties()
+            .Select(property => property.Name)
+            .ToArray();
+
+        foreach (var forbidden in new[] { "Name", "ManagedBy", "Status", "Slug", "FeaturedAt", "LocalitySlug", "CitySlug" })
+        {
+            Assert.DoesNotContain(forbidden, fields);
+        }
+
+        // And it does carry the things a correction is actually made of.
+        foreach (var expected in new[] { "PhonePrimary", "AddressLine", "CategorySlug", "Description" })
+        {
+            Assert.Contains(expected, fields);
+        }
     }
 
     // ---------------------------------------------------------------- the homepage is not admin work

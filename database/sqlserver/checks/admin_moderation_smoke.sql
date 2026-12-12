@@ -262,6 +262,82 @@ BEGIN
 END
 ELSE PRINT 'ok: every decision leaves an attributable audit row with JSON details';
 
+-- ------------------------------------------------------------------ correcting a live listing
+/* The lookup the correction endpoint runs before it writes anything. It has to find the stored
+   name, area and contact name -- the three things this surface may not change and therefore writes
+   back unchanged -- and it has to refuse a staged copy or an unsaved placeholder, because those are
+   not businesses on the site (S0034) and correcting one would write to somebody's proposed next
+   version instead.
+
+   The permission half of this lives in v0003_smoke, which asserts the admin role holds
+   listings.edit.moderated and does not hold listings.edit. */
+DECLARE @foundName nvarchar(120), @foundCity varchar(80), @foundLocality varchar(80);
+DECLARE @staged bigint;
+
+SELECT @foundName = li.name, @foundCity = ci.slug, @foundLocality = lo.slug
+FROM dbo.listings li
+JOIN dbo.localities lo ON lo.id = li.locality_id
+JOIN dbo.cities ci ON ci.id = lo.city_id
+WHERE li.id = @listing AND li.staged_for_listing_id IS NULL AND li.is_placeholder = 0;
+
+IF @foundName IS NULL OR @foundCity IS NULL OR @foundLocality IS NULL
+BEGIN
+    SET @failed = @failed + 1;
+    PRINT 'FAIL: the correction lookup found no name, city or area for a real listing';
+END
+ELSE PRINT 'ok: a correction reads the stored name and area rather than taking them from the caller';
+
+-- A staged copy of the same listing must not be reachable by that lookup.
+INSERT INTO dbo.listings (business_id, locality_id, slug, name, location, phone_primary, status,
+                          created_by_user_id, staged_for_listing_id)
+VALUES (@business, @locality, 'smoke-mod-staged', 'Smoke Mod Staged', @centre, '+919999900071',
+        'pending_review', @owner, @listing);
+SET @staged = SCOPE_IDENTITY();
+
+SET @foundName = NULL;
+SELECT @foundName = li.name
+FROM dbo.listings li
+WHERE li.id = @staged AND li.staged_for_listing_id IS NULL AND li.is_placeholder = 0;
+
+IF @foundName IS NOT NULL
+BEGIN
+    SET @failed = @failed + 1;
+    PRINT 'FAIL: the correction lookup reached a staged copy, so an admin could edit a draft by id';
+END
+ELSE PRINT 'ok: a staged copy cannot be corrected as though it were the live listing';
+
+/* The UPDATE the correction performs, written as the endpoint writes it, so the columns are proved
+   to exist and the ones this surface may not touch are proved to be left alone. */
+DECLARE @nameBefore nvarchar(120) = (SELECT name FROM dbo.listings WHERE id = @listing);
+DECLARE @slugBefore varchar(200) = (SELECT slug FROM dbo.listings WHERE id = @listing);
+
+UPDATE dbo.listings SET
+    name = @nameBefore, description = N'Corrected by a moderator.', address_line = N'Plot 9, Madhapur',
+    pincode = '500081', phone_primary = '+919999900072', phone_whatsapp = NULL,
+    website_url = NULL, managed_by = NULL,
+    location = geography::Point(17.4, 78.4, 4326),
+    updated_at = SYSDATETIMEOFFSET()
+WHERE id = @listing;
+
+IF NOT EXISTS (
+    SELECT 1 FROM dbo.listings
+    WHERE id = @listing AND phone_primary = '+919999900072'
+      AND name = @nameBefore AND slug = @slugBefore AND status = 'active')
+BEGIN
+    SET @failed = @failed + 1;
+    PRINT 'FAIL: the correction did not take, or it moved the name, the slug or the status';
+END
+ELSE PRINT 'ok: a correction changes the details and leaves the name, the URL and the status alone';
+
+-- And no URL tombstone was written, which is what separates a correction from a rename (D62, D65).
+SELECT @n = COUNT(*) FROM dbo.url_tombstones WHERE path LIKE '%' + @slugBefore + '%';
+IF @n <> 0
+BEGIN
+    SET @failed = @failed + 1;
+    PRINT 'FAIL: ' + CAST(@n AS varchar(10)) + ' URL tombstone(s) exist; a correction must not move the page';
+END
+ELSE PRINT 'ok: a correction leaves no redirect behind it';
+
 -- ------------------------------------------------------------------ summary
 IF @failed > 0
 BEGIN

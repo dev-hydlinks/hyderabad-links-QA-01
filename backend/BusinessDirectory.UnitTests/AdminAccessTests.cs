@@ -43,6 +43,11 @@ public class AdminPermissionsTests
             "data.export", "plans.manage", "admins.manage", "audit.view",
             // S0044: answering owners who ask us for advertising, a website or a video.
             "services.manage",
+            /* Correcting a published listing from the admin surface. Deliberately a separate code
+               from listings.edit rather than a relaxation of it: this one cannot rename a business,
+               and the assertion that it is on the admin surface while listings.edit is not is
+               below. */
+            "listings.edit.moderated",
         ];
 
         Assert.Equal(
@@ -52,6 +57,23 @@ public class AdminPermissionsTests
         // Every retired permission is one the seed really does create, so the list cannot drift
         // into naming something that never existed.
         Assert.All(Retired, permission => Assert.Contains(permission, seeded));
+    }
+
+    [Fact]
+    public void An_admin_may_correct_a_listing_but_may_not_rewrite_one()
+    {
+        /* The two codes have to stay on opposite surfaces, because that is the whole of the
+           boundary: listings.edit is a whole-listing PUT that renames a business and moves its
+           public URL, and listings.edit.moderated corrects the facts of one that is already here.
+           If the narrow code ever drifted onto SuperAdminOnly the admin screen would stop working;
+           if the broad one drifted onto AdminSurface, every admin could rename any business. */
+        Assert.True(AdminPermissions.IsAdminSurface(AdminPermissions.ListingsEditModerated));
+        Assert.False(AdminPermissions.IsAdminSurface(AdminPermissions.ListingsEdit));
+        Assert.False(AdminPermissions.IsAdminSurface(AdminPermissions.ListingsCreate));
+        Assert.False(AdminPermissions.IsAdminSurface(AdminPermissions.ListingsDelete));
+
+        // And they are different codes, not an alias: one cannot be spelled to mean the other.
+        Assert.NotEqual(AdminPermissions.ListingsEdit, AdminPermissions.ListingsEditModerated);
     }
 
     [Fact]

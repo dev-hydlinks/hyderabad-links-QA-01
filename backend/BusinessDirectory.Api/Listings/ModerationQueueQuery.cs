@@ -5,9 +5,17 @@ namespace BusinessDirectory.Api.Listings;
 /// so they can be unit-tested without a database, and so the status can never reach the SQL unchecked:
 /// only a value from <see cref="AllowedStatuses"/> is ever used.
 /// </summary>
-public sealed record ModerationQueueQuery(string Status, string? Plan, int Page, int PageSize)
+public sealed record ModerationQueueQuery(
+    string Status, string? Plan, int Page, int PageSize, string? Search = null)
 {
     public const int DefaultPageSize = 20;
+
+    /// <summary>
+    /// Longest search text accepted. Not a safety limit -- the term is a parameter, never
+    /// concatenated -- but a term longer than any business name is a mistake or a paste, and
+    /// matching it against every row is work nobody asked for.
+    /// </summary>
+    public const int MaxSearchLength = 80;
     public const int MaxPageSize = 50;
 
     /// <summary>The queue an admin opens by default: everything an owner has submitted and nobody has decided on.</summary>
@@ -63,8 +71,15 @@ public sealed record ModerationQueueQuery(string Status, string? Plan, int Page,
     /// Normalises raw query-string values. Returns null and sets <paramref name="error"/> for a status that
     /// does not exist; page numbers merely out of range are clamped rather than refused.
     /// </summary>
+    /// <remarks>
+    /// <paramref name="search"/> is the text a moderator typed. Blank and whitespace both mean "no
+    /// search" rather than "match the empty string", and an over-long term is trimmed to
+    /// <see cref="MaxSearchLength"/> rather than refused: somebody who pasted a whole address into
+    /// the box wants the beginning of it looked up, not an error.
+    /// </remarks>
     public static ModerationQueueQuery? TryCreate(
-        string? status, string? plan, int? page, int? pageSize, out string? error)
+        string? status, string? plan, int? page, int? pageSize, out string? error,
+        string? search = null)
     {
         error = null;
 
@@ -90,7 +105,17 @@ public sealed record ModerationQueueQuery(string Status, string? Plan, int Page,
             _ => pageSize.Value,
         };
 
-        return new ModerationQueueQuery(wanted, wantedPlan, safePage, safePageSize);
+        var term = search?.Trim();
+        if (string.IsNullOrEmpty(term))
+        {
+            term = null;
+        }
+        else if (term.Length > MaxSearchLength)
+        {
+            term = term[..MaxSearchLength];
+        }
+
+        return new ModerationQueueQuery(wanted, wantedPlan, safePage, safePageSize, term);
     }
 }
 
