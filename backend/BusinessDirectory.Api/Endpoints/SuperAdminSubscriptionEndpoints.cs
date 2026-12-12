@@ -162,13 +162,19 @@ public static class SuperAdminSubscriptionEndpoints
         return group;
     }
 
+    /* `page` and `pageSize` are optional because the staff app does not send them: it sends
+       `state`, and `page` only when it is past the first. Declared as `int page, int pageSize`
+       they were required, and a minimal API refuses a missing non-nullable value type with 400
+       before the handler runs -- so this list answered 400 on every load the staff app made, and
+       the screen that grants a plan showed "Something went wrong" instead. Every other paged
+       endpoint in this API already declares them `int?`; this was the only one that did not. */
     private static async Task<IResult> List(
         string? state,
-        int page,
-        int pageSize,
         ClaimsPrincipal principal,
         SqlDatabase db,
-        CancellationToken ct)
+        CancellationToken ct,
+        int? page = null,
+        int? pageSize = null)
     {
         var admin = await AdminAccess.Load(db, principal, ct);
         if (admin is null)
@@ -192,8 +198,8 @@ public static class SuperAdminSubscriptionEndpoints
             });
         }
 
-        var currentPage = page < 1 ? 1 : page;
-        var size = pageSize < 1 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
+        var currentPage = page is null || page < 1 ? 1 : page.Value;
+        var size = pageSize is null || pageSize < 1 ? DefaultPageSize : Math.Min(pageSize.Value, MaxPageSize);
 
         await using var conn = await db.OpenConnectionAsync(ct);
 

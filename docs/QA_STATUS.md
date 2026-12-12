@@ -3573,3 +3573,69 @@ account's only previous listing, 1032, was deleted at the end of the previous ru
 was left with none. It is a draft on the free plan, and uploading a valid PNG to it returns
 **409 "The Free plan does not include photos."** — gate 2 refusing on plan entitlement, which is
 the control the Verified grant exists to lift.
+
+## 31o. Three reported staff-app faults: one real, two by design — 2026-12-12
+
+Reported together after the `ff26c4d` deployment: the Subscription management screen still failed,
+the badge read ADMIN instead of SUPER ADMIN on `/admin/listings`, and the Dashboard button did
+nothing. They turn out to be one defect and two correct behaviours.
+
+### The real one: the list refused the request before it ran
+
+`SuperAdminSubscriptionEndpoints.List` declared `int page, int pageSize` — required, no defaults.
+`listSubscriptions` in the staff app sends `state`, and `page` only when it is greater than 1; it
+has **never** sent `pageSize`. A minimal API answers a missing non-nullable value-type parameter
+with **400 before the handler runs**, so the screen failed on every load.
+
+Measured, not inferred. A hermetic integration test mints a super-admin token — the policy needs
+only the audience, so no database is touched — and sends exactly what the staff app sends:
+
+| Request | Before | After |
+|---|---|---|
+| `/api/v1/super-admin/subscriptions` | **400** | not 400 |
+| `?state=all` | **400** | not 400 |
+| `?state=verified` | **400** | not 400 |
+| `?state=all&page=2` | **400** | not 400 |
+| same route, no bearer token | 401 | 401 |
+
+The 401 control matters: it proves the four requests reached binding rather than stopping at the
+authorization policy, so the 400 is binding and nothing else.
+
+**This is not what 31m/`ff26c4d` fixed.** That commit corrected a genuine SQL fault —
+`Invalid column name 'parent_category_slug'`, reproduced against QA — but the request never got as
+far as the SQL, so fixing it could not change what the screen did. Both were real; they sat one
+behind the other, and the 400 was in front.
+
+`int? page = null, int? pageSize = null` is what every other paged endpoint in the API already
+declares — six `int? page` and two `int? pageSize`. This was the only handler of its kind, which is
+why nothing else on either surface showed the fault.
+
+**Guarded twice.** The four-case theory above, and a test that walks the registered
+`EndpointDataSource` and fails if any endpoint takes a `page` or `pageSize` that is a required
+non-nullable value type. The second covers a list nobody has written yet, from the moment it is
+mapped.
+
+### Not a defect: the ADMIN badge on /admin/listings
+
+The database is not the problem and neither is the session. All four admin accounts are `super_admin`,
+`active`, and hold both `admins.manage` and `plans.manage` (checked read-only; no role was altered,
+and `roles` are `admin` with 12 permissions and `super_admin` with 21).
+
+`SUPER_ADMIN_NAV` contains twelve rows that point into `/admin/...` — Reviews, Reports, Listing
+Changes, Categories, Areas, Requests, Services, SEO Management, Search Management, Blog, Homepage
+strip, Popular categories. That is deliberate: a super-admin sign-in keeps the admin session too, and
+`visibleNav` says so in as many words — *"a row pointing at /admin is reachable from the super
+surface and must not be marked"*. Following one of them renders `AdminChrome`, whose
+`surfaceLabel` is "Admin". The badge is reporting the surface accurately. Signing in again is not
+needed: any `/super-admin/*` row returns the SUPER ADMIN badge, and that is also the quickest way to
+tell a crossed surface from a lost session — a lost one lands on `/login?tab=super` instead.
+
+### Not a defect, but a dead control: the Dashboard button
+
+`ADMIN_NAV`'s Dashboard points at `/admin`, and `apps/staff-website/src/app/admin/page.tsx` is a
+single `redirect("/admin/listings")` — the admin surface has no dashboard; moderation is its only
+job. Every cross-surface click therefore lands on `/admin/listings`, and pressing Dashboard there
+redirects to the page already open. It is working exactly as written, and it can never do anything
+else. Left alone for now: pointing it elsewhere or dropping the row changes what the navigation
+offers, which is a product decision rather than a bug fix. The super surface's own Dashboard
+(`/super-admin/overview`) is a real page and is unaffected.
