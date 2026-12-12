@@ -944,3 +944,56 @@ export const revokeSubscription = (listingId: number, input: { reason: string })
 
 /** Paise to rupees, the way the pricing page does it: no paise are ever shown. */
 export const rupees = (paise: number) => "₹" + Math.round(paise / 100).toLocaleString("en-IN");
+
+// ---- opening hours, and what a business offers --------------------------------------------------
+/* Staff editing the two parts of a listing that a visitor reads before deciding to call. Both exist
+   for the same reason the About and FAQ editors do: a business added by staff has no account to
+   write its own. */
+
+/** One opening interval. `opens` and `closes` are "HH:mm"; the column is time(0). */
+export type OpeningInterval = { dayOfWeek: number; opens: string; closes: string };
+
+export type OpeningWeek = { intervals: OpeningInterval[] };
+
+export const getListingHours = (id: number) =>
+  authed<OpeningWeek>(`/api/v1/super-admin/listings/${id}/hours`);
+
+/**
+ * Replaces the whole week.
+ *
+ * The week is sent at once rather than a row at a time, because the rules that matter -- no
+ * overlaps, at most one overnight interval a day -- can only be checked against a whole day. A
+ * per-row API lets a caller build an invalid week one valid request at a time.
+ */
+export const replaceListingHours = (id: number, intervals: OpeningInterval[]) =>
+  authed<OpeningWeek>(`/api/v1/super-admin/listings/${id}/hours`, {
+    method: "PUT",
+    body: json({ intervals }),
+  });
+
+export type ListingAttribute = { id: number; kind: string; label: string; sortOrder: number };
+
+export type ListingAttributes = {
+  items: ListingAttribute[];
+  /** Kind to its display name, from the API, so a new kind needs no change here. */
+  kinds: Record<string, string>;
+  /** Labels to offer per kind, for the datalist on the form. */
+  suggestions: Record<string, string[]>;
+  /** The flat cap on offerings and amenities, which no plan changes. */
+  maxPerKind: number;
+  /** What this listing's plan allows in the languages list: 0 on Free (S0041). */
+  languageLimit: number;
+  planName: string;
+};
+
+export const getListingAttributes = (id: number) =>
+  authed<ListingAttributes>(`/api/v1/super-admin/listings/${id}/attributes`);
+
+export const addListingAttribute = (id: number, kind: string, label: string) =>
+  authed<ListingAttribute>(`/api/v1/super-admin/listings/${id}/attributes`, {
+    method: "POST",
+    body: json({ kind, label }),
+  });
+
+export const deleteListingAttribute = (id: number, attributeId: number) =>
+  authed<void>(`/api/v1/super-admin/listings/${id}/attributes/${attributeId}`, { method: "DELETE" });

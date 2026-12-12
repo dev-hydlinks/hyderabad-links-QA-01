@@ -64,6 +64,7 @@ public static class SuperAdminListingEndpoints
         group.MapSuperAdminListingAlertEndpoints();
         group.MapSuperAdminFeaturedEndpoints();  // the homepage Featured shelf, chosen by hand
         group.MapSuperAdminListingContentEndpoints();  // staff editing a listing's About, FAQs and links
+        group.MapSuperAdminListingFacilitiesEndpoints();  // its opening hours, and what it offers
         return group;
     }
 
