@@ -232,9 +232,13 @@ once does not carry to a later session.
   console. Setting it to `hyonweb` sends a real message through a paid gateway to a real phone:
   approval first, for that one test.
 - **No real email.** `Email:Provider` stays `console`. `resend` sends to real inboxes.
-- **No payments.** Cashfree stays unconfigured (`Payments:Provider` empty). If payments are ever
-  exercised, use `Payments:Environment=sandbox` with Cashfree **sandbox** credentials only — never
-  `Payments:Environment=production`, and never set `Payments:LiveModeApproved`.
+- **No payments.** The QA App Service carries a complete Cashfree **sandbox** configuration:
+  `Payments__Provider=cashfree`, `Payments__Environment=sandbox`, and sandbox credentials. There is
+  no `Payments__LiveModeApproved`, so `PaymentSettings.LiveModeBlocked` would make the whole payment
+  path refuse if the environment were ever switched to production. Keep it that way: never
+  `Payments:Environment=production`, and never set `Payments:LiveModeApproved`. Sandbox credentials
+  only, and no real payment. (Verified 2026-12-12; this line previously said `Payments:Provider` was
+  empty, which was out of date.)
 - **No media uploads to a real bucket** without approval. Unconfigured storage answers 503, which
   is the correct state for QA.
 - **No live or production credential** for any integration, under any circumstance.

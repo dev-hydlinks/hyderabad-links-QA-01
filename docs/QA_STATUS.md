@@ -13,7 +13,8 @@ integration tests, two production builds, 0 warnings. Every commit is **pushed t
 (`48921654851`, `48923289228`, `48926270259`, `48946776268`, `48947747062`) and every one succeeded,
 and both QA Vercel projects redeployed Ready from the same pushes. The deployed API was probed after
 each container recycle. **Not tested, and stated as such: the Cashfree sandbox payment lifecycle**
-(`Payments:Provider` is empty in QA and sandbox credentials need approval), and **page-level
+(see section 29, which corrects this: QA *is* configured for sandbox, but a checkout still needs an
+owner session), and **page-level
 browsing of either QA site**, which needs a signed-in browser because Vercel Deployment Protection
 answers an unauthenticated fetch with a redirect to its own sign-in. No real email, SMS, enquiry or
 payment was sent, no Playwright was used, and no customer row was deleted or rewritten.
@@ -2901,10 +2902,12 @@ or 405 in that window. Every probe above was repeated until the recycle complete
 
 ### 28f. What was not verified, stated plainly
 
-* **The Cashfree sandbox payment lifecycle is not tested.** `Payments:Provider` is empty in QA, and
-  setting sandbox credentials needs approval. The plan and payment surfaces were made consistent and
-  honest, and `check-plan-presentation.test.mjs` pins that the amount sent to Cashfree comes from
-  `dbo.plans` and that a mismatch is refused — but no order was created and no payment was made.
+* **The Cashfree sandbox payment lifecycle is not tested.** The plan and payment surfaces were made
+  consistent and honest, and `check-plan-presentation.test.mjs` pins that the amount sent to
+  Cashfree comes from `dbo.plans` and that a mismatch is refused — but no order was created and no
+  payment was made. **Correction, 2026-12-12:** this bullet originally said `Payments:Provider` is
+  empty in QA, repeating a line in `CLAUDE.md`. It is not. The QA App Service already holds a
+  complete Cashfree sandbox configuration; section 29 records what that is and what it changes.
 * **No page of either QA website was browsed.** Vercel Deployment Protection answers an
   unauthenticated fetch with a 302 to `vercel.com/sso-api`, so page-level verification needs a
   signed-in browser. The deployments are Ready and the builds are the ones that passed `verify`;
@@ -2916,3 +2919,137 @@ or 405 in that window. Every probe above was repeated until the recycle complete
   Advertisements, Promote, Website builder, Video shoot and Video editing each record a request and
   a reply; `check-owner-services.test.mjs` asserts that nothing on those screens claims to take
   money and that a service which is not open to requests offers no form at all.
+
+
+## 29. Cashfree sandbox mode on the QA API — verified 2026-12-12
+
+Asked to configure and verify Cashfree sandbox mode on `hyderabad-links-qa-api-01`. **Nothing needed
+configuring: it was already sandbox.** No app setting was written and the App Service was not
+restarted, because there was nothing to restart it for.
+
+### 29a. What the QA App Service holds
+
+`az webapp config appsettings list` on `hyderabad-links-qa-api-01` in `hyderabad-links-qa-rg`,
+subscription `1aac81fb-e137-4f54-9cd8-15c9323d32ad` (the only App Service in it):
+
+| Setting | Value |
+| --- | --- |
+| `Payments__Provider` | `cashfree` |
+| `Payments__Environment` | `sandbox` |
+| `Payments__ApiVersion` | `2025-01-01` |
+| `Payments__CallbackBaseUrl` | the QA API's own azurewebsites.net host |
+| `Payments__ReturnBaseUrl` | `https://hyderabad-links-qa-01-main-website.vercel.app` |
+| `Payments__ClientId` | present; **starts with `TEST`** |
+| `Payments__ClientSecret` | present; **contains `test`**, and does **not** start with `cfsk_ma_prod` |
+| `Payments__LiveModeApproved` | **absent** |
+
+The two credentials were classified with JMESPath predicates (`starts_with`, `contains`) that return
+only `True` or `False`, and lengths with `length(value)`. **No secret value was retrieved, printed or
+copied**, which is why the table above states shapes rather than values.
+
+`Payments__LiveModeApproved` being absent is the important one. `PaymentSettings.LiveModeBlocked` is
+`IsLive && !LiveModeApproved`, and a blocked configuration makes `IsConfigured` false, which makes
+the whole payment path refuse. So if anybody ever flipped `Payments__Environment` to `production`
+without also setting the approval flag, QA would stop taking payments rather than start taking real
+ones. That is the right failure direction and it is worth not breaking.
+
+### 29b. The main QA website holds no payment configuration at all
+
+`vercel env ls --project hyderabad-links-qa-01-main-website` (CLI, as `devhydlinks-7658`, team
+`hyderabad-links` — **not** the MCP connector, which reaches DEV) lists exactly two variables:
+`REVALIDATE_TOKEN` and `API_BASE_URL`. There are no Cashfree keys there and nothing to reuse from it.
+
+That is by design, and `UpgradeButton.tsx` says why: the browser SDK is loaded with
+`load({ mode: started.mode })`, where `mode` comes back from the API with the payment session —
+`payments.IsLive ? "production" : "sandbox"` in `OwnerSubscriptionEndpoints`. A website that chose
+its own mode could open a production checkout against a sandbox session. **Nothing on the main
+website was changed**, because there was nothing there to change.
+
+### 29c. What the running process proves
+
+Probed live, unauthenticated, against the deployed QA API:
+
+| Probe | Answer | What it establishes |
+| --- | --- | --- |
+| `GET /health/live` | 200 | the container is up |
+| `GET /health/ready` | `Healthy` | it has its database and its dependencies |
+| `POST /api/v1/webhooks/cashfree`, no signature | **400** `Invalid webhook signature.` | — |
+| same, with a junk signature and timestamp | **400** | — |
+| `GET /api/v1/payments/cashfree/return?order_id=<does not exist>` | **302** to the QA website, `?payment=pending` | an unverified return never claims success, and it lands on QA, not production |
+| `POST /api/v1/me/listings/1/subscription/order`, no session | **401** | no anonymous order creation |
+| `GET /api/v1/me/listings/1/subscription`, no session | **401** | — |
+
+The two **400**s are the sandbox proof, and they are worth spelling out. The webhook answers **503**
+when `IsConfigured` is false — which is what a missing provider, a missing credential, a missing
+callback URL, *or* a live-without-approval configuration all produce. A 400 for a bad signature
+means the running process got past that check, so its configuration is complete and not blocked.
+Complete and not blocked, with no `LiveModeApproved`, can only be a non-production environment. The
+running process is therefore in sandbox mode, established without reading a single secret.
+
+### 29d. The payment lifecycle: what is now covered, and by what
+
+`IPaymentGateway`, `PaymentState` and the settle path had **no test naming them anywhere in the
+repository** before this session. That was the real gap, because the mapping from Cashfree's
+`payment_status` to our `PaymentState` is what decides whether a subscription is activated.
+`backend/BusinessDirectory.UnitTests/CashfreeGatewayTests.cs` is new: **30 tests**, all passing,
+driving the real `CashfreeGateway` against a stubbed `HttpMessageHandler`. No network call and no
+credential; every response is a canned string.
+
+* **Success** → `PaymentState.Success`, with the amount converted to paise (`399.00`, `"399.00"`,
+  `1` and `0.01` all handled) and `cf_payment_id` carried through.
+* **Failed, cancelled, user-dropped and void** → `PaymentState.Failed`, which is what
+  `RecordVerifiedPaymentAsync` refuses to activate on. Cancelled and user-dropped are the two a
+  person actually produces by closing the checkout, and they were the untested ones.
+* **Pending** stays pending; an unrecognised status is asserted *not* to be success, so a new
+  Cashfree status cannot default into an activation.
+* **A verification we could not carry out is never a payment.** HTTP 404, 401, 500 and 429 from
+  Cashfree, an empty body, unparseable JSON and an unexpected object shape all read as `Pending`.
+* **A success with no amount carries `null`, not `0`**, so the amount check is skipped rather than
+  turned into a false mismatch.
+* **A pending retry outranks an earlier failed attempt**, and a success among failures still counts.
+* **A live configuration without approval verifies nothing** — the gateway throws before the handler
+  is ever called, so even a caller that forgot to check `IsConfigured` cannot reach the live host.
+* **A sandbox configuration never calls the live host**: the asserted URL is
+  `sandbox.cashfree.com/pg/orders/...`. Order creation posts to `https://sandbox.cashfree.com/pg/orders`,
+  hands Cashfree a `notify_url` on our own API, sends the credentials as headers and not in the body,
+  and refuses a zero or negative amount before anything is sent.
+
+These tests were **mutation-checked**, not just run. Dropping `CANCELLED` from the non-success list
+failed exactly one test, and making an HTTP error read as success failed four. `PaymentGateway.cs`
+was then restored and is byte-identical to `HEAD`.
+
+Alongside them: **27 subscription integration tests** (unsigned, wrongly-signed, wrong-secret,
+malformed and empty deliveries all refused; no browser route claims success; production without
+approval accepts nothing), **65 payment and subscription unit tests**, and the row-level rules in
+`subscription_smoke.sql` (19 assertions) and `complimentary_subscription_smoke.sql` (13), both run
+against `hyderab3_qa2_hl_db` and both passing — including *a redelivered webhook event cannot be
+applied twice*, *one attempt per provider order id*, *one row per provider payment id*, *a payment
+amount of zero is refused*, *an unknown payment status is refused* and *a twelve-month period makes
+the listing Verified*.
+
+So requirements 12 and 13 hold: activation happens only on a server-verified `Success` with a
+positive amount and a provider payment id; failed and cancelled activate nothing; and a duplicate
+callback is stopped by the unique index on `(provider, webhook_event_id)` plus the attempt row's
+lock, answering `already_applied`.
+
+### 29e. What is still not tested, and why
+
+**No order was created at Cashfree and no sandbox checkout was completed.** Two things block it, and
+neither is worth breaking a rule for:
+
+1. **An owner session needs an OTP, and the QA API would send it for real.** `Sms__Provider` is
+   `hyonweb` and `Email__Provider` is `resend` on the QA App Service, so signing in as an owner
+   there sends a real SMS through a paid gateway and a real email. Switching `Sms__Provider` to
+   `console` is an app-setting change, which restarts the App Service — an outward-facing action
+   needing approval, and not one to take unasked.
+2. **Signing a webhook needs the sandbox client secret.** Forging a correctly-signed delivery means
+   retrieving that secret, which the instruction for this work forbids outright. The signature path
+   is covered instead by the integration tests, which use a secret they generate themselves.
+
+The **Cashfree MCP connector was deliberately not used.** It is authenticated to a merchant account
+this repository has not established to be the QA sandbox one, so `create_order` through it could be
+a production API call. That is exactly the thing not to guess about.
+
+What that leaves genuinely unproven is the round trip through Cashfree's own sandbox: that their
+hosted checkout opens against a session this configuration creates, and that their webhook arrives
+and is accepted. Everything on our side of that boundary is tested; the boundary itself is not.
