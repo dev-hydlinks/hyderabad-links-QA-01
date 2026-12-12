@@ -12,9 +12,10 @@
  *   `permission`  the row is hidden unless the signed-in account holds it. The original decided
  *                 this with a numeric RoleID (1 = full admin, 2 = delegated, 3 = editor, 4 = owner);
  *                 we have real permission codes, so we use those. No role numbers are invented.
- *   `comingSoon`  the original had the row but this backend cannot serve it. It renders, greyed,
- *                 with a "Coming Soon" badge, and it is not a link — so the navigation keeps its
- *                 original shape without offering a route that would 404.
+ * There used to be a third, `comingSoon`, which rendered a greyed row with a "Coming Soon" badge
+ * for a page this backend cannot serve. No row has used it since the menus were rewritten around
+ * what exists, and it is gone: a flag nothing sets is an invitation to list something that does not
+ * exist again. `check-staff-redirects` asserts that no such row comes back.
  */
 
 export type MiniaNavItem = {
@@ -24,8 +25,6 @@ export type MiniaNavItem = {
   icon?: string;
   /** Hidden unless the account holds this permission code. Omitted means always visible. */
   permission?: string;
-  /** Rendered but inert: the original had it, this backend does not. */
-  comingSoon?: boolean;
   /**
    * Set by `visibleNav`, never by hand: this row's page lives on the *other* staff surface.
    *

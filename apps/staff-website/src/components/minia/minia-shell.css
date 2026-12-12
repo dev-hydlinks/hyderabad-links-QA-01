@@ -43,16 +43,17 @@
 }
 
 /*
- * A row the original had and this backend cannot serve. It keeps its position, its indent and its
- * label so the navigation hierarchy is the original's, but it does not react to the pointer and it
- * is not focusable: there is nowhere for it to go.
+ * A row that is not a link. One of two things: a screen that lives on the other staff surface, which
+ * says so in a badge because following it would bounce you to that sign-in, or a row with no href at
+ * all. It keeps its position, its indent and its label so the navigation hierarchy is unchanged, but
+ * it does not react to the pointer and it is not focusable: there is nowhere for it to go.
  */
-#sidebar-menu ul li .minia-coming-soon {
+#sidebar-menu ul li .minia-nav-inert {
   cursor: default;
   opacity: 0.55;
 }
 
-#sidebar-menu ul li .minia-coming-soon .badge {
+#sidebar-menu ul li .minia-nav-inert .badge {
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.02em;

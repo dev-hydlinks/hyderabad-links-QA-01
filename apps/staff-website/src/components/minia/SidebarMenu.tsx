@@ -133,15 +133,17 @@ function Row({
   search: string;
   nested?: boolean;
 }) {
-  /* A row the original had but this backend cannot serve. It keeps its place and its shape and is
-     deliberately not a link: a dead row is honest, a link to a page that 404s is not. */
-  if (item.comingSoon || !item.href) {
+  /* A leaf with nowhere to go. No menu row is written this way any more -- the "Coming Soon" rows
+     this used to render are gone, because a menu listing what does not exist costs more to read
+     than it gains in shape, and check-staff-redirects asserts none comes back. It is kept as the
+     answer to a row added without an href: an inert label, with no badge promising that the page
+     is on its way. */
+  if (!item.href) {
     return (
       <li>
-        <span className="minia-nav-btn minia-coming-soon" aria-disabled="true">
+        <span className="minia-nav-btn minia-nav-inert" aria-disabled="true">
           {!nested && item.icon ? <i className={item.icon} /> : null}
           <span>{item.label}</span>
-          <span className="badge bg-light text-muted ms-2">Coming Soon</span>
         </span>
       </li>
     );
@@ -154,7 +156,7 @@ function Row({
     return (
       <li>
         <span
-          className="minia-nav-btn minia-coming-soon"
+          className="minia-nav-btn minia-nav-inert"
           aria-disabled="true"
           title={`This screen is on the ${item.otherSurface === "super" ? "Super Admin" : "Admin"} panel. Sign in there to open it.`}
         >
