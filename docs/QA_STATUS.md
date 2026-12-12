@@ -3710,3 +3710,83 @@ shared screen (*a shared screen builds its links from the surface it was given*)
 `/super-admin` mount deleted (*every sidebar row resolves to a route that exists*).
 
 Not deployed. Awaiting approval for the push, which is what deploys the QA staff website.
+
+## 31q. Deleting a listing "failed" because the refusal could not be shown — 2026-12-13
+
+Reported from the deployed QA site: Delete on `/super-admin/listings` comes back to
+`/super-admin/listings?error=Something%20went%20wrong.%20Please%20try%20again.`
+
+### Root cause
+
+Nothing about the deletion is broken. The API refuses to delete a listing that carries a
+subscription or a payment, on purpose and with a sentence saying what to do instead:
+
+> This listing has a subscription or payment history, which would be deleted with it. Archive it
+> instead: that takes it off the site and keeps the records.
+
+It sends that as `new DeleteBlockedDto(Message, Subscriptions, Payments)` with a 409, which
+serialises to `{"message": ..., "subscriptions": n, "payments": n}`.
+`toFailure` in both staff API clients read a ProblemDetails `detail` and a validation `errors` map
+**and nothing else**, so that body matched neither branch and the function fell through to its one
+generic sentence. The message existed, was written deliberately, is asserted by a test
+(`check-super-admin-listing-delete.test.mjs`: *"the refusal must name the thing to do instead"*),
+travelled the whole way to the staff server — and was dropped on arrival.
+
+The same fall-through covered every failure with no readable body: a 500, a 502 while the App
+Service cold-starts, and a refusal all read identically. `apps/main-website` had already solved
+this for the public site in `api-failure-message.ts`, after an owner-facing bug that cost three
+rounds of investigation; the staff app never got it.
+
+**Eighteen handlers** across five endpoint files answer with a `{ message }` body, so this was never
+only about deleting a listing.
+
+### What was ruled out
+
+- **Not the navigation refactor (31p).** `/super-admin/listings` is its own section, not one of the
+  shared mounts; neither its `page.tsx`, its `actions.ts` nor the endpoint was touched by `ccceb09`,
+  and `deleteListingAction` takes no surface argument.
+- **Not authorization.** A 403 from `AuthorizeSuper` is a `Results.Problem`, so it carries `detail`
+  and would have read "You do not have permission to do that." A 401 redirects to the sign-in
+  instead of rendering a message at all.
+- **Not an already-deleted listing.** The action special-cases 404 as "That listing is already
+  gone."
+- **Not a foreign-key failure in the delete itself.** All seventeen foreign keys that reference
+  `dbo.listings` declare a delete rule — fourteen `ON DELETE CASCADE`, three `SET NULL` — so the
+  final `DELETE` cannot be refused by a constraint, which is the usual source of a 500 here.
+
+What could not be settled from this side is **which** of the two remaining branches the click hit:
+the 409 above, or an unexplained 5xx. There is no server-side record to consult — application
+logging is `Off` on the App Service, there is no Application Insights resource in the QA
+subscription, and the container's stdout log has held nothing but startup lines since
+2026-12-12 18:36. Both branches now produce a legible message, so the next attempt says which it
+was: a refusal names the subscription and offers Archive, a 5xx says the server had a problem.
+
+### The fix
+
+Staff website only — **the API is unchanged, so no API deployment is involved.**
+
+- `apps/staff-website/src/lib/api-failure-message.ts` (new): `messageForStatus`, a copy of the
+  public site's, with the header explaining why it is a copy and not a shared module.
+- `admin-api.ts` and `super-admin-api.ts`: `toFailure` now reads a third body shape, `message`, and
+  defaults to `messageForStatus(response.status)` instead of one sentence for every failure.
+
+Nothing else changed: no permission, no endpoint, no query, no safeguard. The 409 still blocks the
+delete, the confirmation dialog still names the listing, `returnTo` is still refused unless it is a
+path on this site, and the audit row is still written first and inside the transaction.
+
+### Verification
+
+`npm run verify`: **0 failures** — 652 script tests, 87 web tests, two production builds, the .NET
+build, 1,285 unit and 393 integration tests. No listing was deleted, and no database row was read,
+written or rolled back during this investigation.
+
+Three new guards, each checked against a deliberate regression:
+
+| Mutation | Caught by |
+| --- | --- |
+| the `message` branch removed from a client | *both staff clients read every error shape the API sends*, and the new test in `check-super-admin-listing-delete.test.mjs` |
+| the default back to the one generic sentence | *with no message of its own, the status picks the wording* |
+| the staff copy of `messageForStatus` reworded | *the staff wording has not drifted from the public site's* |
+
+Live confirmation of the message a blocked delete now shows is still outstanding: it needs a
+deployment, and then one click on a listing that carries a subscription.

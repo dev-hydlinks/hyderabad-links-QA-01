@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { readTokens } from "./session";
 import type { SessionTokens } from "./session-cookies";
+import { messageForStatus } from "./api-failure-message";
 import {
   INCOMPLETE_BODY_MESSAGE,
   TIMEOUT_MESSAGE,
@@ -95,11 +96,29 @@ export type AuditPage = {
 export type ApiFailure = { ok: false; status: number; message: string; fieldErrors: Record<string, string> };
 export type ApiResult<T> = { ok: true; data: T } | ApiFailure;
 
+/**
+ * Turns a failed response into something a screen can show.
+ *
+ * Three body shapes, because the API uses three. `errors` is a validation problem and names its
+ * fields; `detail` is a ProblemDetails, which is what `Results.Problem` writes; and `message` is
+ * the plain object that eighteen handlers return, among them the one that refuses to delete a
+ * listing carrying a subscription. That third shape was not read, so the one refusal written to
+ * explain itself — "Archive it instead: that takes it off the site and keeps the records" — reached
+ * the screen as "Something went wrong. Please try again.", and a super admin was told nothing at
+ * all about why a delete had failed.
+ *
+ * With no message of any kind, the status picks the wording: a 500 and a gateway timeout are not
+ * the same thing to the person waiting, and neither is worth confusing with a refusal.
+ */
 async function toFailure(response: Response): Promise<ApiFailure> {
-  let message = "Something went wrong. Please try again.";
+  let message = messageForStatus(response.status);
   const fieldErrors: Record<string, string> = {};
   try {
-    const body = (await response.json()) as { detail?: unknown; errors?: Record<string, unknown> };
+    const body = (await response.json()) as {
+      detail?: unknown;
+      message?: unknown;
+      errors?: Record<string, unknown>;
+    };
     if (body.errors && typeof body.errors === "object") {
       for (const [field, messages] of Object.entries(body.errors)) {
         if (Array.isArray(messages) && typeof messages[0] === "string") fieldErrors[field] = messages[0];
@@ -107,9 +126,11 @@ async function toFailure(response: Response): Promise<ApiFailure> {
       message = Object.values(fieldErrors)[0] ?? "Please fix the fields marked below.";
     } else if (typeof body.detail === "string") {
       message = body.detail;
+    } else if (typeof body.message === "string" && body.message !== "") {
+      message = body.message;
     }
   } catch {
-    // Not JSON: keep the generic message.
+    // Not JSON: the status is all there is to go on.
   }
   return { ok: false, status: response.status, message, fieldErrors };
 }

@@ -107,6 +107,26 @@ test("money blocks the delete, with the counts and a way forward", () => {
   assert.match(body, /Archive it instead/, "the refusal must name the thing to do instead");
 });
 
+test("the refusal arrives as words on the screen, not as 'Something went wrong'", () => {
+  /* It did not, for as long as this screen has existed. `DeleteBlockedDto` serialises to
+     `{"message": ...}`, and `toFailure` in the staff clients read a ProblemDetails `detail` and a
+     validation `errors` map and nothing else -- so the sentence above, the one thing that tells a
+     super admin what to do instead, was dropped on arrival and replaced with the generic one. The
+     endpoint was right, the test above passed, and the person pressing Delete learned nothing.
+     See scripts/check-staff-error-messages.test.mjs for the client's side of this. */
+  const client = readFileSync(join(staff, "lib", "super-admin-api.ts"), "utf8");
+  assert.match(
+    client,
+    /typeof body\.message === "string"/,
+    "the client must read a { message } body, or this endpoint's 409 cannot be shown",
+  );
+  assert.doesNotMatch(
+    client.slice(client.indexOf("async function toFailure")),
+    /let message = "Something went wrong/,
+    "a failure with no message must be described by its status, not by one sentence for all of them",
+  );
+});
+
 test("a listing that is not there is a 404 rather than a silent success", () => {
   assert.match(handler(), /Results\.NotFound\(\)/);
 });
