@@ -3,6 +3,7 @@ using System.Data;
 using System.Security.Claims;
 using BusinessDirectory.Api.Auth;
 using BusinessDirectory.Api.Listings;
+using BusinessDirectory.Api.Media;
 using Microsoft.Data.SqlClient;
 
 namespace BusinessDirectory.Api.Endpoints;
@@ -22,10 +23,16 @@ namespace BusinessDirectory.Api.Endpoints;
 /// `source` differs, and there is no owner account attached to it.
 ///
 /// **Delete versus archive.** Every table that points at a listing does so `ON DELETE CASCADE`,
-/// `dbo.subscriptions` and `dbo.subscription_payments` included. A hard delete of a listing that
-/// ever paid would therefore take the money's record with it, silently. So delete is allowed only
-/// while nothing financial is attached, and refused with a count otherwise; archive is always
-/// available and is what "remove this from the site" should normally mean.
+/// `dbo.subscriptions` included — and `dbo.subscription_payments` cascades from *that*, so a plain
+/// hard delete of a listing that ever paid took the money's record with it, two levels down and
+/// silently. That is what delete used to be refused for.
+///
+/// It is now allowed, but only when the caller says in as many words that it knows what the listing
+/// carries (`?acknowledgeFinancialHistory=true`), and only through `RetainedSubscriptions`, which
+/// copies each period into `dbo.retained_subscriptions` and lifts every payment row out of the
+/// cascade's reach first (S0046). Without that acknowledgement the 409 and its counts are exactly
+/// as they were. Archive is still always available and is still what "remove this from the site"
+/// should normally mean, because it keeps the listing's own row as well.
 /// </summary>
 public static class SuperAdminListingEndpoints
 {
@@ -42,7 +49,14 @@ public static class SuperAdminListingEndpoints
         DateTimeOffset CreatedAt,
 
         /// <summary>When this listing was put on the homepage Featured shelf, or null (S0017).</summary>
-        DateTimeOffset? FeaturedAt);
+        DateTimeOffset? FeaturedAt,
+
+        /// <summary>
+        /// Whether this listing carries a subscription or a payment: the exact condition
+        /// <see cref="Delete"/> blocks on, so the row's confirmation dialog cannot disagree with
+        /// what the API will do. A boolean only -- the table has no business naming an amount.
+        /// </summary>
+        bool HasFinancialHistory);
 
     public sealed record ListingPageDto(
         IReadOnlyList<ListingRowDto> Items, int Page, int PageSize, int Total, int TotalPages);
@@ -141,7 +155,13 @@ public static class SuperAdminListingEndpoints
             @"WITH matched AS (
                 SELECT li.id, li.name, li.slug, li.status, lo.name AS locality_name,
                        pc.name AS category_name, li.phone_primary, li.created_at,
-                       e.is_verified, e.paid_until, li.featured_at
+                       e.is_verified, e.paid_until, li.featured_at,
+                       -- Which of the two Delete confirmations the row offers. The same EXISTS pair
+                       -- the delete itself blocks on, so the dialog and the API agree by
+                       -- construction rather than by anybody remembering to keep them in step.
+                       CASE WHEN EXISTS (SELECT 1 FROM dbo.subscriptions s WHERE s.listing_id = li.id)
+                        OR EXISTS (SELECT 1 FROM dbo.subscription_payments sp WHERE sp.listing_id = li.id)
+                      THEN 1 ELSE 0 END AS has_financial_history
                 FROM dbo.listings li
                 JOIN dbo.listing_entitlements e ON e.listing_id = li.id
                 JOIN dbo.localities lo ON lo.id = li.locality_id
@@ -164,7 +184,10 @@ public static class SuperAdminListingEndpoints
               )
               SELECT p.id, p.name, p.slug, p.status, p.locality_name, p.category_name,
                      p.phone_primary, p.is_verified, p.paid_until, p.created_at, p.featured_at,
-                     (SELECT COUNT_BIG(*) FROM matched)
+                     (SELECT COUNT_BIG(*) FROM matched),
+                     -- On the end, after the total: this result set is read by position, and the
+                     -- total is index 11 in a reader that has been wrong about an index before.
+                     p.has_financial_history
               FROM (SELECT 1 AS one) AS always_one_row
               LEFT JOIN page p ON 1 = 1
               ORDER BY p.created_at DESC");
@@ -202,7 +225,8 @@ public static class SuperAdminListingEndpoints
                     reader.GetBoolean(7),
                     reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
                     reader.GetFieldValue<DateTimeOffset>(9),
-                    reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10)));
+                    reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10),
+                    reader.GetInt32(12) == 1));
             }
         }
 
@@ -457,12 +481,24 @@ public static class SuperAdminListingEndpoints
     /// because those cascade too and a financial record must not disappear with a listing. The
     /// refusal carries the counts and points at archive.
     /// </summary>
+    /// <summary>Removes a listing outright, and keeps what must outlive it.</summary>
+    /// <param name="acknowledgeFinancialHistory">
+    /// Required, and required to be <c>true</c>, before a listing carrying a subscription or a
+    /// payment can be deleted. Nullable with a default because a minimal API refuses a *missing*
+    /// non-nullable value type with a 400 before the handler runs, which is how the subscriptions
+    /// list broke (31o): the staff app does not send this unless the person has confirmed it, and
+    /// not sending it has to mean "no", not "bad request". It is an acknowledgement and never a
+    /// permission — `listings.delete` is still checked against a super-admin token below, so
+    /// forging this flag gains nothing.
+    /// </param>
     private static async Task<IResult> Delete(
         long id,
         ClaimsPrincipal principal,
         HttpContext http,
         SqlDatabase db,
-        CancellationToken ct)
+        IMediaStorage storage,
+        CancellationToken ct,
+        bool? acknowledgeFinancialHistory = null)
     {
         var (admin, refused) = await Gate(principal, db, AdminPermissions.ListingsDelete, ct);
         if (refused is not null || admin is null)
@@ -496,23 +532,76 @@ public static class SuperAdminListingEndpoints
             payments = reader.GetInt64(3);
         }
 
-        if (subscriptions > 0 || payments > 0)
+        var hasFinancialHistory = subscriptions > 0 || payments > 0;
+
+        /* The safeguard, unchanged in every case but the one the staff app now asks for explicitly.
+           A caller that has not acknowledged the history gets the same 409 and the same counts it
+           always did -- an out-of-date page, a script, or anybody calling the API by hand. */
+        if (hasFinancialHistory && acknowledgeFinancialHistory != true)
         {
             return Results.Json(
                 new DeleteBlockedDto(
-                    "This listing has a subscription or payment history, which would be deleted with it. Archive it instead: that takes it off the site and keeps the records.",
+                    "This listing has a subscription or payment history. Deleting it permanently has to be acknowledged explicitly, and the subscription and payment records are kept when it is. Archive it instead if you only want it off the site.",
                     (int)subscriptions,
                     (int)payments),
                 statusCode: StatusCodes.Status409Conflict);
         }
 
+        /* The files, read while the rows that name them still exist. A cascade cannot be given an
+           OUTPUT clause, so the keys have to be collected here or they are gone with no way left to
+           find them -- which is what used to happen: every photo of a deleted listing stayed in the
+           bucket for ever, paid for and referenced by nothing. A staged copy shares its keys with
+           the published row (S0034), so its media is collected too and each key is swept once. */
+        var mediaKeys = new Dictionary<string, long>(StringComparer.Ordinal);
+        await using (var files = new SqlCommand(
+            @"SELECT m.storage_key, MAX(m.byte_size)
+              FROM dbo.listing_media m
+              JOIN dbo.listings li ON li.id = m.listing_id
+              WHERE li.id = @id OR li.staged_for_listing_id = @id
+              GROUP BY m.storage_key", conn, tx))
+        {
+            files.Parameters.AddWithValue("id", id);
+            await using var reader = await files.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                mediaKeys[reader.GetString(0)] = reader.GetInt64(1);
+            }
+        }
+
+        /* The money, lifted out of the cascade's reach before anything is deleted. Nothing to do
+           when the listing never paid, and this is not reached at all unless the deletion was
+           acknowledged -- the refusal above returned. See Listings/RetainedSubscriptions.cs. */
+        var retention = hasFinancialHistory
+            ? await RetainedSubscriptions.RetainForListingAsync(conn, tx, id, admin.Id, ct)
+            : new RetainedSubscriptions.Retention(0, 0, 0);
+
         /* The audit row is written before the delete, and inside the same transaction. Written
            after, it would be recording a listing id that no longer resolves to anything -- which is
            fine for an append-only log, but writing it first means the log cannot be missing an
-           entry if the delete throws: the whole transaction goes. */
+           entry if the delete throws: the whole transaction goes.
+
+           After the retention, so it can say what was kept. A deletion that overrode the financial
+           safeguard is a different act from an ordinary one and is logged under its own action, so
+           the log can be read for exactly those without parsing anybody's JSON. */
         await AuditLog.WriteAsync(
-            conn, tx, admin.Id, "listing.deleted_by_super_admin", "listing",
-            id.ToString(System.Globalization.CultureInfo.InvariantCulture), http, new { slug, name }, ct);
+            conn, tx, admin.Id,
+            hasFinancialHistory ? "listing.deleted_with_financial_history" : "listing.deleted_by_super_admin",
+            "listing",
+            id.ToString(System.Globalization.CultureInfo.InvariantCulture), http,
+            hasFinancialHistory
+                ? new
+                {
+                    slug,
+                    name,
+                    subscriptions = (int)subscriptions,
+                    payments = (int)payments,
+                    retainedSubscriptions = retention.Subscriptions,
+                    paymentsRepointed = retention.PaymentsRepointed,
+                    paymentsAlreadyDetached = retention.PaymentsAlreadyDetached,
+                    mediaObjects = mediaKeys.Count,
+                }
+                : new { slug, name, mediaObjects = mediaKeys.Count },
+            ct);
 
         /* The listing's SEO overrides go before the listing does, and before its staged copies,
            because they are found through `staged_for_listing_id`. Same reason as the staged delete
@@ -545,6 +634,28 @@ public static class SuperAdminListingEndpoints
         }
 
         await tx.CommitAsync(ct);
+
+        /* The bytes go after the commit, never before: a rolled-back delete that had already
+           emptied the bucket would leave live rows pointing at nothing, and a listing showing broken
+           photos is worse than a file nobody references. The same order, and the same
+           `StillReferenced` question, as deleting a single photo -- a key a surviving row still
+           names belongs to that row (S0034). A failure here costs pence and is swept up by the
+           script in database/sqlserver/manual; it must not fail the deletion, which is why the
+           ledger is only told once the object itself has gone. */
+        if (storage.IsConfigured)
+        {
+            foreach (var (key, byteSize) in mediaKeys)
+            {
+                if (await OwnerMediaEndpoints.StillReferenced(db, key, ct))
+                {
+                    continue;
+                }
+
+                await storage.DeleteAsync(key, ct);
+                await MediaBudget.RecordDeletionAsync(db, byteSize, ct);
+            }
+        }
+
         return Results.NoContent();
     }
 }

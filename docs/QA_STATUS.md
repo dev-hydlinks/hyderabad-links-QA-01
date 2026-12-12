@@ -3790,3 +3790,102 @@ Three new guards, each checked against a deliberate regression:
 
 Live confirmation of the message a blocked delete now shows is still outstanding: it needs a
 deployment, and then one click on a listing that carries a subscription.
+
+## 31r. A super admin can delete a paid listing, and the money stays — 2026-12-13
+
+Asked for: permanent deletion of a Verified listing, with a warning that says what it carries,
+without the 409 that refused it. Asked for *with* a condition — never silently erase payment
+history — and that condition is the whole design.
+
+### The limitation, stated before anything was changed
+
+Two cascades meet on the money:
+
+```
+listings.id      --ON DELETE CASCADE-->  subscriptions.listing_id
+subscriptions.id --ON DELETE CASCADE-->  subscription_payments.subscription_id
+```
+
+SQL Server walks that chain. `DELETE FROM dbo.listings WHERE id = @id` therefore removed the
+listing's subscription periods **and, through them, every payment row linked to one** — amount,
+provider payment id, `paid_at`, all of it, two levels down and with no application code involved.
+`subscription_payments.listing_id` carries no foreign key, on purpose since S0009 (a second cascade
+path to the same table is refused outright by SQL Server), so payment attempts never linked to a
+period already survived with a dangling `listing_id`. Half-erased and half-orphaned.
+
+That is why the 409 existed, and removing it without a schema change would have erased payment
+history on the first click. The owner chose the retain-in-tables model from the three put to them.
+
+### What was built
+
+**S0046, purely additive.** `dbo.retained_subscriptions` — the subscription period copied out,
+with the listing's id, slug and name, the grant columns from S0033 (a complimentary period has no
+payment row at all, so `source`, `granted_by_admin_id` and `grant_reason` are the only record that
+a year of Verified was given away), and who deleted it. No foreign key to `dbo.listings`, because
+the point is that the listing stops existing. Plus
+`dbo.subscription_payments.retained_subscription_id`, nullable, with a foreign key that is
+`NO ACTION` in both directions: a retained period cannot be deleted while a payment points at it.
+
+**`RetainedSubscriptions.RetainForListingAsync`**, called inside the deleting transaction before the
+delete. One batch: copy each period, then `SET retained_subscription_id = …, subscription_id = NULL`
+on every payment that belonged to one. Nulling that column is the trick — once no payment links to
+the row being deleted, the cascade cannot reach it, and the payment is left exactly as it is, every
+column intact, in the table a revenue report already reads.
+
+**The endpoint.** `?acknowledgeFinancialHistory=true` is now required before a listing with any
+financial history can be deleted. Without it the 409 and its counts are exactly what they were —
+for an out-of-date page, a script, or anybody calling the API by hand. The flag is an
+acknowledgement and never a permission: `listings.delete` is still checked against a super-admin
+token first, and a test asserts that ordering. An override is logged under its own action,
+`listing.deleted_with_financial_history`, with what was kept, so the log can be read for exactly
+those without parsing anybody's JSON.
+
+**R2, which was leaking.** The super-admin delete never deleted a single object: a cascade cannot
+carry an `OUTPUT` clause, so the storage keys had to be collected before the delete, and nothing
+did. Every photo of every deleted listing stayed in the bucket, paid for and referenced by nothing.
+The keys and byte sizes are now read inside the transaction (the listing's own media and any staged
+copy's), and after the commit each key that no surviving row still references is deleted and its
+bytes given back to the `media_storage_account` ledger — the same order and the same
+`StillReferenced` question as deleting one photo.
+
+**The screens.** Both call sites — the Listings table and the listing's own page — now choose
+between two confirmations from `listing.hasFinancialHistory`, a boolean computed from the same pair
+of `EXISTS` the endpoint blocks on, so the dialog cannot promise something the API will refuse. A
+free listing: "Permanently delete this listing?", the name, Cancel / Delete Permanently. A paid one:
+the same, plus **"This listing has a Verified subscription or payment history"** and the sentence
+that its subscription and payment records are kept. Only that branch posts the acknowledgement, so
+what the API is asked for is exactly what was shown and agreed to. No amount, provider id or owner
+detail is sent to either screen — a boolean is all the dialog needs.
+
+Cancellation and repeat clicks were already handled by `ConfirmButton` (Cancel is focused first and
+is `type="button"`; both buttons disable on `useFormStatus`; Escape is ignored while a request is in
+flight) and by the handler's `UPDLOCK, HOLDLOCK, ROWLOCK` plus its 404 on a second attempt, which
+the staff app shows as "That listing is already gone."
+
+`SchemaContract.MinimumSchemaVersion` is raised to **46**: the retention path writes the new table
+with no probe and no fallback, so against an S0045 database that one action fails with a 500 rather
+than deleting anything. **S0046 must be applied before this build is deployed.**
+
+### Verification
+
+`npm run verify`: **0 failures** — 662 script tests, 87 web tests, two production builds, the .NET
+build, 1,285 unit and 393 integration tests. Two existing positional guards needed their counts
+raised, which is what they are for: `DetailSelect` now selects 30 columns, and `AdminListingDto` no
+longer ends at `ManagedBy`.
+
+Fourteen new assertions in `check-super-admin-listing-delete.test.mjs`, five of them
+mutation-checked: removing the safeguard entirely, leaving the payments in the cascade, sweeping the
+bucket before the commit, serving one dialog for both cases, and adding a subscription column
+nobody retains — each caught by the test named for it. The last is a drift guard: every column of
+`dbo.subscriptions` except `updated_at` must appear in the retention's SELECT, so a column added
+later cannot be erased silently.
+
+`database/sqlserver/checks/super_admin_listing_delete.sql` is new and is the behavioural proof: it
+inserts its own listing, subscription and payment, performs the endpoint's exact sequence, asserts
+the payment survived with every column and still names the period it paid for, then deletes a
+*second* listing the naive way and asserts that payment was destroyed — so the test fails if the
+retention is ever simplified away. It rolls back, and it reads nothing it did not insert.
+
+**Not run, and not deployed.** The check needs S0046 on a database, and S0046 has not been applied
+to the QA database. Nothing has been pushed. Both need approval, in this order: apply S0046, run the
+check, then deploy the API and the staff website.

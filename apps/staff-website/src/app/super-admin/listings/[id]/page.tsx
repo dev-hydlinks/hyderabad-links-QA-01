@@ -390,8 +390,10 @@ function FeaturedSection({ listing, mayFeature }: { listing: ListingDetail; mayF
  * Archive and delete. Archive is the one to reach for: it takes the listing off the public site and
  * keeps its photos, enquiries, reviews and payment history.
  *
- * Delete removes all of that with it, so the API refuses it outright once a subscription or payment
- * exists — and says so. The page says it too, rather than letting someone find out by pressing it.
+ * Delete removes all of that with it. A listing carrying a subscription or a payment can still be
+ * deleted permanently, but only through the warning that names what it carries, and the API keeps
+ * the subscription and payment records when it does (S0046). Without that acknowledgement the API
+ * refuses the delete with a 409 and its counts, which is the state an out-of-date page would meet.
  */
 function RemoveSection({ listing }: { listing: ListingDetail }) {
   /* The public pages travel with the form: after a delete there is nothing left to read them from.
@@ -446,22 +448,45 @@ function RemoveSection({ listing }: { listing: ListingDetail }) {
                 <div className="d-flex align-items-start gap-3">
                   <form action={deleteListingAction.bind(null, listing.id)}>
                     {hiddenPaths}
-                    <ConfirmButton
-                      label="Delete for good"
-                      title="Delete this listing for good?"
-                      subject={listing.name}
-                      confirmLabel="Delete for good"
-                      className="btn btn-sm btn-danger text-nowrap"
-                    >
-                      The listing goes, and so do its photos, enquiries and reviews. This cannot be
-                      undone. If the business has ever paid the API refuses it, and archiving is
-                      what you want instead.
-                    </ConfirmButton>
+                    {/* The acknowledgement travels in the form, so the API is asked for exactly
+                        what this page showed and the person agreed to. A listing with nothing
+                        financial attached never carries it. */}
+                    {listing.hasFinancialHistory ? (
+                      <>
+                        <input type="hidden" name="acknowledgeFinancialHistory" value="true" />
+                        <ConfirmButton
+                          label="Delete Permanently"
+                          title="Permanently delete this listing?"
+                          subject={listing.name}
+                          confirmLabel="Delete Permanently"
+                          className="btn btn-sm btn-danger text-nowrap"
+                        >
+                          <strong>
+                            This listing has a Verified subscription or payment history.
+                          </strong>{" "}
+                          Deleting it permanently removes the listing, its photos, enquiries and
+                          reviews. Its subscription periods and payment records are kept, because
+                          they are financial records and are not ours to erase. This action cannot
+                          be undone.
+                        </ConfirmButton>
+                      </>
+                    ) : (
+                      <ConfirmButton
+                        label="Delete Permanently"
+                        title="Permanently delete this listing?"
+                        subject={listing.name}
+                        confirmLabel="Delete Permanently"
+                        className="btn btn-sm btn-danger text-nowrap"
+                      >
+                        The listing goes, and so do its photos, enquiries and reviews. This action
+                        cannot be undone.
+                      </ConfirmButton>
+                    )}
                   </form>
                   <p className="text-muted font-size-13 mb-0">
-                    Deletes the listing and its photos, enquiries and reviews. This cannot be undone,
-                    and it is refused if the business has ever paid — a payment record must not
-                    disappear with a listing.
+                    {listing.hasFinancialHistory
+                      ? "Deletes the listing and its photos, enquiries and reviews. Its subscription and payment records are kept: a financial record must not disappear with a listing. Archive instead if you only want it off the site."
+                      : "Deletes the listing and its photos, enquiries and reviews. This cannot be undone."}
                   </p>
                 </div>
               </div>

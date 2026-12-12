@@ -307,6 +307,11 @@ export type ListingRow = {
   createdAt: string;
   /** When a super admin put this on the homepage Featured shelf, or null (S0017). */
   featuredAt: string | null;
+  /**
+   * Whether a subscription or a payment points at this listing: the exact condition the API's
+   * delete blocks on, so the row's confirmation cannot promise something the API will refuse.
+   */
+  hasFinancialHistory: boolean;
 };
 
 export type ListingPage = {
@@ -351,6 +356,8 @@ export type ListingDetail = {
   featuredAt: string | null;
   /** The person a visitor is told to ask for (S0041), or null. */
   managedBy: string | null;
+  /** Whether a subscription or a payment points at it. Decides which deletion is being confirmed. */
+  hasFinancialHistory: boolean;
 };
 
 export const LISTING_STATUSES = ["pending_review", "active", "rejected", "draft", "suspended", "archived"] as const;
@@ -396,11 +403,22 @@ export const archiveListing = (id: number) =>
   authed<void>(`/api/v1/super-admin/listings/${id}/archive`, { method: "POST" });
 
 /**
- * Removes the listing outright. The API refuses this while a subscription or payment exists,
- * because those rows cascade and a financial record must not vanish with a listing.
+ * Removes the listing outright.
+ *
+ * `acknowledgeFinancialHistory` is what the second confirmation dialog sends. Without it the API
+ * still refuses a listing carrying a subscription or a payment, with a 409 and the counts -- that
+ * safeguard is unchanged, and this flag does not weaken it: `listings.delete` is still checked
+ * against a super-admin token on every call, so the flag only says that the person was told what
+ * the listing carries. With it, the API copies each subscription period into
+ * `dbo.retained_subscriptions` and takes every payment row out of the delete's cascade before the
+ * listing goes (S0046), so nothing financial is erased either way.
  */
-export const deleteListing = (id: number) =>
-  authed<void>(`/api/v1/super-admin/listings/${id}`, { method: "DELETE" });
+export const deleteListing = (id: number, acknowledgeFinancialHistory = false) =>
+  authed<void>(
+    `/api/v1/super-admin/listings/${id}` +
+      (acknowledgeFinancialHistory ? "?acknowledgeFinancialHistory=true" : ""),
+    { method: "DELETE" },
+  );
 
 // ---- reference data for the listing form (public endpoints, no token needed)
 export type SubCategory = { slug: string; name: string };

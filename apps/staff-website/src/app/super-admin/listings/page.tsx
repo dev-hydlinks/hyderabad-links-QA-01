@@ -234,18 +234,48 @@ export default async function ListingsPage({ searchParams }: Props) {
                                       site. */}
                                   <form action={deleteListingAction.bind(null, listing.id)}>
                                     <input type="hidden" name="returnTo" value={returnTo} />
-                                    <ConfirmButton
-                                      label="Delete"
-                                      title="Delete this listing for good?"
-                                      subject={listing.name}
-                                      confirmLabel="Delete for good"
-                                      className="btn btn-sm btn-outline-danger text-nowrap"
-                                    >
-                                      The listing goes, and so do its photos, enquiries and reviews.
-                                      This cannot be undone. If the business has ever paid, the API
-                                      refuses it and says so — open the listing and archive it
-                                      instead.
-                                    </ConfirmButton>
+                                    {/* Two deletions, two confirmations. The flag is in the form
+                                        rather than decided in the action, so what the API is asked
+                                        for is exactly what the person was shown and agreed to; a
+                                        row with no financial history never carries it, and the API
+                                        would refuse it with a 409 if the page were out of date. */}
+                                    {listing.hasFinancialHistory ? (
+                                      <>
+                                        <input
+                                          type="hidden"
+                                          name="acknowledgeFinancialHistory"
+                                          value="true"
+                                        />
+                                        <ConfirmButton
+                                          label="Delete"
+                                          title="Permanently delete this listing?"
+                                          subject={listing.name}
+                                          confirmLabel="Delete Permanently"
+                                          className="btn btn-sm btn-outline-danger text-nowrap"
+                                        >
+                                          <strong>
+                                            This listing has a Verified subscription or payment
+                                            history.
+                                          </strong>{" "}
+                                          Deleting it permanently removes the listing, its photos,
+                                          enquiries and reviews. Its subscription periods and
+                                          payment records are kept, because they are financial
+                                          records and are not ours to erase. This action cannot be
+                                          undone.
+                                        </ConfirmButton>
+                                      </>
+                                    ) : (
+                                      <ConfirmButton
+                                        label="Delete"
+                                        title="Permanently delete this listing?"
+                                        subject={listing.name}
+                                        confirmLabel="Delete Permanently"
+                                        className="btn btn-sm btn-outline-danger text-nowrap"
+                                      >
+                                        The listing goes, and so do its photos, enquiries and
+                                        reviews. This action cannot be undone.
+                                      </ConfirmButton>
+                                    )}
                                   </form>
                                 </td>
                               ) : null}

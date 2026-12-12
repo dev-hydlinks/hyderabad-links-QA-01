@@ -503,18 +503,21 @@ test("the select list of DetailSelect is read by position, correctly", () => {
   assert.equal(constant.name, "DetailSelect");
 
   const list = selectList(constant.sql);
-  /* 29 since S0041 added `li.managed_by` on the end, so the super-admin form can show the stored
-     contact name instead of only ever being able to send a blank. The count is asserted rather
-     than derived on purpose: this result set is read by index, a column inserted in the middle
-     shifts every read after it, and that has already happened once here (see below). A new column
-     goes last, and this number goes up by one with it. */
-  assert.equal(list.length, 29, `DetailSelect should select 29 columns, read ${list.length}`);
+  /* 30 since S0046 added the financial-history flag on the end, so the Delete button can ask the
+     right confirmation; 29 before that, when S0041 added `li.managed_by` for the same reason -- the
+     super-admin form had nothing to show but a blank. The count is asserted rather than derived on
+     purpose: this result set is read by index, a column inserted in the middle shifts every read
+     after it, and that has already happened once here (see below). A new column goes last, and
+     this number goes up by one with it. */
+  assert.equal(list.length, 30, `DetailSelect should select 30 columns, read ${list.length}`);
   assert.equal(list[11], "li.location.Lat");
   assert.equal(list[12], "li.location.Long");
   assert.equal(list[13], "ci.slug");
   assert.equal(list[14], "lo.slug");
   assert.equal(list[16], "pc.slug");
   assert.equal(list[28], "li.managed_by");
+  // The flag, last, and an expression rather than a column: whether anything financial points here.
+  assert.match(list[29], /EXISTS \(SELECT 1 FROM dbo\.subscriptions/);
 });
 
 test("the checker calls the defect a defect, and the fix a fix", () => {

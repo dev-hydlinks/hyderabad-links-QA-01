@@ -116,7 +116,15 @@ public static class AdminListingEndpoints
         /// staff correction to an address would clear a paying owner's contact name as a
         /// side effect. The admin surface sees it read-only.
         /// </summary>
-        string? ManagedBy);
+        string? ManagedBy,
+
+        /// <summary>
+        /// Whether this listing carries a subscription or a payment, the exact condition the
+        /// super-admin delete blocks on. A boolean and nothing more: the screen needs to know which
+        /// confirmation to ask for, and no amount, provider id or owner detail belongs on a listing
+        /// page to decide that. Read-only on the admin surface, which cannot delete a listing.
+        /// </summary>
+        bool HasFinancialHistory);
 
     // The category joins are LEFT joins on purpose: a listing with no primary category must still be
     // visible to a reviewer (that missing category is exactly the kind of thing to reject it for),
@@ -131,7 +139,13 @@ public static class AdminListingEndpoints
                  e.is_verified, e.paid_until,
                  -- New columns go on the end: this result set is read by position, and
                  -- inserting one in the middle silently shifts every index after it.
-                 li.featured_at, li.managed_by
+                 li.featured_at, li.managed_by,
+                 -- Whether anything financial points at this listing. EXISTS twice rather than two
+                 -- counts: the screens only ask whether, and a count over payments would read rows
+                 -- nobody is allowed to show.
+                 CASE WHEN EXISTS (SELECT 1 FROM dbo.subscriptions s WHERE s.listing_id = li.id)
+                        OR EXISTS (SELECT 1 FROM dbo.subscription_payments sp WHERE sp.listing_id = li.id)
+                      THEN 1 ELSE 0 END
           FROM dbo.listings li
           JOIN dbo.listing_entitlements e ON e.listing_id = li.id
           JOIN dbo.localities lo ON lo.id = li.locality_id
@@ -742,7 +756,8 @@ public static class AdminListingEndpoints
             reader.GetBoolean(25),
             reader.IsDBNull(26) ? null : reader.GetFieldValue<DateTimeOffset>(26),
             reader.IsDBNull(27) ? null : reader.GetFieldValue<DateTimeOffset>(27),
-            reader.IsDBNull(28) ? null : reader.GetString(28));
+            reader.IsDBNull(28) ? null : reader.GetString(28),
+            reader.GetInt32(29) == 1);
     }
 
     /// <summary>

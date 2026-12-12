@@ -122,7 +122,16 @@ public static class SchemaContract
        missing table as "no cap configured" and allowed the upload. That would make the deployment
        order not matter, at the price of a window in which uploads are silently unmetered, which is
        the one thing this whole feature exists to prevent. */
-    public const int MinimumSchemaVersion = 45;
+    /* Raised to 46 by the retained-subscription table. `RetainedSubscriptions` INSERTs into
+       `dbo.retained_subscriptions` and UPDATEs `dbo.subscription_payments.retained_subscription_id`
+       on the path a super admin takes to delete a listing that has been paid for -- no OBJECT_ID
+       probe and no fallback, deliberately. Against an S0045 database that one action fails with a
+       500 instead of deleting anything, which is the safe direction: the alternative was to let the
+       delete proceed without retaining the record, and erasing a payment history silently is the
+       single thing S0046 exists to prevent. Everything else in the build is unaffected, so this is
+       a narrower requirement than S0045's was -- and still a requirement. **S0046 is applied before
+       this build is deployed.** */
+    public const int MinimumSchemaVersion = 46;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately

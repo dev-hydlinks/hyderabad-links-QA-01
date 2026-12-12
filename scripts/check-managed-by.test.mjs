@@ -90,7 +90,9 @@ test("the staff surface can read back what is stored", () => {
   // Without this the form could only ever send a blank, which is the bug one step further on.
   assert.match(staffApi, /managedBy: string \| null;/);
   assert.match(adminListings, /li\.featured_at, li\.managed_by/);
-  assert.match(adminListings, /string\? ManagedBy\);/);
+  /* Not `ManagedBy);`: S0046 appended `HasFinancialHistory` after it, so the record's last
+     parameter is no longer this one. What matters here is that the field is still carried. */
+  assert.match(adminListings, /string\? ManagedBy[,)]/);
 });
 
 // ---------------------------------------------------------------- the public page

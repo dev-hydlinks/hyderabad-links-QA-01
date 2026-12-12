@@ -88,6 +88,13 @@ export async function archiveListingAction(listingId: number, formData: FormData
 /**
  * Removes a listing outright, from the listing's own page or from a row of the Listings table.
  *
+ * <b>Two confirmations, because there are two deletions.</b> A listing nothing financial points at
+ * is confirmed once, by name. One carrying a Verified subscription or a payment is confirmed with
+ * the warning that says so, and that dialog is what posts `acknowledgeFinancialHistory` -- without
+ * it the API refuses the delete with a 409 and its counts, exactly as it always did. The records
+ * themselves are never erased: the API copies each subscription period into
+ * `dbo.retained_subscriptions` and lifts every payment row out of the cascade first (S0046).
+ *
  * <b>Authorisation is not checked here, and that is deliberate.</b> The API checks
  * `listings.delete` against a *super-admin* token on every call, which an admin, staff, owner or
  * customer token cannot satisfy — an admin token fails audience validation before the handler
@@ -112,7 +119,14 @@ export async function deleteListingAction(listingId: number, formData: FormData)
   const joiner = returnTo.includes("?") ? "&" : "?";
 
   const listing = await readPublicPaths(formData, listingId);
-  const result = await deleteListing(listingId);
+
+  /* The form says whether the person was shown the stronger warning and went ahead anyway. It is
+     the acknowledgement the API asks for on a listing that carries a subscription or a payment, and
+     it is only that: the API checks `listings.delete` against a super-admin token whatever this
+     field says, so a forged post gains nothing but the same refusal. A listing with no financial
+     history is deleted without it. */
+  const acknowledged = formData.get("acknowledgeFinancialHistory") === "true";
+  const result = await deleteListing(listingId, acknowledged);
 
   if (!result.ok) {
     /* 404 means somebody has already deleted it — two tabs, or a second click that got past the
