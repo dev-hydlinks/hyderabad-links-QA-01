@@ -43,6 +43,21 @@ public static class NotificationKinds
     /// </summary>
     public static readonly string[] AddedByS0039 =
         [OwnerRegistered, ListingSubmitted, AdminListingSubmitted];
+
+    /// <summary>
+    /// An owner asked us for one of the Services (S0044). The recipient is the shared staff inbox
+    /// from <c>Email:AdminAddress</c>, like <see cref="AdminListingSubmitted"/>, so this row has no
+    /// <c>user_id</c>: it is staff's copy of something an owner did.
+    /// </summary>
+    public const string ServiceRequested = "service_requested";
+
+    /// <summary>
+    /// Staff answered, or moved a request along. This one goes to the owner. S0044.
+    /// </summary>
+    public const string ServiceRequestUpdated = "service_request_updated";
+
+    /// <summary>The kinds <b>S0044</b> adds, written down beside the constants for the same reason.</summary>
+    public static readonly string[] AddedByS0044 = [ServiceRequested, ServiceRequestUpdated];
 }
 
 /// <summary>

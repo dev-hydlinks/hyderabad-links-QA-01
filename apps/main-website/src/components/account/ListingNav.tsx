@@ -17,19 +17,19 @@ import { LockIcon } from "@/components/account/VerifiedFeatures";
  * with a padlock beside the ones the plan does not include, and the screen itself explains what
  * upgrading would unlock. A feature you cannot see is a feature you cannot want.
  */
-export function ListingNav({ listingId, current, verified, editAction, editHref }: Props) {
-  /* What is left is what is not business information: two promotional screens and the plan. The
-     rows that used to be here -- edit, preview, photos, hours, about, links -- are sections of the
-     editor now, which is why there is one row for it rather than six. */
+export function ListingNav({ listingId, current, editAction, editHref }: Props) {
+  /* What is left is business information and the plan.
+     The rows that used to be here -- edit, preview, photos, hours, about, links -- are sections of
+     the editor now, which is why there is one row for it rather than six.
+
+     Promote and Ads are no longer here either, and that is the point of this list being short. They
+     are services we sell, not sections of a listing, and having them beside the phone number made
+     the dashboard look as though every listing had its own advertising account. They live under
+     Services in the sidebar now (S0044), where the other three -- a website, a video shoot, video
+     editing -- are offered as well. The two screens still exist and still explain what each one
+     will be; they are reached from Services rather than from here. */
   const items: { key: ListingScreen; href: string; label: string; locked?: boolean }[] = [
     { key: "edit", href: editHref ?? `/account/listings/${listingId}/edit`, label: "Listing details" },
-    {
-      key: "promote",
-      href: `/account/listings/${listingId}/promote`,
-      label: "Promote",
-      locked: !verified,
-    },
-    { key: "ads", href: `/account/listings/${listingId}/ads`, label: "Ads", locked: !verified },
     { key: "subscription", href: `/account/listings/${listingId}/subscription`, label: "Plan and payment" },
   ];
 
@@ -88,14 +88,16 @@ type Props = {
   /** Where "Listing details" points when it is a link. Defaults to this listing's own editor. */
   editHref?: string;
   /**
-   * Whether the listing's plan is in force right now. Nothing is hidden when it is not: the rows
-   * it does not include carry a padlock instead, and each screen explains what upgrading unlocks.
+   * Whether the listing's plan is in force right now.
+   *
+   * Not read today -- the two rows that did, Promote and Ads, moved to Services -- so it is not
+   * destructured below. It stays on the props rather than being deleted because every caller
+   * already works it out and the next locked row will want it; the padlock is still rendered for
+   * any row that sets `locked`.
    */
   verified: boolean;
 };
 
-export type ListingScreen =
-  | "edit"
-  | "promote"
-  | "ads"
-  | "subscription";
+/* "promote" and "ads" are gone from here with the rows themselves: both routes are redirects to
+   /account/services now, so no page passes either value. */
+export type ListingScreen = "edit" | "subscription";

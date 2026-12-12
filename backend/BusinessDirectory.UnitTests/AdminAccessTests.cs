@@ -41,6 +41,8 @@ public class AdminPermissionsTests
             "reports.handle", "users.view", "taxonomy.manage",
             "seo.manage", "blog.manage", "homepage.manage", "analytics.view",
             "data.export", "plans.manage", "admins.manage", "audit.view",
+            // S0044: answering owners who ask us for advertising, a website or a video.
+            "services.manage",
         ];
 
         Assert.Equal(

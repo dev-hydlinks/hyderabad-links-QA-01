@@ -527,6 +527,137 @@ public static class EmailTemplates
         return new EmailMessage(to, title, text.ToString(), html.ToString());
     }
 
+    // ------------------------------------------------------------------ service requests (S0044)
+    public sealed record ServiceRequest(
+        long RequestId,
+        string ServiceName,
+        string? BusinessName,
+        string? Note,
+        DateTimeOffset AskedAt);
+
+    /// <summary>
+    /// Staff's copy: somebody has asked us for one of the Services and is waiting for an answer.
+    /// </summary>
+    public static EmailMessage ServiceRequestedEmail(
+        string to, ServiceRequest request, string? staffBaseUrl)
+    {
+        var queue = Link(staffBaseUrl, "/admin/services");
+        var title = $"Service request: {request.ServiceName}";
+
+        var text = new StringBuilder();
+        text.AppendLine($"A business owner has asked about {request.ServiceName}.");
+        text.AppendLine();
+        text.AppendLine($"Request:  #{request.RequestId}");
+        text.AppendLine($"Service:  {request.ServiceName}");
+        text.AppendLine($"Business: {request.BusinessName ?? "(not about one listing)"}");
+        text.AppendLine($"Asked:    {FormatIst(request.AskedAt)}");
+        if (request.Note is { Length: > 0 })
+        {
+            text.AppendLine();
+            text.AppendLine("What they said:");
+            text.AppendLine(request.Note);
+        }
+        if (queue is not null)
+        {
+            text.AppendLine();
+            text.AppendLine($"Service requests: {queue}");
+        }
+        text.AppendLine();
+        text.AppendLine(EmailLayout.BrandName);
+
+        var html = new StringBuilder();
+        EmailLayout.Open(html, title);
+        html.Append(EmailLayout.OpenDetails());
+        html.Append(EmailLayout.Detail("Request", $"#{request.RequestId}"));
+        html.Append(EmailLayout.Detail("Service", request.ServiceName));
+        html.Append(EmailLayout.Detail("Business", request.BusinessName ?? "(not about one listing)"));
+        html.Append(EmailLayout.Detail("Asked", FormatIst(request.AskedAt)));
+        html.Append(EmailLayout.CloseDetails());
+        if (request.Note is { Length: > 0 })
+        {
+            html.Append(EmailLayout.Quote(request.Note));
+        }
+        html.Append(EmailLayout.Button(queue, "Open service requests"));
+        EmailLayout.Close(html);
+
+        return new EmailMessage(to, title, text.ToString(), html.ToString());
+    }
+
+    public sealed record ServiceDecision(
+        string ServiceName,
+        string? BusinessName,
+        /// <summary>new, in_review, accepted or declined.</summary>
+        string Status,
+        string? AdminNote);
+
+    /// <summary>
+    /// The owner's copy: we have answered, or moved their request along.
+    ///
+    /// The wording is deliberately plain about what each status means, because "accepted" on its own
+    /// invites the reading that the work has started. What happens next is whatever staff wrote in
+    /// the note, so the note is the body of the message rather than a footnote to it.
+    /// </summary>
+    public static EmailMessage ServiceRequestUpdatedEmail(
+        string to, ServiceDecision decision, string? siteBaseUrl)
+    {
+        var services = Link(siteBaseUrl, "/account/services");
+        var headline = decision.Status switch
+        {
+            "in_review" => $"We are looking at your {decision.ServiceName} request",
+            "accepted" => $"We can help with {decision.ServiceName}",
+            "declined" => $"About your {decision.ServiceName} request",
+            _ => $"Your {decision.ServiceName} request",
+        };
+        var opening = decision.Status switch
+        {
+            "in_review" => "Somebody is dealing with this now. We will come back to you.",
+            "accepted" => "We can do this. What happens next is below.",
+            "declined" => "We are not able to do this. The reason is below.",
+            _ => "Your request has been updated.",
+        };
+
+        var text = new StringBuilder();
+        text.AppendLine(headline + ".");
+        text.AppendLine();
+        text.AppendLine(opening);
+        if (decision.BusinessName is { Length: > 0 })
+        {
+            text.AppendLine();
+            text.AppendLine($"Business: {decision.BusinessName}");
+        }
+        if (decision.AdminNote is { Length: > 0 })
+        {
+            text.AppendLine();
+            text.AppendLine(decision.AdminNote);
+        }
+        if (services is not null)
+        {
+            text.AppendLine();
+            text.AppendLine($"Your requests: {services}");
+        }
+        text.AppendLine();
+        text.AppendLine(EmailLayout.BrandName);
+
+        var html = new StringBuilder();
+        EmailLayout.Open(html, headline);
+        html.Append(EmailLayout.Paragraph(opening));
+        if (decision.BusinessName is { Length: > 0 })
+        {
+            html.Append(EmailLayout.OpenDetails());
+            html.Append(EmailLayout.Detail("Business", decision.BusinessName));
+            html.Append(EmailLayout.Detail("Service", decision.ServiceName));
+            html.Append(EmailLayout.CloseDetails());
+        }
+        if (decision.AdminNote is { Length: > 0 })
+        {
+            html.Append(EmailLayout.Quote(decision.AdminNote));
+        }
+        html.Append(EmailLayout.Button(services, "See your requests"));
+        EmailLayout.Close(html);
+
+        return new EmailMessage(to, headline, text.ToString(), html.ToString());
+    }
+
     // ------------------------------------------------------------------ helpers
     /// <summary>
     /// Paise as rupees, the way a price is written here: 39900 becomes "₹399". Paise are shown only

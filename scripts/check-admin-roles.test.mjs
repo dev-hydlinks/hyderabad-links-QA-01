@@ -78,7 +78,11 @@ test("the migration grants and revokes nothing", () => {
 });
 
 test("the API declares that it needs the table", () => {
-  assert.match(contract, /MinimumSchemaVersion = 43/);
+  /* At least 43, not exactly: the floor rises as later migrations land, and pinning the number here
+     would make this test fail for every unrelated migration. What matters is that S0043 is on the
+     required side of it, which `SchemaContractTests` enforces from the other direction. */
+  const declared = Number(contract.match(/MinimumSchemaVersion = (\d+)/)?.[1]);
+  assert.ok(declared >= 43, `the minimum schema version is ${declared}; S0043 would be optional`);
 });
 
 // ---------------------------------------------------------------- revoking

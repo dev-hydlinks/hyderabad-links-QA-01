@@ -65,6 +65,16 @@ public static class AdminPermissions
     /// </summary>
     public const string HomepageManage = "homepage.manage";
 
+    /// <summary>
+    /// Answering owners who ask us for advertising, promotion, a website or a video (S0044).
+    ///
+    /// Admin work, like the moderation queue: a request is somebody waiting for a reply, and making
+    /// every reply wait on a super admin is how a queue stops being answered. It grants no authority
+    /// over the listing itself -- accepting a promotion request does not put anybody on the
+    /// homepage, which stays <see cref="ListingsFeature"/> and super-admin only.
+    /// </summary>
+    public const string ServicesManage = "services.manage";
+
     // ---- super-admin only (listed so the separation is visible in one place; not checked here)
     /* Writing listings lives here rather than on the admin surface. An admin reviews what owners
        submit and nothing more -- approve, reject, suspend, reinstate. Adding a business by hand,
@@ -106,7 +116,7 @@ public static class AdminPermissions
     public static readonly string[] AdminSurface =
     [
         ListingsView, ListingsReview, ListingsAlert,
-        ReportsHandle, TaxonomyManage, SeoManage, BlogManage, HomepageManage,
+        ReportsHandle, TaxonomyManage, SeoManage, BlogManage, HomepageManage, ServicesManage,
     ];
 
     /// <summary>Permissions reserved for the super-admin surface.</summary>

@@ -252,18 +252,21 @@ export default async function ListingSubscriptionPage({ params, searchParams }: 
                   usage: "Enabled",
                   href: `/account/listings/${id}/edit`,
                 },
+                /* Both point at Services now (S0044), where they are described once and can
+                   actually be asked about. `comingSoon` stays true: asking is open, the service
+                   itself is not a product with a price, and the row should not imply otherwise. */
                 {
                   title: "Promote",
-                  benefit: "Put this listing in front of people searching your category and area.",
+                  benefit: "Ask to be considered for the homepage and the shelves staff curate.",
                   usage: null,
-                  href: `/account/listings/${id}/promote`,
+                  href: "/account/services",
                   comingSoon: true,
                 },
                 {
                   title: "Ads",
-                  benefit: "Explore advertising for this listing across HYDERABAD LINKS.",
+                  benefit: "Ask about paid placements on search results and category pages.",
                   usage: null,
-                  href: `/account/listings/${id}/ads`,
+                  href: "/account/services",
                   comingSoon: true,
                 },
               ]}

@@ -47,7 +47,11 @@ FROM (VALUES
      fresh database. Descriptions are the migrations' own, word for word. */
   ('seo.manage',       'Edit page titles, descriptions and indexing'),
   ('blog.manage',      'Write and publish blog posts'),
-  ('homepage.manage',  'Choose the categories that lead the homepage and edit the scrolling strip')
+  ('homepage.manage',  'Choose the categories that lead the homepage and edit the scrolling strip'),
+  /* S0044. Answering owners who ask us for advertising, promotion, a website or a video. Added
+     here rather than in the migration for the reason above: a migration runs before dbo.roles
+     exists on a fresh database, so its grant would match nothing. */
+  ('services.manage',  'Handle service requests from business owners')
 ) AS v(code, description)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.permissions p WHERE p.code = v.code);
 GO
@@ -98,7 +102,7 @@ FROM dbo.roles r
 JOIN dbo.permissions p ON p.code IN (
     'listings.view', 'listings.review', 'listings.verify', 'listings.alert',
     'reports.handle', 'users.view', 'taxonomy.manage',
-    'seo.manage', 'blog.manage', 'homepage.manage'
+    'seo.manage', 'blog.manage', 'homepage.manage', 'services.manage'
 )
 WHERE r.slug = 'admin'
   AND NOT EXISTS (

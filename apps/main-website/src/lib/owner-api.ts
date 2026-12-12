@@ -680,6 +680,46 @@ export type ListingSubscription = {
 export const getListingSubscription = (id: number) =>
   authed<ListingSubscription>(`/api/v1/me/listings/${id}/subscription`);
 
+// ---- services (S0044) ---------------------------------------------------------------------------
+
+/** One thing we can be asked for. The words come from the API, not from the page. */
+export type OwnerService = {
+  key: string;
+  name: string;
+  summary: string;
+  detail: string;
+  needs: string;
+  /** "enquire" (ask us) or "planned" (described, not open yet). */
+  status: string;
+  verifiedOnly: boolean;
+  openToRequests: boolean;
+};
+
+export type ServiceRequest = {
+  id: number;
+  serviceKey: string;
+  serviceName: string;
+  listingId: number | null;
+  listingName: string | null;
+  /** new, in_review, accepted, declined or withdrawn. */
+  status: string;
+  note: string | null;
+  /** What staff wrote back. Null until somebody answers. */
+  adminNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type Services = { services: OwnerService[]; requests: ServiceRequest[] };
+
+export const getServices = () => authed<Services>("/api/v1/me/services");
+
+export const requestService = (input: { serviceKey: string; listingId: number | null; note: string }) =>
+  authed<{ id: number }>("/api/v1/me/services/requests", { method: "POST", body: json(input) });
+
+export const withdrawServiceRequest = (id: number) =>
+  authed<void>(`/api/v1/me/services/requests/${id}/withdraw`, { method: "POST" });
+
 /** One row per listing on the dashboard's plans screen. */
 export type SubscriptionSummary = {
   listingId: number;

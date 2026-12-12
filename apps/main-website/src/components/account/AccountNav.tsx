@@ -101,6 +101,24 @@ const navItems = (enquiriesLocked: boolean): NavItem[] => [
     ),
   },
   {
+    /* Services, not a per-listing row. Advertising and Promote used to be two rows in the
+       navigation of every single listing, which put them where somebody was editing a phone number
+       and made each listing look as though it had its own advertising account. They are services we
+       sell (S0044), so they are here with the three nobody could ask for at all: a website, a video
+       shoot and video editing. */
+    href: "/account/services",
+    label: "Services",
+    icon: (
+      /* A megaphone. Account Settings below already wears the cog, and two rows with the same
+         drawing is a sidebar nobody can scan. */
+      <svg {...iconProps}>
+        <path d="M3 10.5v3l11 4.5V6Z" />
+        <path d="M14 9.5a3 3 0 0 1 0 5" />
+        <path d="M6.5 14.2V18a1.6 1.6 0 0 0 3.2 0v-2.5" />
+      </svg>
+    ),
+  },
+  {
     href: "/account/profile",
     label: "Business Profile",
     icon: (

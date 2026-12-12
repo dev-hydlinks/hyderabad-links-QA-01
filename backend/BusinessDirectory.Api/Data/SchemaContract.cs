@@ -105,7 +105,13 @@ public static class SchemaContract
        fallback -- and `R003_roles_permissions.sql`, which runs on every migrate, now joins against
        it too. Against an S0042 database the Roles screen fails and the seed errors, so S0043 is
        applied before this build. */
-    public const int MinimumSchemaVersion = 43;
+    /* Raised to 44 by the Services section. `OwnerServiceEndpoints` and `AdminServiceEndpoints`
+       read and write `dbo.service_requests` in ordinary queries, and both notify through
+       `dbo.notifications` with the two kinds and the `service_request` subject that S0044 adds to
+       its two CHECKs -- so against an S0043 database the owner's Services screen fails, and a
+       request would not even be written, because the refused notification row shares its
+       transaction. Applied before this build, not after. */
+    public const int MinimumSchemaVersion = 44;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately
@@ -134,6 +140,8 @@ public static class SchemaContract
            `IF OBJECT_ID(...) IS NOT NULL`. Both entries are gone rather than kept, because
            `SchemaContractTests` refuses a version at or below the minimum: it is a statement about
            what may be absent, and neither may be absent now.
+
+           S0044 is deliberately not listed either, for the reason recorded above the constant.
 
            S0043 is deliberately not listed either: a reference seed that re-runs on every migrate
            reads its table, so there is no deployment in which it may be absent.

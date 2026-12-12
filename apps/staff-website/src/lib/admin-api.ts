@@ -803,6 +803,48 @@ export type ScrollingText = {
   updatedAt: string;
 };
 
+// ---- service requests (S0044) -------------------------------------------------------------------
+
+/** One thing an owner asked us for. */
+export type ServiceRequest = {
+  id: number;
+  serviceKey: string;
+  serviceName: string;
+  listingId: number | null;
+  listingName: string | null;
+  userId: number;
+  ownerName: string | null;
+  ownerPhone: string | null;
+  /** new, in_review, accepted, declined or withdrawn. */
+  status: string;
+  /** What the owner told us. */
+  note: string | null;
+  /** What we wrote back. The owner is shown this. */
+  adminNote: string | null;
+  handledBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export const getServiceRequests = (status?: string) =>
+  authed<ServiceRequest[]>(
+    `/api/v1/admin/service-requests${status && status !== "all" ? `?status=${encodeURIComponent(status)}` : ""}`,
+  );
+
+/**
+ * Answers a request.
+ *
+ * `withdrawn` is deliberately not sendable: changing your mind is the owner's to do, and staff
+ * recording it for them would put words in somebody's mouth. The API refuses it too.
+ */
+export const decideServiceRequest = (
+  id: number,
+  input: { status: "in_review" | "accepted" | "declined"; adminNote: string },
+) =>
+  authed<void>(`/api/v1/admin/service-requests/${id}`, { method: "PUT", body: json(input) });
+
+export const PERMISSION_SERVICES = "services.manage";
+
 export const getPopularCategories = () =>
   authed<PopularCategory[]>("/api/v1/admin/popular-categories");
 

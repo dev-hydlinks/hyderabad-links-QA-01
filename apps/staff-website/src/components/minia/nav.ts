@@ -57,6 +57,7 @@ export const PERM = {
   plansManage: "plans.manage",
   adminsManage: "admins.manage",
   auditView: "audit.view",
+  servicesManage: "services.manage",
 } as const;
 
 /**
@@ -123,6 +124,15 @@ export const ADMIN_NAV: MiniaNavItem[] = [
          is a super-admin job and the super-admin menu is where it is offered. */
     ],
   },
+  /* Owners asking us for advertising, a website or a video (S0044). A row of its own rather than a
+     child of Reviews & Reports: those two are judgements about content, this is a reply somebody is
+     waiting for. */
+  {
+    label: "Service Requests",
+    href: "/admin/services",
+    icon: "fas fa-bullhorn",
+    permission: PERM.servicesManage,
+  },
   { label: "SEO Management", href: "/admin/seo", icon: "fas fa-chart-line", permission: PERM.seoManage },
   { label: "Search Management", href: "/admin/search", icon: "fas fa-search", permission: PERM.taxonomyManage },
   {
@@ -183,6 +193,12 @@ export const SUPER_ADMIN_NAV: MiniaNavItem[] = [
       { label: "Listings by Category", href: "/super-admin/listings/by-category", permission: PERM.listingsEdit },
       { label: "Listings by Subcategory", href: "/super-admin/listings/by-subcategory", permission: PERM.listingsEdit },
     ],
+  },
+  {
+    label: "Service Requests",
+    href: "/admin/services",
+    icon: "fas fa-bullhorn",
+    permission: PERM.servicesManage,
   },
   { label: "SEO Management", href: "/admin/seo", icon: "fas fa-chart-line", permission: PERM.seoManage },
   { label: "Search Management", href: "/admin/search", icon: "fas fa-search", permission: PERM.taxonomyManage },

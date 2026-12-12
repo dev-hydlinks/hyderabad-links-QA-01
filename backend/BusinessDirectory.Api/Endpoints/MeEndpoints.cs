@@ -39,6 +39,8 @@ public static class MeEndpoints
         group.MapOwnerSubscriptionOverview();   // every listing's plan in one request
         /* "My area is not listed": a request staff can work, rather than an email nobody sent. */
         group.MapOwnerSuggestionEndpoints();
+        // The Services section: what an owner can ask us for, and what they have asked (S0044).
+        group.MapOwnerServiceEndpoints();
         return group;
     }
 

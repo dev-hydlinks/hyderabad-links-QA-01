@@ -94,18 +94,36 @@ test("the controls an owner actually presses post rather than link", () => {
   assert.equal(posts.length, 2, "Expected the name and the Edit button to post the action.");
   assert.match(listings, /listing\.status === "active" && !listing\.pendingChanges/);
 
-  // And the per-listing nav row, which sits on the plan, promote and ads screens.
+  /* And the per-listing nav row. It sits on the plan screen alone now: Promote and Ads were two
+     rows in every listing's navigation until S0044 moved them into the Services section, and both
+     routes are redirects there. */
   assert.match(nav, /item\.key === "edit" && editAction \?/);
   assert.match(nav, /editAction\?: \(\) => Promise<void>;/);
 });
 
 test("the nav row points at the copy when there is one", () => {
-  for (const screen of ["ads", "promote", "subscription"]) {
+  // The plan screen is the only one left carrying the nav; see the note above.
+  for (const screen of ["subscription"]) {
     const page = read("apps", "main-website", "src", "app", "account", "listings", "[id]", screen, "page.tsx");
     assert.match(page, /editAction=\{/, `${screen} must pass the action`);
     assert.match(page, /listing\.pendingChanges \? `\/account\/listings\/\$\{listing\.pendingChanges\.listingId\}\/edit`/,
       `${screen} must send an owner to their copy when one exists`);
   }
+});
+
+test("promote and ads are one place now, not two screens per listing", () => {
+  /* Both were screens of their own in every listing's navigation, which put a service we sell where
+     somebody was editing their phone number. They are panels in the Services section (S0044), and
+     the old addresses redirect so a bookmark still works. */
+  for (const screen of ["ads", "promote"]) {
+    const page = read("apps", "main-website", "src", "app", "account", "listings", "[id]", screen, "page.tsx");
+    assert.match(page, /redirect\("\/account\/services"\)/, `${screen} must send an owner to Services`);
+    assert.ok(!/ListingNav/.test(page), `${screen} is a redirect and should render nothing`);
+  }
+  assert.ok(
+    !/key: "ads"|key: "promote"/.test(nav),
+    "neither may be a row in the per-listing navigation any more",
+  );
 });
 
 test("discarding does not land on the address that takes a copy", () => {
