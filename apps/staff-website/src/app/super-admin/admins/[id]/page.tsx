@@ -57,13 +57,13 @@ export default async function AdminAccountPage({ params }: { params: Promise<{ i
       {/* Who this is, and the four facts worth seeing before anything else. */}
       <div className="card mb-3">
         <div className="card-body">
-          <div className="d-flex align-items-center mb-4">
+          <div className="d-flex align-items-center flex-wrap gap-2 mb-4">
             <div className="avatar-md me-3">
               <span className="avatar-title bg-primary-subtle text-primary rounded-circle font-size-24">
                 <i className="bx bx-user" />
               </span>
             </div>
-            <div className="flex-grow-1">
+            <div className="flex-grow-1" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
               <h5 className="mb-1">
                 {account.displayName}
                 {isMe ? <span className="text-muted font-size-13 fw-normal ms-2">(you)</span> : null}
@@ -155,7 +155,7 @@ export default async function AdminAccountPage({ params }: { params: Promise<{ i
             <RevokeSessionsButton account={account} activeSessions={detail.data.activeSessions} />
             {detail.data.recentSessions.length > 0 ? (
               <div className="table-responsive mt-3">
-                <table className="table table-sm align-middle mb-0 font-size-13">
+                <table className="table table-sm align-middle mb-0 font-size-13 hl-stacked">
                   <thead className="table-light">
                     <tr>
                       <th scope="col">Started</th>
@@ -166,9 +166,9 @@ export default async function AdminAccountPage({ params }: { params: Promise<{ i
                   <tbody>
                     {detail.data.recentSessions.map((session, index) => (
                       <tr key={`${session.createdAt}-${index}`}>
-                        <td>{formatWhen(session.createdAt)}</td>
-                        <td className="text-muted">{session.ip ?? "no address"}</td>
-                        <td>
+                        <td data-label="Started">{formatWhen(session.createdAt)}</td>
+                        <td data-label="Address" className="text-muted">{session.ip ?? "no address"}</td>
+                        <td data-label="State">
                           <span
                             className={`badge ${session.revoked ? "bg-secondary-subtle text-secondary" : "bg-success-subtle text-success"}`}
                           >

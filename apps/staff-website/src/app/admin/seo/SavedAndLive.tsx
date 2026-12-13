@@ -56,7 +56,7 @@ export function SavedAndLive({
           </p>
         ) : (
           <div className="table-responsive">
-            <table className="table table-sm align-middle mb-0">
+            <table className="table table-sm align-middle mb-0 hl-stacked">
               <thead>
                 <tr>
                   <th scope="col">Name</th>
@@ -74,10 +74,10 @@ export function SavedAndLive({
               <tbody>
                 {items.map((meta) => (
                   <tr key={meta.id}>
-                    <td className="fw-semibold">{meta.name}</td>
-                    <td className="text-muted font-size-13">{targetFor(meta)}</td>
-                    <td className="font-size-13">{meta.metaTitle ?? <span className="text-muted">—</span>}</td>
-                    <td className="font-size-13" style={{ maxWidth: "22rem" }}>
+                    <td data-label="Name" className="fw-semibold">{meta.name}</td>
+                    <td data-label="Page" className="text-muted font-size-13">{targetFor(meta)}</td>
+                    <td data-label="Title" className="font-size-13">{meta.metaTitle ?? <span className="text-muted">—</span>}</td>
+                    <td data-label="Description" className="font-size-13" style={{ maxWidth: "22rem" }}>
                       {meta.metaDescription === null ? (
                         <span className="text-muted">—</span>
                       ) : meta.metaDescription.length <= 70 ? (
@@ -91,8 +91,8 @@ export function SavedAndLive({
                         </details>
                       )}
                     </td>
-                    <td className="text-muted font-size-13">{meta.priority}</td>
-                    <td>
+                    <td data-label="Priority" className="text-muted font-size-13">{meta.priority}</td>
+                    <td data-label="Status">
                       {effectiveIds.has(meta.id) ? (
                         <span className="badge bg-success">Showing</span>
                       ) : meta.isActive ? (
@@ -104,8 +104,8 @@ export function SavedAndLive({
                         <span className="badge bg-warning-subtle text-warning ms-1">noindex</span>
                       ) : null}
                     </td>
-                    <td className="text-muted font-size-12">{formatWhen(meta.updatedAt)}</td>
-                    <td className="text-end">
+                    <td data-label="Updated" className="text-muted font-size-12">{formatWhen(meta.updatedAt)}</td>
+                    <td data-label="Actions" className="text-end">
                       <div className="d-flex gap-2 justify-content-end">
                         <form
                           action={setActiveMetaAction.bind(

@@ -197,7 +197,7 @@ export default async function AccountPage({ params, searchParams }: Props) {
                 <p className="text-muted font-size-13 mb-0">None.</p>
               ) : (
                 <div className="table-responsive">
-                  <table className="table table-hover align-middle mb-0">
+                  <table className="table table-hover align-middle mb-0 hl-stacked">
                     <thead className="table-light">
                       <tr>
                         <th scope="col">Listing</th>
@@ -212,7 +212,7 @@ export default async function AccountPage({ params, searchParams }: Props) {
                         const tone = describeStatus(listing.status);
                         return (
                           <tr key={listing.id}>
-                            <td className="py-3">
+                            <td data-label="Listing" className="py-3">
                               <Link
                                 href={`/super-admin/listings/${listing.id}`}
                                 className="fw-semibold text-body"
@@ -220,8 +220,8 @@ export default async function AccountPage({ params, searchParams }: Props) {
                                 {listing.name}
                               </Link>
                             </td>
-                            <td className="py-3 text-muted">{listing.localityName}</td>
-                            <td className="py-3 text-center">
+                            <td data-label="Area" className="py-3 text-muted">{listing.localityName}</td>
+                            <td data-label="Status" className="py-3 text-center">
                               <span className={`badge ${TONES[tone.tone] ?? TONES.grey}`}>
                                 {tone.label}
                               </span>

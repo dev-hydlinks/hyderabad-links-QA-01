@@ -121,7 +121,7 @@ export default async function SubcategoryDrillPage({ params, searchParams }: Pro
               ) : (
                 <>
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Listing</th>
@@ -137,7 +137,7 @@ export default async function SubcategoryDrillPage({ params, searchParams }: Pro
                           const tone = describeStatus(listing.status);
                           return (
                             <tr key={listing.id}>
-                              <td className="py-3">
+                              <td data-label="Listing" className="py-3">
                                 <div className="d-flex align-items-center gap-2">
                                   <Link
                                     href={`/super-admin/listings/${listing.id}`}
@@ -150,11 +150,11 @@ export default async function SubcategoryDrillPage({ params, searchParams }: Pro
                                   ) : null}
                                 </div>
                               </td>
-                              <td className="py-3 text-muted">{listing.localityName}</td>
-                              <td className="py-3 text-muted font-size-13 text-nowrap">
+                              <td data-label="Area" className="py-3 text-muted">{listing.localityName}</td>
+                              <td data-label="Added" className="py-3 text-muted font-size-13 text-nowrap">
                                 {formatWhen(listing.createdAt)}
                               </td>
-                              <td className="py-3 text-center">
+                              <td data-label="Status" className="py-3 text-center">
                                 <span className={`badge ${TONES[tone.tone] ?? TONES.grey}`}>
                                   {tone.label}
                                 </span>

@@ -143,7 +143,7 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
                   </p>
 
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Listing</th>
@@ -156,7 +156,7 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
                       <tbody>
                         {result.data.items.map((row) => (
                           <tr key={row.listingId}>
-                            <td className="py-3">
+                            <td data-label="Listing" className="py-3">
                               <Link
                                 href={`/super-admin/listings/${row.listingId}`}
                                 className="fw-semibold text-body"
@@ -168,7 +168,7 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
                                 {row.ownerPhone ? <> &middot; {row.ownerPhone}</> : null}
                               </span>
                             </td>
-                            <td className="py-3">
+                            <td data-label="Plan now" className="py-3">
                               <span
                                 className={`badge ${
                                   row.verified ? "bg-success-subtle text-success" : "bg-secondary-subtle text-secondary"
@@ -191,7 +191,7 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
                                 </span>
                               ) : null}
                             </td>
-                            <td className="py-3 text-nowrap">
+                            <td data-label="Runs out" className="py-3 text-nowrap">
                               {row.paidUntil ? (
                                 <>
                                   <span className="font-size-13">{formatWhen(row.paidUntil)}</span>
@@ -215,7 +215,7 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
                                 <span className="text-muted font-size-13">&mdash;</span>
                               )}
                             </td>
-                            <td className="py-3">
+                            <td data-label="Last payment" className="py-3">
                               {row.lastPaymentAt ? (
                                 <>
                                   <span className="font-size-13">
@@ -244,7 +244,7 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
                               )}
                             </td>
                             {mayManage ? (
-                              <td className="py-3">
+                              <td data-label="Change it" className="py-3">
                                 <SubscriptionActions row={row} plans={plans} />
                               </td>
                             ) : null}
@@ -282,7 +282,7 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
                 </p>
 
                 <div className="table-responsive">
-                  <table className="table table-sm align-middle mb-0">
+                  <table className="table table-sm align-middle mb-0 hl-stacked">
                     <thead className="table-light">
                       <tr>
                         <th scope="col">Plan</th>
@@ -301,7 +301,7 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
                     <tbody>
                       {plans.map((plan) => (
                         <tr key={plan.slug}>
-                          <td className="py-2">
+                          <td data-label="Plan" className="py-2">
                             <span className="fw-semibold">{plan.name}</span>
                             <span className="d-block text-muted font-size-12">
                               {plan.slug}
@@ -312,20 +312,20 @@ export default async function SubscriptionsPage({ searchParams }: Props) {
                               ) : null}
                             </span>
                           </td>
-                          <td className="py-2">{plan.pricePaise === 0 ? "Free" : rupees(plan.pricePaise)}</td>
-                          <td className="py-2">{plan.photoLimit}</td>
-                          <td className="py-2">{plan.videoLimit}</td>
-                          <td className="py-2">{plan.logoLimit}</td>
-                          <td className="py-2">{plan.faqLimit}</td>
-                          <td className="py-2">{plan.contentSectionLimit}</td>
-                          <td className="py-2">
+                          <td data-label="Price" className="py-2">{plan.pricePaise === 0 ? "Free" : rupees(plan.pricePaise)}</td>
+                          <td data-label="Photos" className="py-2">{plan.photoLimit}</td>
+                          <td data-label="Videos" className="py-2">{plan.videoLimit}</td>
+                          <td data-label="Logo" className="py-2">{plan.logoLimit}</td>
+                          <td data-label="Q&A" className="py-2">{plan.faqLimit}</td>
+                          <td data-label="Sections" className="py-2">{plan.contentSectionLimit}</td>
+                          <td data-label="Badge" className="py-2">
                             {plan.grantsVerifiedBadge ? (
                               <span className="badge bg-success-subtle text-success">Verified</span>
                             ) : (
                               <span className="text-muted">&mdash;</span>
                             )}
                           </td>
-                          <td className="py-2 text-end">{plan.listingsOnPlan}</td>
+                          <td data-label="Listings" className="py-2 text-end">{plan.listingsOnPlan}</td>
                         </tr>
                       ))}
                     </tbody>

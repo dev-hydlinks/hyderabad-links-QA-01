@@ -133,7 +133,7 @@ export async function ScrollingTextScreen({ surface, searchParams }: Props) {
                   </EmptyState>
                 ) : (
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Line</th>
@@ -148,7 +148,7 @@ export async function ScrollingTextScreen({ surface, searchParams }: Props) {
                       <tbody>
                         {lines.map((line) => (
                           <tr key={line.id}>
-                            <td className="py-3">
+                            <td data-label="Line" className="py-3">
                               <span className={line.isActive ? "fw-semibold" : "fw-semibold text-muted"}>
                                 {line.message}
                               </span>
@@ -159,9 +159,9 @@ export async function ScrollingTextScreen({ surface, searchParams }: Props) {
                                 {line.url ?? "No link"}
                               </span>
                             </td>
-                            <td className="py-3 text-muted">{line.sortOrder}</td>
+                            <td data-label="Position" className="py-3 text-muted">{line.sortOrder}</td>
                             {mayEdit ? (
-                              <td className="py-3 text-end">
+                              <td data-label="Action" className="py-3 text-end">
                                 <div className="d-flex justify-content-end gap-2">
                                   {/* A disclosure rather than a second screen: a strip of
                                       announcements is mostly typos and dates, and sending somebody
@@ -172,7 +172,7 @@ export async function ScrollingTextScreen({ surface, searchParams }: Props) {
                                     <form
                                       action={editLineAction.bind(null, surface, line.id)}
                                       className="card card-body mt-2 mb-0 shadow-sm"
-                                      style={{ minWidth: "18rem" }}
+                                      style={{ minWidth: "min(18rem, 100%)" }}
                                     >
                                       <div className="mb-2">
                                         <label className="form-label font-size-12" htmlFor={`message-${line.id}`}>

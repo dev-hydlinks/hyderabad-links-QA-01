@@ -89,7 +89,7 @@ export default async function ListingsByCategoryPage() {
               </p>
 
               <div className="table-responsive">
-                <table className="table table-hover align-middle mb-0">
+                <table className="table table-hover align-middle mb-0 hl-stacked">
                   <thead className="table-light">
                     <tr>
                       <th scope="col">Category</th>
@@ -107,7 +107,7 @@ export default async function ListingsByCategoryPage() {
                   <tbody>
                     {rolled.map((row) => (
                       <tr key={row.slug} className={row.activeCount === 0 ? "table-warning" : undefined}>
-                        <td className="py-3">
+                        <td data-label="Category" className="py-3">
                           <Link
                             href={`/super-admin/listings/by-category/${row.slug}`}
                             className="fw-semibold text-body"
@@ -118,11 +118,11 @@ export default async function ListingsByCategoryPage() {
                             <span className="badge bg-warning-subtle text-warning ms-2">Retired</span>
                           ) : null}
                         </td>
-                        <td className="py-3 text-end">{row.activeCount}</td>
+                        <td data-label="Live" className="py-3 text-end">{row.activeCount}</td>
                         {/* The gap between the two columns is the useful part: a category with 40
                             filed and 3 live has 37 sitting in review or suspended. */}
-                        <td className="py-3 text-end text-muted">{row.totalCount}</td>
-                        <td className="py-3 text-end text-muted">{row.subcategories}</td>
+                        <td data-label="All statuses" className="py-3 text-end text-muted">{row.totalCount}</td>
+                        <td data-label="Subcategories" className="py-3 text-end text-muted">{row.subcategories}</td>
                       </tr>
                     ))}
                   </tbody>

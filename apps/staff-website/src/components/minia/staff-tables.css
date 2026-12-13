@@ -1,0 +1,189 @@
+/*
+ * Staff data tables on a narrow screen.
+ *
+ * The theme's answer to a wide table is `.table-responsive`, which scrolls it sideways inside its
+ * card. That is fine for a column or two of overspill and useless for these: the moderation queue
+ * is seven columns and 925px wide, and the admin accounts table is 2812px. On a 360px phone the
+ * first of those showed the listing name and half of the category, with the status, the contact
+ * and the Review button off the right edge -- and a scroller gives no hint that they are there. A
+ * reviewer could not approve a listing from a phone at all.
+ *
+ * So below the theme's `lg` breakpoint -- the same 992px at which the sidebar becomes a drawer --
+ * each row becomes its own card and each cell becomes a labelled line. The label is the column
+ * heading, carried on the cell as `data-label`, because CSS cannot reach a `<thead>` from a `<td>`.
+ * Repeating the heading on every cell is the cost of that; it is plain, and it sits in the markup
+ * next to the value it names, which is where somebody editing a column will look.
+ *
+ * The table stays a real table. Only `display` changes, so `colSpan`, the server's markup and the
+ * desktop layout are all untouched, and nothing here runs above 992px.
+ *
+ * On specificity: the theme sets padding and a border on every cell through
+ * `.table > :not(caption) > * > *`, and Bootstrap's `.text-nowrap`, `.text-end` and `.w-auto` are
+ * all `!important`. Selectors here are written long enough to win -- `.hl-stacked > tbody > tr >
+ * td` rather than `.hl-stacked td` -- and carry `!important` only where they are overriding a
+ * utility that has it. A shorter selector silently loses, which is how the first version of this
+ * file left dates and phone numbers running off the edge of the card.
+ */
+
+@media (max-width: 991.98px) {
+  .hl-stacked thead {
+    display: none;
+  }
+
+  .hl-stacked,
+  .hl-stacked > tbody,
+  .hl-stacked > tbody > tr,
+  .hl-stacked > tbody > tr > td,
+  .hl-stacked > tbody > tr > th {
+    display: block;
+    width: 100%;
+  }
+
+  .hl-stacked > tbody > tr {
+    border: 1px solid var(--bs-border-color, #eff0f2);
+    border-radius: 0.5rem;
+    padding: 0.25rem 0.875rem;
+    margin-bottom: 0.75rem;
+    background-color: var(--bs-card-bg, #fff);
+  }
+
+  .hl-stacked > tbody > tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .hl-stacked > tbody > tr > td {
+    display: grid;
+    /* `minmax(0, 1fr)` rather than `1fr`: a grid track's minimum is its content by default, so a
+       long listing name or an unbroken web address makes the value column wider than the card and
+       pushes the row off the screen. Zero as the minimum lets the track shrink and the text wrap. */
+    grid-template-columns: minmax(5rem, 7rem) minmax(0, 1fr);
+    align-items: baseline;
+    /* Grid items stretch by default, which turns a status badge into a full-width grey bar and a
+       button into a banner. Each value keeps its own width and sits against the left edge. */
+    justify-items: start;
+    gap: 0.25rem 0.875rem;
+    /* `!important` because a column width set for the desktop table is an inline style, and the
+       media list's 92px preview column cannot hold a thumbnail and its label side by side. */
+    width: 100% !important;
+    /* No horizontal padding: the row supplies it once, and the theme's 0.75rem on each cell would
+       otherwise come off the width available to the value. */
+    padding: 0.5rem 0;
+    border: 0;
+    border-bottom: 1px solid var(--bs-border-color, #eff0f2);
+    box-shadow: none;
+    /* Beats `.text-end` and `.text-center`, which are `!important` too: a column aligned right in
+       a grid of rows reads as unlabelled text once it is a line in a card. */
+    text-align: left !important;
+    /* Beats `.text-nowrap`. A date held on one line is what pushed "01 Nov 2026, 03:00 pm" past
+       the edge; in a card it has room to wrap. */
+    white-space: normal !important;
+    /* Web addresses and slugs have nowhere to break on their own. */
+    overflow-wrap: anywhere;
+  }
+
+  .hl-stacked > tbody > tr > td:last-child {
+    border-bottom: 0;
+  }
+
+  .hl-stacked > tbody > tr > td::before {
+    content: attr(data-label);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--bs-secondary-color, #74788d);
+  }
+
+  /* A cell with no heading to show -- an empty-state row, or one that spans the table -- is a
+     single full-width line rather than a labelled pair. */
+  .hl-stacked > tbody > tr > td:not([data-label]) {
+    display: block;
+  }
+
+  .hl-stacked > tbody > tr > td:not([data-label])::before {
+    content: none;
+  }
+
+  /* Two of these tables -- the change comparison and the opening hours -- name each row with a
+     `<th scope="row">` instead of a first column. Stacked, that is the card's heading: it takes
+     the whole width and sits above the labelled lines. */
+  .hl-stacked > tbody > tr > th[scope="row"] {
+    padding: 0.5rem 0;
+    border: 0;
+    border-bottom: 1px solid var(--bs-border-color, #eff0f2);
+    box-shadow: none;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  /* Anything inside the cell that was told not to wrap was told that for a table column. */
+  .hl-stacked > tbody > tr > td .text-nowrap {
+    white-space: normal !important;
+  }
+
+  /* A row of controls was laid out for a tight column pinned to the right edge. In a card it has
+     the full width and reads from the left, and it wraps rather than running off the side. */
+  .hl-stacked > tbody > tr > td .d-flex {
+    flex-wrap: wrap;
+    justify-content: flex-start !important;
+  }
+
+  /* A flex item will not shrink below its own content unless it is told it may -- the same
+     `min-width: auto` default that makes grid tracks blow out. */
+  .hl-stacked > tbody > tr > td .d-flex > * {
+    min-width: 0;
+  }
+
+  .hl-stacked > tbody > tr > td .btn {
+    white-space: normal;
+  }
+
+  /* The listing name is the card's main target and it is a plain text link, so its box is one line
+     of text: 21px, under the 24px WCAG 2.5.8 asks for. The padding is on the link rather than the
+     cell so that the extra height is clickable and not just space around it. */
+  .hl-stacked > tbody > tr > td a:not(.btn) {
+    display: inline-block;
+    padding-block: 0.1875rem;
+  }
+
+  /* `w-auto` on a select means "as wide as the longest option", and on the Featured shelf the
+     options are listing names, so the control ends up wider than the phone. */
+  .hl-stacked > tbody > tr > td .form-select,
+  .hl-stacked > tbody > tr > td .form-control {
+    max-width: 100%;
+  }
+
+  .hl-stacked > tbody > tr > td .form-select.w-auto {
+    width: 100% !important;
+  }
+
+  /* The inline edit forms open inside a `<details>` sized to its contents. Stacked, that content
+     is a whole card of fields, so the disclosure takes the width of the row. */
+  .hl-stacked > tbody > tr > td details.d-inline-block {
+    display: block !important;
+    /* It is a flex item in the row of controls, and `min-width: 0` above lets a flex item shrink
+       to nothing. Claiming a whole line of its own is what stops the form inside being squeezed
+       into an 18px-wide column of unusable inputs. */
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .hl-stacked > tbody > tr > td details > form,
+  .hl-stacked > tbody > tr > td details > .card {
+    width: 100%;
+  }
+}
+
+/*
+ * On a phone the label column is not worth its width. 360px less the sidebar-free page padding and
+ * the card's own leaves about 280px, and a 7rem label takes 112px of it -- so an address or a date
+ * wraps to four lines beside a one-word heading. Below Bootstrap's `sm` the label goes on its own
+ * line above the value, and the value gets the whole card.
+ */
+@media (max-width: 575.98px) {
+  .hl-stacked > tbody > tr > td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.125rem;
+  }
+}

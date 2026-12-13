@@ -98,7 +98,7 @@ export default async function AccountsPage({ searchParams }: Props) {
                   </p>
 
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Account</th>
@@ -115,7 +115,7 @@ export default async function AccountsPage({ searchParams }: Props) {
                       <tbody>
                         {result.data.items.map((account) => (
                           <tr key={account.id}>
-                            <td className="py-3">
+                            <td data-label="Account" className="py-3">
                               <Link
                                 href={`/super-admin/accounts/${account.id}`}
                                 className="fw-semibold text-body"
@@ -129,7 +129,7 @@ export default async function AccountsPage({ searchParams }: Props) {
                                 <span className="d-block text-muted font-size-12">{account.email}</span>
                               ) : null}
                             </td>
-                            <td className="py-3 text-muted text-nowrap">
+                            <td data-label="Phone" className="py-3 text-muted text-nowrap">
                               {account.phoneE164}
                               {!account.phoneVerified ? (
                                 <span className="badge bg-warning-subtle text-warning ms-2">
@@ -137,11 +137,11 @@ export default async function AccountsPage({ searchParams }: Props) {
                                 </span>
                               ) : null}
                             </td>
-                            <td className="py-3 text-end">{account.listingCount}</td>
-                            <td className="py-3 text-muted font-size-13 text-nowrap">
+                            <td data-label="Listings" className="py-3 text-end">{account.listingCount}</td>
+                            <td data-label="Joined" className="py-3 text-muted font-size-13 text-nowrap">
                               {formatWhen(account.createdAt)}
                             </td>
-                            <td className="py-3 text-center">
+                            <td data-label="Status" className="py-3 text-center">
                               <span
                                 className={`badge ${
                                   account.status === "active"

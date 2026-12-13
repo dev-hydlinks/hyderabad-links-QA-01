@@ -213,7 +213,7 @@ export async function ModerationQueueScreen({ surface, searchParams }: Props) {
                   </p>
 
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Listing</th>
@@ -234,7 +234,7 @@ export async function ModerationQueueScreen({ surface, searchParams }: Props) {
                       <tbody>
                         {result.data.items.map((listing) => (
                           <tr key={listing.id}>
-                            <td className="py-3">
+                            <td data-label="Listing" className="py-3">
                               <div className="d-flex align-items-center gap-2">
                                 <Link
                                   href={`${here}/${listing.id}`}
@@ -250,28 +250,28 @@ export async function ModerationQueueScreen({ surface, searchParams }: Props) {
                                 ) : null}
                               </div>
                             </td>
-                            <td className="py-3 text-muted">
+                            <td data-label="Category" className="py-3 text-muted">
                               {listing.categoryName ?? "No category"}
                               <span className="d-block font-size-12">{listing.localityName}</span>
                             </td>
                             {/* Phone and address on their own lines: run together they read as one
                                 string, and the address is the longer of the two. */}
-                            <td className="py-3 text-muted">
+                            <td data-label="Contact" className="py-3 text-muted">
                               <span className="d-block text-nowrap">{listing.phonePrimary}</span>
                               {listing.addressLine ? (
                                 <span className="d-block font-size-12">{listing.addressLine}</span>
                               ) : null}
                             </td>
-                            <td className="py-3 text-center">
+                            <td data-label="Status" className="py-3 text-center">
                               <StatusBadge status={listing.status} />
                             </td>
-                            <td className="py-3 text-muted font-size-13 text-nowrap">
+                            <td data-label="Submitted" className="py-3 text-muted font-size-13 text-nowrap">
                               {formatWhen(listing.createdAt)}
                             </td>
-                            <td className="py-3 text-muted font-size-13 text-nowrap">
+                            <td data-label="Last change" className="py-3 text-muted font-size-13 text-nowrap">
                               {formatWhen(listing.updatedAt)}
                             </td>
-                            <td className="py-3 text-end">
+                            <td data-label="Action" className="py-3 text-end">
                               <Link
                                 href={`${here}/${listing.id}`}
                                 className="btn btn-sm btn-primary"

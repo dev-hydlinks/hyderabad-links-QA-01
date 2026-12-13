@@ -97,7 +97,7 @@ export default async function FeaturedPage({ searchParams }: Props) {
                     </EmptyState>
                   ) : (
                     <div className="table-responsive">
-                      <table className="table table-hover align-middle mb-0">
+                      <table className="table table-hover align-middle mb-0 hl-stacked">
                         <thead className="table-light">
                           <tr>
                             <th scope="col" style={{ width: "3rem" }}>
@@ -113,8 +113,8 @@ export default async function FeaturedPage({ searchParams }: Props) {
                         <tbody>
                           {result.data.items.map((row, index) => (
                             <tr key={row.id}>
-                              <td className="py-3 text-muted">{index + 1}</td>
-                              <td className="py-3">
+                              <td data-label="#" className="py-3 text-muted">{index + 1}</td>
+                              <td data-label="Listing" className="py-3">
                                 <Link
                                   href={`/super-admin/listings/${row.id}`}
                                   className="fw-semibold text-body"
@@ -130,13 +130,13 @@ export default async function FeaturedPage({ searchParams }: Props) {
                                   </span>
                                 ) : null}
                               </td>
-                              <td className="py-3 text-muted font-size-13">
+                              <td data-label="Chosen" className="py-3 text-muted font-size-13">
                                 {formatWhen(row.featuredAt)}
                                 {row.featuredBy ? (
                                   <span className="d-block font-size-12">by {row.featuredBy}</span>
                                 ) : null}
                               </td>
-                              <td className="py-3 text-end">
+                              <td data-label="Action" className="py-3 text-end">
                                 <div className="d-flex justify-content-end align-items-center gap-2">
                                   {row.url ? (
                                     <a

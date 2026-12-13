@@ -255,7 +255,7 @@ function FilesPanel({
 
         {items.length === 0 ? null : (
           <div className="table-responsive">
-            <table className="table align-middle mb-0">
+            <table className="table align-middle mb-0 hl-stacked">
               <caption className="visually-hidden">
                 Every file on this listing, with its kind, whether it is on the public page, and the
                 controls to reorder, hide or delete it
@@ -302,7 +302,7 @@ function MediaRow({
 
   return (
     <tr>
-      <td style={{ width: 92 }}>
+      <td data-label="Preview" style={{ width: 92 }}>
         {item.kind === "video" ? (
           <a href={item.url} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-outline-secondary">
             Open
@@ -324,12 +324,12 @@ function MediaRow({
         )}
       </td>
 
-      <td>
+      <td data-label="Kind">
         {kindLabel}
         {item.label ? <div className="text-muted font-size-12">{item.label}</div> : null}
       </td>
 
-      <td>
+      <td data-label="On the page">
         {overAllowance ? (
           <span className="badge bg-warning">Over the plan</span>
         ) : item.isHidden ? (
@@ -339,7 +339,7 @@ function MediaRow({
         )}
       </td>
 
-      <td>
+      <td data-label="Order">
         <div className="btn-group btn-group-sm" role="group" aria-label={`Reorder this ${kindLabel}`}>
           <form action={moveMediaAction.bind(null, listingId, item.id, "up")}>
             <button type="submit" className="btn btn-outline-secondary" aria-label="Move earlier">
@@ -354,13 +354,13 @@ function MediaRow({
         </div>
       </td>
 
-      <td className="font-size-12 text-muted">
+      <td data-label="Details" className="font-size-12 text-muted">
         {item.contentType.replace(/^(image|video)\//, "").toUpperCase()}
         {item.width && item.height ? ` · ${item.width}×${item.height}` : ""}
         <div>{Math.max(1, Math.round(item.byteSize / 1024))} KB</div>
       </td>
 
-      <td className="text-end">
+      <td data-label="Controls" className="text-end">
         <div className="d-inline-flex flex-wrap gap-1 justify-content-end">
           <form action={setMediaHiddenAction.bind(null, listingId, item.id, !item.isHidden)}>
             <button type="submit" className="btn btn-sm btn-outline-secondary">

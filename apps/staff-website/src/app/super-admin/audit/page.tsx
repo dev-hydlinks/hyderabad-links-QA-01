@@ -104,7 +104,7 @@ export default async function AuditPage({ searchParams }: Props) {
               <p className="text-muted font-size-13">{result.data.total} entries</p>
 
               <div className="table-responsive">
-                <table className="table table-hover align-middle table-nowrap mb-0">
+                <table className="table table-hover align-middle table-nowrap mb-0 hl-stacked">
                   <thead className="table-light">
                     <tr>
                       <th scope="col">When</th>
@@ -116,9 +116,9 @@ export default async function AuditPage({ searchParams }: Props) {
                   <tbody>
                     {result.data.items.map((entry) => (
                       <tr key={entry.id}>
-                        <td className="text-muted">{formatWhen(entry.occurredAt)}</td>
-                        <td>{entry.actorName ?? <span className="text-muted">{entry.actorType}</span>}</td>
-                        <td>
+                        <td data-label="When" className="text-muted">{formatWhen(entry.occurredAt)}</td>
+                        <td data-label="Who">{entry.actorName ?? <span className="text-muted">{entry.actorType}</span>}</td>
+                        <td data-label="What">
                           <Link
                             href={hrefFor({ action: entry.action, page: undefined })}
                             className="text-body"
@@ -126,7 +126,7 @@ export default async function AuditPage({ searchParams }: Props) {
                             <code className="text-reset">{entry.action}</code>
                           </Link>
                         </td>
-                        <td className="text-muted">
+                        <td data-label="On" className="text-muted">
                           {entry.entityType ? `${entry.entityType} ${entry.entityId ?? ""}` : "—"}
                         </td>
                       </tr>

@@ -211,7 +211,7 @@ export default async function ListingsPage({ searchParams }: Props) {
                   </p>
 
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Listing</th>
@@ -238,7 +238,7 @@ export default async function ListingsPage({ searchParams }: Props) {
                           const tone = describeStatus(listing.status);
                           return (
                             <tr key={listing.id}>
-                              <td className="py-3">
+                              <td data-label="Listing" className="py-3">
                                 <div className="d-flex align-items-center gap-2">
                                   <Link
                                     href={`/super-admin/listings/${listing.id}`}
@@ -251,19 +251,19 @@ export default async function ListingsPage({ searchParams }: Props) {
                                   ) : null}
                                 </div>
                               </td>
-                              <td className="py-3 text-muted">
+                              <td data-label="Category" className="py-3 text-muted">
                                 {listing.categoryName ?? "No category"}
                                 <span className="d-block font-size-12">{listing.localityName}</span>
                               </td>
-                              <td className="py-3 text-muted text-nowrap">{listing.phonePrimary}</td>
-                              <td className="py-3 text-muted font-size-13 text-nowrap">
+                              <td data-label="Contact" className="py-3 text-muted text-nowrap">{listing.phonePrimary}</td>
+                              <td data-label="Added" className="py-3 text-muted font-size-13 text-nowrap">
                                 {formatWhen(listing.createdAt)}
                               </td>
-                              <td className="py-3 text-center">
+                              <td data-label="Status" className="py-3 text-center">
                                 <span className={`badge ${TONES[tone.tone]}`}>{tone.label}</span>
                               </td>
                               {mayFeature ? (
-                                <td className="py-3 text-end">
+                                <td data-label="Featured" className="py-3 text-end">
                                   <FeatureToggle
                                     listingId={listing.id}
                                     featured={listing.featuredAt !== null}
@@ -273,7 +273,7 @@ export default async function ListingsPage({ searchParams }: Props) {
                                 </td>
                               ) : null}
                               {mayRemove ? (
-                                <td className="py-3 text-end">
+                                <td data-label="Remove" className="py-3 text-end">
                                   {/* One form per row, so each row's own submit state disables its
                                       own button and nothing else. `returnTo` brings you back to
                                       this search, filter and page rather than to the top of the

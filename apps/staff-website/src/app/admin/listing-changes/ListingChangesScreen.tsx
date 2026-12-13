@@ -231,7 +231,7 @@ export async function ListingChangesScreen({ surface, searchParams }: Props) {
                     ) : null}
 
                     <div className="table-responsive mt-3">
-                      <table className="table align-middle mb-0">
+                      <table className="table align-middle mb-0 hl-stacked">
                         <thead className="table-light">
                           <tr>
                             <th scope="col" style={{ width: "10rem" }}>
@@ -253,10 +253,11 @@ export async function ListingChangesScreen({ surface, searchParams }: Props) {
                               {/* Unchanged rows are kept rather than hidden: a moderator deciding
                                   whether a new description fits the business needs to see the
                                   business, and an address four rows up is part of that. */}
-                              <td className="text-muted" style={{ whiteSpace: "pre-wrap" }}>
+                              <td data-label="On the site now" className="text-muted" style={{ whiteSpace: "pre-wrap" }}>
                                 {field.current?.trim() || <span className="fst-italic">empty</span>}
                               </td>
                               <td
+                                data-label="Proposed"
                                 className={field.changed ? "fw-semibold" : "text-muted"}
                                 style={{ whiteSpace: "pre-wrap" }}
                               >
@@ -323,7 +324,7 @@ export async function ListingChangesScreen({ surface, searchParams }: Props) {
                 </EmptyState>
               ) : (
                 <div className="table-responsive">
-                  <table className="table table-hover align-middle mb-0">
+                  <table className="table table-hover align-middle mb-0 hl-stacked">
                     <thead className="table-light">
                       <tr>
                         <th scope="col">Listing</th>
@@ -337,7 +338,7 @@ export async function ListingChangesScreen({ surface, searchParams }: Props) {
                     <tbody>
                       {queue.data.map((item) => (
                         <tr key={item.listingId}>
-                          <td className="py-3">
+                          <td data-label="Listing" className="py-3">
                             <Link
                               href={`${sectionPath(surface, "/listing-changes")}?status=${wanted}&listing=${item.listingId}`}
                               className="fw-semibold text-body"
@@ -348,7 +349,7 @@ export async function ListingChangesScreen({ surface, searchParams }: Props) {
                               {item.localityName} &middot; listing is {item.listingStatus}
                             </span>
                           </td>
-                          <td className="py-3">
+                          <td data-label="State" className="py-3">
                             <span
                               className={`badge ${
                                 item.status === "pending_review"
@@ -361,7 +362,7 @@ export async function ListingChangesScreen({ surface, searchParams }: Props) {
                               {item.status.replace("_", " ")}
                             </span>
                           </td>
-                          <td className="py-3 text-end">
+                          <td data-label="Fields changed" className="py-3 text-end">
                             {item.fieldsChanged}
                             {item.sectionsChanged > 0 ? (
                               <span className="d-block text-muted font-size-12">
@@ -370,7 +371,7 @@ export async function ListingChangesScreen({ surface, searchParams }: Props) {
                               </span>
                             ) : null}
                           </td>
-                          <td className="py-3 text-muted font-size-13 text-nowrap">
+                          <td data-label="When" className="py-3 text-muted font-size-13 text-nowrap">
                             {formatWhen(item.submittedAt ?? item.updatedAt)}
                           </td>
                         </tr>

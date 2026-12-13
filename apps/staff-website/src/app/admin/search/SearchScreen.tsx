@@ -100,7 +100,7 @@ export async function SearchScreen({ surface, searchParams }: Props) {
                   </p>
                 ) : (
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Typed</th>
@@ -115,10 +115,10 @@ export async function SearchScreen({ surface, searchParams }: Props) {
                       <tbody>
                         {result.data.synonyms.map((synonym) => (
                           <tr key={synonym.id}>
-                            <td className="py-3 fw-semibold">{synonym.term}</td>
-                            <td className="py-3 text-muted">{synonym.mapsTo}</td>
+                            <td data-label="Typed" className="py-3 fw-semibold">{synonym.term}</td>
+                            <td data-label="Searched" className="py-3 text-muted">{synonym.mapsTo}</td>
                             {mayEdit ? (
-                              <td className="py-3 text-end">
+                              <td data-label="Action" className="py-3 text-end">
                                 <form action={deleteSynonymAction.bind(null, surface, synonym.id)}>
                                   <ConfirmButton
                                     label="Remove"
@@ -197,7 +197,7 @@ export async function SearchScreen({ surface, searchParams }: Props) {
                   </p>
                 ) : (
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Text</th>
@@ -211,9 +211,9 @@ export async function SearchScreen({ surface, searchParams }: Props) {
                       <tbody>
                         {result.data.placeholders.map((placeholder) => (
                           <tr key={placeholder.id}>
-                            <td className="py-3">{placeholder.text}</td>
+                            <td data-label="Text" className="py-3">{placeholder.text}</td>
                             {mayEdit ? (
-                              <td className="py-3 text-end">
+                              <td data-label="Action" className="py-3 text-end">
                                 <form action={deletePlaceholderAction.bind(null, surface, placeholder.id)}>
                                   <ConfirmButton
                                     label="Remove"

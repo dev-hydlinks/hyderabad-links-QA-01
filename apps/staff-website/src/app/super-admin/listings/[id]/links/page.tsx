@@ -168,7 +168,7 @@ export default async function StaffLinksPage({ params, searchParams }: Props) {
                   <p className="text-muted font-size-13 mb-0">None added yet.</p>
                 ) : (
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Label</th>
@@ -183,13 +183,13 @@ export default async function StaffLinksPage({ params, searchParams }: Props) {
                       <tbody>
                         {links.data.items.map((link) => (
                           <tr key={link.id}>
-                            <td className="py-3">
+                            <td data-label="Label" className="py-3">
                               <span className="fw-semibold">{link.label}</span>
                               <span className="badge bg-secondary-subtle text-secondary ms-2">
                                 {link.linkType}
                               </span>
                             </td>
-                            <td className="py-3">
+                            <td data-label="Address" className="py-3">
                               {/* noreferrer as well as noopener: staff should not be leaking this
                                   panel's URL to whatever a business put in the field. */}
                               <a
@@ -202,7 +202,7 @@ export default async function StaffLinksPage({ params, searchParams }: Props) {
                               </a>
                             </td>
                             {mayEdit ? (
-                              <td className="py-3 text-end">
+                              <td data-label="Action" className="py-3 text-end">
                                 <form action={deleteLinkAction.bind(null, id, link.id)}>
                                   <ConfirmButton
                                     label="Remove"

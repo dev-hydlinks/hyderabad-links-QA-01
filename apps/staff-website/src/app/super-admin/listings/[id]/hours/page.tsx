@@ -96,7 +96,7 @@ export default async function StaffHoursPage({ params, searchParams }: Props) {
 
                 <form action={saveStaffHoursAction.bind(null, id)}>
                   <div className="table-responsive">
-                    <table className="table align-middle mb-3">
+                    <table className="table align-middle mb-3 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Day</th>
@@ -134,7 +134,7 @@ export default async function StaffHoursPage({ params, searchParams }: Props) {
                                   </div>
                                 ))}
                               </th>
-                              <td>
+                              <td data-label="Open">
                                 <div className="form-check form-switch">
                                   <input
                                     className="form-check-input"
@@ -149,7 +149,7 @@ export default async function StaffHoursPage({ params, searchParams }: Props) {
                                   </label>
                                 </div>
                               </td>
-                              <td>
+                              <td data-label="Opens">
                                 <label className="visually-hidden" htmlFor={`opens-${day}`}>
                                   {label} opens at
                                 </label>
@@ -165,7 +165,7 @@ export default async function StaffHoursPage({ params, searchParams }: Props) {
                                   style={{ maxWidth: "9rem" }}
                                 />
                               </td>
-                              <td>
+                              <td data-label="Closes">
                                 <label className="visually-hidden" htmlFor={`closes-${day}`}>
                                   {label} closes at
                                 </label>

@@ -109,3 +109,56 @@ button,
     scroll-behavior: auto !important;
   }
 }
+
+/*
+ * Checkboxes, radios and switches on a touch screen.
+ *
+ * The theme sizes `.form-check-input` at 1em, which is 14px here. The roles screen is a matrix of
+ * 156 of them and the admins screen has 144; at 14px they are a hard target with a fingertip, and
+ * below the 24px that WCAG 2.5.8 asks for. On a narrow screen -- the same 992px breakpoint the
+ * sidebar and the stacked tables use -- they get 24px, with the label pulled back into line.
+ *
+ * Only below that width: on a desktop these sit in dense grids where 14px is right and a pointer
+ * has no trouble with them.
+ */
+@media (max-width: 991.98px) {
+  /* `!important`, and not for emphasis: `MiniaStyles` adds app.min.css with a `<link>` at runtime,
+     so the theme's own `.form-check-input { width: 1em }` is parsed after this file and wins any
+     tie on specificity. The same applies to the rules below it. */
+  .form-check-input {
+    width: 1.5rem !important;
+    height: 1.5rem !important;
+    margin-top: 0 !important;
+  }
+
+  .form-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 1.5rem;
+    padding-left: 0;
+  }
+
+  .form-check .form-check-input {
+    flex: 0 0 auto;
+    float: none !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+
+  .form-check-label {
+    margin-bottom: 0;
+  }
+
+  /* A switch is wider than it is tall; the theme's own ratio, at the larger height. */
+  .form-switch .form-check-input {
+    width: 2.75rem !important;
+  }
+
+  /* The breadcrumb above every page title is 12px text, so its links are 18px boxes. The padding
+     goes on the link so the extra height can be tapped, and the row's own height absorbs it. */
+  .breadcrumb-item a {
+    display: inline-block;
+    padding-block: 0.1875rem;
+  }
+}

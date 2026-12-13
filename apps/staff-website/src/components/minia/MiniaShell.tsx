@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MiniaNavItem } from "./nav";
 import { SidebarMenu } from "./SidebarMenu";
 import "./minia-shell.css";
+import "./staff-tables.css";
 
 /**
  * The frame both panels sit in, converted from the original Razor layouts.

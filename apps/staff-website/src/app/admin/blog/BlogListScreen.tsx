@@ -69,7 +69,7 @@ export async function BlogListScreen({ surface, searchParams }: Props) {
                 </EmptyState>
               ) : (
                 <div className="table-responsive">
-                  <table className="table table-hover align-middle mb-0">
+                  <table className="table table-hover align-middle mb-0 hl-stacked">
                     <thead className="table-light">
                       <tr>
                         <th scope="col">Title</th>
@@ -86,17 +86,17 @@ export async function BlogListScreen({ surface, searchParams }: Props) {
                     <tbody>
                       {result.data.items.map((post) => (
                         <tr key={post.id}>
-                          <td>
+                          <td data-label="Title">
                             <Link href={`${sectionPath(surface, "/blog/")}${post.id}`} className="fw-semibold text-body">
                               {post.title}
                             </Link>
                             <span className="d-block text-muted font-size-12">/{post.slug}</span>
                           </td>
-                          <td className="text-muted">{post.authorName}</td>
-                          <td className="text-muted font-size-13">
+                          <td data-label="Author" className="text-muted">{post.authorName}</td>
+                          <td data-label="Published" className="text-muted font-size-13">
                             {post.publishedAt ? formatWhen(post.publishedAt) : "—"}
                           </td>
-                          <td>
+                          <td data-label="Status">
                             <span
                               className={`badge ${
                                 post.status === "published"
@@ -108,7 +108,7 @@ export async function BlogListScreen({ surface, searchParams }: Props) {
                             </span>
                           </td>
                           {mayWrite ? (
-                            <td className="text-end">
+                            <td data-label="Action" className="text-end">
                               <form action={setPublishedAction.bind(null, surface, post.id, post.slug)}>
                                 <button
                                   type="submit"

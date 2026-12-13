@@ -96,7 +96,7 @@ export default async function ListingsBySubcategoryPage({ searchParams }: Props)
                 </div>
               ) : (
                 <div className="table-responsive">
-                  <table className="table table-hover align-middle mb-0">
+                  <table className="table table-hover align-middle mb-0 hl-stacked">
                     <thead className="table-light">
                       <tr>
                         <th scope="col">Subcategory</th>
@@ -112,7 +112,7 @@ export default async function ListingsBySubcategoryPage({ searchParams }: Props)
                     <tbody>
                       {rows.map((row) => (
                         <tr key={row.slug} className={row.activeCount === 0 ? "table-warning" : undefined}>
-                          <td className="py-3">
+                          <td data-label="Subcategory" className="py-3">
                             <Link
                               href={`/super-admin/listings/by-subcategory/${row.slug}`}
                               className="fw-semibold text-body"
@@ -123,9 +123,9 @@ export default async function ListingsBySubcategoryPage({ searchParams }: Props)
                               <span className="badge bg-warning-subtle text-warning ms-2">Retired</span>
                             ) : null}
                           </td>
-                          <td className="py-3 text-muted">{row.parentName ?? "—"}</td>
-                          <td className="py-3 text-end">{row.activeCount}</td>
-                          <td className="py-3 text-end text-muted">{row.totalCount}</td>
+                          <td data-label="In" className="py-3 text-muted">{row.parentName ?? "—"}</td>
+                          <td data-label="Live" className="py-3 text-end">{row.activeCount}</td>
+                          <td data-label="All statuses" className="py-3 text-end text-muted">{row.totalCount}</td>
                         </tr>
                       ))}
                     </tbody>

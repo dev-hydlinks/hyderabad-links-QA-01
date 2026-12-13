@@ -144,7 +144,7 @@ export default async function AdminAccountsPage({ searchParams }: Props) {
             </p>
 
             <div className="table-responsive">
-              <table className="table table-hover align-middle table-nowrap mb-0">
+              <table className="table table-hover align-middle table-nowrap mb-0 hl-stacked">
                 <thead className="table-light">
                   <tr>
                     <th scope="col">ID</th>
@@ -162,21 +162,21 @@ export default async function AdminAccountsPage({ searchParams }: Props) {
                 <tbody>
                   {page.data.items.map((account) => (
                     <tr key={account.id}>
-                      <td className="text-muted">{account.id}</td>
-                      <td>
+                      <td data-label="ID" className="text-muted">{account.id}</td>
+                      <td data-label="Name">
                         <span className="fw-semibold">{account.displayName}</span>
                         {me.ok && me.data.id === account.id ? (
                           <span className="text-muted font-size-11 ms-1">(you)</span>
                         ) : null}
                       </td>
-                      <td className="text-muted">{account.email}</td>
-                      <td><Roles roles={account.roles} /></td>
-                      <td><Status account={account} /></td>
-                      <td><Mfa account={account} /></td>
-                      <td className="text-muted">{formatWhen(account.lastLoginAt)}</td>
-                      <td className="text-muted">{formatWhen(account.createdAt)}</td>
-                      <td className="text-muted">{formatWhen(account.passwordChangedAt)}</td>
-                      <td>
+                      <td data-label="Email" className="text-muted">{account.email}</td>
+                      <td data-label="Role"><Roles roles={account.roles} /></td>
+                      <td data-label="Status"><Status account={account} /></td>
+                      <td data-label="MFA"><Mfa account={account} /></td>
+                      <td data-label="Last Login" className="text-muted">{formatWhen(account.lastLoginAt)}</td>
+                      <td data-label="Created" className="text-muted">{formatWhen(account.createdAt)}</td>
+                      <td data-label="Password Changed" className="text-muted">{formatWhen(account.passwordChangedAt)}</td>
+                      <td data-label="Action">
                         <Link href={`/super-admin/admins/${account.id}`} className="btn btn-sm btn-primary">
                           Manage
                         </Link>

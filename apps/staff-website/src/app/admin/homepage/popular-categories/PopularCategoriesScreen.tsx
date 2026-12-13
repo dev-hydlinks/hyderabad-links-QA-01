@@ -126,7 +126,7 @@ export async function PopularCategoriesScreen({ surface, searchParams }: Props) 
                   </p>
                 ) : (
                   <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
+                    <table className="table table-hover align-middle mb-0 hl-stacked">
                       <thead className="table-light">
                         <tr>
                           <th scope="col">Category</th>
@@ -141,7 +141,7 @@ export async function PopularCategoriesScreen({ surface, searchParams }: Props) 
                       <tbody>
                         {chosen.map((category) => (
                           <tr key={category.id}>
-                            <td className="py-3">
+                            <td data-label="Category" className="py-3">
                               <CategoryLabel
                                 name={category.name}
                                 parentName={category.parentName}
@@ -162,7 +162,7 @@ export async function PopularCategoriesScreen({ surface, searchParams }: Props) 
                                     }`}
                               </span>
                             </td>
-                            <td className="py-3">
+                            <td data-label="Icon" className="py-3">
                               <div className="d-flex align-items-center gap-2">
                                 <span className="text-body">
                                   <CategoryIconSwatch
@@ -255,7 +255,7 @@ export async function PopularCategoriesScreen({ surface, searchParams }: Props) 
                               ) : null}
                             </td>
                             {mayEdit ? (
-                              <td className="py-3">
+                              <td data-label="Position" className="py-3">
                                 <div className="d-flex justify-content-end align-items-center gap-2">
                                   <form
                                     action={moveCategoryAction.bind(null, surface)}
@@ -305,7 +305,7 @@ export async function PopularCategoriesScreen({ surface, searchParams }: Props) 
                 </p>
 
                 <div className="table-responsive">
-                  <table className="table table-hover align-middle mb-0">
+                  <table className="table table-hover align-middle mb-0 hl-stacked">
                     <thead className="table-light">
                       <tr>
                         <th scope="col">Category</th>
@@ -319,7 +319,7 @@ export async function PopularCategoriesScreen({ surface, searchParams }: Props) 
                     <tbody>
                       {rest.map((category) => (
                         <tr key={category.id}>
-                          <td className="py-3">
+                          <td data-label="Category" className="py-3">
                             <CategoryLabel
                               name={category.name}
                               parentName={category.parentName}
@@ -331,7 +331,7 @@ export async function PopularCategoriesScreen({ surface, searchParams }: Props) 
                             </span>
                           </td>
                           {mayEdit ? (
-                            <td className="py-3 text-end">
+                            <td data-label="Action" className="py-3 text-end">
                               <form action={togglePopularAction.bind(null, surface, category.id, true)}>
                                 <button type="submit" className="btn btn-sm btn-primary">
                                   Add to homepage

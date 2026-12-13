@@ -108,7 +108,7 @@ export default async function CategoryDrillPage({ params, searchParams }: Props)
                 </div>
               ) : (
                 <div className="table-responsive">
-                  <table className="table table-hover align-middle mb-0">
+                  <table className="table table-hover align-middle mb-0 hl-stacked">
                     <thead className="table-light">
                       <tr>
                         <th scope="col">Subcategory</th>
@@ -123,7 +123,7 @@ export default async function CategoryDrillPage({ params, searchParams }: Props)
                     <tbody>
                       {children.map((child) => (
                         <tr key={child.slug} className={child.activeCount === 0 ? "table-warning" : undefined}>
-                          <td className="py-3">
+                          <td data-label="Subcategory" className="py-3">
                             <Link
                               href={`/super-admin/listings/by-subcategory/${child.slug}`}
                               className="fw-semibold text-body"
@@ -134,8 +134,8 @@ export default async function CategoryDrillPage({ params, searchParams }: Props)
                               <span className="badge bg-warning-subtle text-warning ms-2">Retired</span>
                             ) : null}
                           </td>
-                          <td className="py-3 text-end">{child.activeCount}</td>
-                          <td className="py-3 text-end text-muted">{child.totalCount}</td>
+                          <td data-label="Live" className="py-3 text-end">{child.activeCount}</td>
+                          <td data-label="All statuses" className="py-3 text-end text-muted">{child.totalCount}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -161,7 +161,7 @@ export default async function CategoryDrillPage({ params, searchParams }: Props)
                 </p>
               ) : (
                 <div className="table-responsive">
-                  <table className="table table-hover align-middle mb-0">
+                  <table className="table table-hover align-middle mb-0 hl-stacked">
                     <thead className="table-light">
                       <tr>
                         <th scope="col">Listing</th>
@@ -176,7 +176,7 @@ export default async function CategoryDrillPage({ params, searchParams }: Props)
                         const tone = describeStatus(listing.status);
                         return (
                           <tr key={listing.id}>
-                            <td className="py-3">
+                            <td data-label="Listing" className="py-3">
                               <Link
                                 href={`/super-admin/listings/${listing.id}`}
                                 className="fw-semibold text-body"
@@ -184,8 +184,8 @@ export default async function CategoryDrillPage({ params, searchParams }: Props)
                                 {listing.name}
                               </Link>
                             </td>
-                            <td className="py-3 text-muted">{listing.localityName}</td>
-                            <td className="py-3 text-center">
+                            <td data-label="Area" className="py-3 text-muted">{listing.localityName}</td>
+                            <td data-label="Status" className="py-3 text-center">
                               <span className={`badge ${TONES[tone.tone] ?? TONES.grey}`}>
                                 {tone.label}
                               </span>
