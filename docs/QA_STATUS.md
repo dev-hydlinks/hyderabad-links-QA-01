@@ -4110,3 +4110,31 @@ restyled; and a tenth tile counting something nothing records.
 **Not verified in a browser.** The figures, the links and the layout are asserted by tests and by the
 production build; what the page looks like on a phone, and the real counts from the QA database, need
 a signed-in look that a staff password is required for.
+
+### Deployed to QA, 2026-12-13
+
+Commit `596103e`, pushed to `origin checkpoint/db-target-guard-enforcement`. **No API deployment was
+triggered**: `deploy-qa-api.yml` fires on `backend/**`, the commit's thirteen files touch none of it,
+and `gh run list` still shows Phase 5's `49079390682` as the last QA API deployment — the only run
+after the push is the scheduled account-deletion job. The Azure App Service was not reached.
+
+The QA staff website rebuilt on Vercel (team `hyderabad-links`, project
+`hyderabad-links-qa-01-staff-website`, deployment `…-bwtspwyr3-…`, build 19s, **Ready**), and both
+production aliases — `hyderabad-links-qa-01-staff-website.vercel.app` and
+`…-staff-website-hyderabad-links.vercel.app` — now resolve to it, so the dashboard is the live build.
+
+Fourteen addresses probed unauthenticated on the live alias: `/admin`, `/admin/overview`,
+`/admin/listings` at each of the six statuses a tile opens, `/admin/listings?status=all` with each
+plan, `/admin/listing-changes`, `/admin/reviews`, `/admin/reports` and `/super-admin/overview`. Every
+one answers **307** to its own surface's sign-in — `?tab=admin` for the admin routes, `?tab=super`
+for the super-admin one — with the whole path and query preserved in `next`. So `/admin/overview`
+exists on the deployed build, every tile target and every quick link resolves, and nothing 404s.
+
+Probing the per-deployment URL directly answers **302** to `vercel.com/sso-api` instead: Vercel
+Deployment Protection guards the immutable URL, not the alias. That is expected, and the reason the
+checks above were run against the alias.
+
+That is the end of what can be checked without a staff password. The nine live counts, the recently
+submitted and pending-changes tables, and the page on a phone are still asserted only by the tests
+and the production build. **One signed-in look at `/admin/overview` remains**, together with the
+`/admin/listings` and `/super-admin/listings` look that section 31s is still waiting on.
