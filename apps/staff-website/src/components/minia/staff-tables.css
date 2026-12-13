@@ -139,6 +139,12 @@
     white-space: normal;
   }
 
+  /* A badge is `white-space: nowrap`, which is right in a column and not in a card: a long plan
+     name makes one wider than the cell and the end of it is cut off. */
+  .hl-stacked > tbody > tr > td .badge {
+    white-space: normal !important;
+  }
+
   /* The listing name is the card's main target and it is a plain text link, so its box is one line
      of text: 21px, under the 24px WCAG 2.5.8 asks for. The padding is on the link rather than the
      cell so that the extra height is clickable and not just space around it. */

@@ -11,6 +11,14 @@ import "./minia-tables.css";
  * .eot/.ttf/.svg font variants we deliberately did not copy; served statically, the browser reads
  * the same `@font-face` list, finds woff2 first and never asks for the rest.
  *
+ * Where this is rendered matters as much as what it renders. It belongs in the surface layout
+ * (app/admin/layout.tsx and app/super-admin/layout.tsx), which is synchronous. It used to be in
+ * `AdminChrome`/`SuperAdminChrome`, which `await` the signed-in account from the API first -- and
+ * React flushes the document head long before that resolves, so these four links were emitted
+ * into the <body> instead, where the browser no longer treats them as render-blocking. Rendered
+ * from the layout they are in <head>, and React then holds the shell back until they have loaded
+ * rather than painting it unstyled.
+ *
  * `precedence` is what makes React hoist these into <head> and keep them in this order. All four
  * share one precedence group, so insertion order is preserved: bootstrap, then icons, then the
  * theme, then the preloader — exactly as _AdminLayout.cshtml had them.

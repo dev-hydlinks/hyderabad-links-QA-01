@@ -1,6 +1,5 @@
 import { signOutAction } from "@/app/admin/listings/actions";
 import { MiniaShell } from "@/components/minia/MiniaShell";
-import { MiniaStyles } from "@/components/minia/MiniaStyles";
 import { ADMIN_NAV, visibleNav } from "@/components/minia/nav";
 import { getAdminProfile } from "@/lib/admin-api";
 
@@ -21,7 +20,9 @@ export async function AdminChrome({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      <MiniaStyles />
+      {/* The theme's stylesheets are loaded by the surface layout above this, not here: this
+          component awaits the API, and anything rendered after that `await` misses the document
+          head. See the note in app/admin/layout.tsx. */}
       <MiniaShell
         homeHref="/admin/overview"
         nav={visibleNav(ADMIN_NAV, permissions, "admin")}

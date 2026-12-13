@@ -76,10 +76,26 @@
  * of text in the 70px topbar; an image and a label of different heights sitting on that line box
  * drift apart. Laying the row out as a flex line centres both against each other instead.
  */
-#layout-wrapper .navbar-brand-box .logo-lg {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+/*
+ * Only above the theme's own breakpoint, and that `@media` is the whole point of this block.
+ *
+ * Without it this rule reads `#layout-wrapper .navbar-brand-box .logo-lg` -- one id and two
+ * classes -- against the theme's `.logo span.logo-lg{display:none}` inside
+ * `@media (max-width:992px)`, which is one class and one element. This one wins at every width, so
+ * the wide logo was never hidden on a phone: both variants stacked, the brand box became 138px
+ * tall inside a 70px topbar, and it painted over the page title. That is what the staff site
+ * looked like on a phone, and it looked that way at every narrow width, fully loaded -- not a
+ * flash while something downloaded.
+ *
+ * The lesson is the one this whole file is about: a rule written to undo preflight must not also
+ * out-rank the theme's layout. Scope it to where the theme agrees the element is visible.
+ */
+@media (min-width: 992.02px) {
+  #layout-wrapper .navbar-brand-box .logo-lg {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
 }
 
 #layout-wrapper .navbar-brand-box .logo-txt {
