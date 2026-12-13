@@ -49,6 +49,15 @@ const contentSecurityPolicy = [
   // Listing photos come from Blob Storage or a CDN, and both are configured at deploy time rather
   // than known here, so https: is as tight as this can honestly be. data: is for inline SVG icons.
   "img-src 'self' data: https:",
+  /* A listing's video is a <video> element, and CSP treats that as `media-src` -- which falls back
+     to `default-src 'self'` when it is absent. It was absent, so every uploaded video was refused
+     by the browser before a byte was fetched: the player rendered, showed its black box and stayed
+     at 0:00 with `networkState: NETWORK_NO_SOURCE`, and nothing on the page could say why. The file
+     and the bucket were innocent, which is what made it look like a broken upload.
+
+     Same host and same reasoning as `img-src` above -- the public base URL is `Media:PublicBaseUrl`,
+     configured per environment -- so this is as tight as that line can honestly be. */
+  "media-src 'self' https:",
   "font-src 'self' data:",
   "connect-src 'self'",
   "frame-src 'self' https://sdk.cashfree.com https://sandbox.cashfree.com https://api.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",

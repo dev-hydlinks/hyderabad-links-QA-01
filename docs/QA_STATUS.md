@@ -4244,3 +4244,110 @@ correcting the minutes can never move the hour. Minutes step by five; a listing 
   that is the same as pressing the buttons.
 * **No payment, no email, no SMS, no upload to a real bucket.** Nothing outward was sent.
 * **No Playwright.**
+
+## 31v. The uploaded video played nowhere, and the file was never the problem — 2026-12-14
+
+**The report.** A 3.5 MB MP4 was uploaded to the Anuraagam QA listing
+(`/event-organisers/beeramguda/new-97-219347101`, listing 1536). The player appeared and stayed
+black at 0:00.
+
+### 31v-a. What was measured before anything was changed
+
+Every layer the file passes through was checked against the live QA environment, in order. All of
+them were sound:
+
+| Layer | Measured | Verdict |
+|---|---|---|
+| Database record | `/public/listings/...` returns the `video` item with its URL | present |
+| R2 object | `HTTP 200`, `ETag 486a7caf…` | exists |
+| Integrity | downloaded 3,501,710 bytes; **MD5 equals the ETag** | byte-for-byte intact |
+| `Content-Type` | `video/mp4` | correct — what `R2MediaStorage` read from the bytes |
+| `Content-Length` | 3,501,710 | matches the object |
+| Range | `Range: bytes=0-99` → **206**, `Content-Range: bytes 0-99/3501710`, `Accept-Ranges: bytes` | seeking works |
+| URL accessibility | public `r2.dev` host, no credential | reachable |
+| Container | `ftyp` (mp42/isom) → `moov` → `mdat`, boxes tile the file **exactly** | valid, and faststart: `moov` at offset 48, ahead of `mdat` |
+| Codecs | **`avc1.42001F`** — H.264 **Baseline**, level 3.1, 1280×720 — and **`mp4a`** AAC stereo 44.1 kHz | the most widely supported pair there is |
+| Sample tables | all 92 chunk offsets inside `mdat`; `stsz` sums to **exactly** the `mdat` payload | nothing truncated or shifted |
+
+Two things that looked like the cause and were not. The non-standard **`beam`** box between `ftyp`
+and `moov` is 24 bytes an unknown-box skip steps over, and the offsets prove nothing was displaced
+by it. And the video's key is under **`listings/1537/`** while the listing is 1536 — that is S0034
+working as designed: the file was uploaded to the staged copy, `NewStorageKey` names the row being
+written, and approval carries the key rather than re-uploading. A key is a storage name, not a
+lookup path; the object resolves. Cosmetic, not a defect.
+
+The deciding measurement: **the same URL, opened on a page with no CSP, played.** `readyState 1`,
+`duration 14.9`, `720×1280`, no error.
+
+### 31v-b. The cause
+
+**The Content-Security-Policy had no `media-src`.** CSP resolves a `<video>` source against
+`media-src`, and `media-src` falls back to `default-src` when it is absent. `default-src` is
+`'self'`, the file is on `Media:PublicBaseUrl`, so the browser **refused the load before making a
+request**. Both engines said so and both were ignored, because the only record was in the visitor's
+own console:
+
+* Chromium — `MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check`, and
+  `Loading media from '…' violates the following Content Security Policy directive:
+  "default-src 'self'". Note that 'media-src' was not explicitly set, so 'default-src' is used as a
+  fallback.`
+* WebKit — `Refused to load … because it appears in neither the media-src directive nor the
+  default-src directive`.
+
+In both, desktop and mobile: `readyState 0`, `networkState 3` (`NETWORK_NO_SOURCE`), `error.code 4`.
+The element still rendered, with `controls` and the `bg-black` class — which is the black box, and
+why it looked like a broken upload rather than a blocked one.
+
+`img-src` already allows `https:`. **That is why every photo on the same host always worked**, and
+why the video looked like the one thing that had failed to store.
+
+This was reachable the whole time section 31u-a raised the Server Action body limit to 8 MB: that
+fix let the upload through, and the upload had always been the only part anybody could see failing.
+31u-e recorded that no video was exercised in a browser. This is what that was hiding.
+
+### 31v-c. The fix
+
+One directive in `apps/main-website/next.config.ts`:
+
+```
+"media-src 'self' https:",
+```
+
+Same host and same reasoning as the `img-src` line above it — the public base URL is configured per
+environment, so `https:` is as tight as that line can honestly be. **Nothing else changed**: not the
+storage provider, not a file limit, not the API's validation, not the player.
+
+**The staff site was deliberately left alone.** It renders no `<video>`: a video is an
+`<a href target="_blank">`, which is a navigation and not a media load, so `media-src` does not
+apply to it. Adding the directive there would have been guessing.
+
+### 31v-d. Regression test
+
+`scripts/check-media-csp.test.mjs`, 5 tests, asserts the rule **structurally per app**: an app that
+renders a `<video>` must name `media-src`, and it may be neither absent nor `'self'`-only. Written
+this way, the staff site starts failing on the day somebody gives it a player — the day the
+directive is needed. It was **proven to fail with the fix reverted**, naming both affected files;
+a test that cannot fail would have been worthless here.
+
+### 31v-e. Verification
+
+* **Playback, measured in a real browser** — `readyState 4` (`HAVE_ENOUGH_DATA`), `duration 14.9`,
+  `720×1280`, no error, no CSP block, and `currentTime` **advancing past 2 s** under the exact
+  policy string parsed out of `next.config.ts`. Four contexts: **Chromium desktop and Pixel 7,
+  WebKit desktop and iPhone 14.** Decoded frames, not just metadata.
+* `npm run verify` **exit 0** — 789 script tests, 131 web tests, 1,341 unit tests, 393 integration
+  tests, two production builds, 0 warnings, 0 errors.
+
+### 31v-f. Stated plainly
+
+* **No database, migration, API or storage change.** No schema version move. Nothing was uploaded,
+  deleted or re-encoded; the existing object is correct and is what now plays.
+* **Playwright's bundled Chromium and WebKit, not a physical phone.** WebKit is Safari's engine and
+  the iPhone 14 context is an emulation of it. The directive is engine-level and both engines were
+  measured, but a real handset was not.
+* **The `<video>` carries no `playsInline`**, so on real iOS Safari a tap plays fullscreen rather
+  than inline. That is a behaviour, not the fault reported, and was left alone.
+* **Five unrelated backend changes** to the slug work were in the working tree and were **not
+  committed**: this commit is the CSP directive, its test and this section. Keeping `backend/**`
+  out also keeps `deploy-qa-api.yml` from firing, so the QA API was not redeployed and did not need
+  to be.
