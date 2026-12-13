@@ -123,17 +123,32 @@ function stripSqlComments(sql) {
 }
 
 /**
- * How many statements in this SQL are a top-level `SELECT` — i.e. how many result sets it returns.
+ * How many statements in this SQL return a result set.
  *
  * A statement starts at the beginning or after a `;` outside brackets and outside a quoted string.
  * `UNION ALL SELECT` is therefore not counted: it follows neither, and it is one result set with
  * the `SELECT` before it.
+ *
+ * **A statement may begin `WITH`.** It was not counted at all until the page-eligibility and
+ * highlights batches arrived, because no batch had used a common table expression and a statement
+ * starting with a keyword other than `SELECT` was taken to return nothing. That was a hole, not a
+ * simplification: `WITH x AS (...) SELECT ... FROM x` returns a result set exactly like a bare
+ * `SELECT`, so a CTE statement added to a batch without its `NextResultAsync` was the one shape
+ * this file is for and the one shape it could not see. The CTE list is entirely parenthesised, so
+ * the statement's real verb is the first keyword after it at bracket depth zero: `SELECT` counts,
+ * and `WITH ... UPDATE` or `WITH ... DELETE` -- which are valid T-SQL -- do not.
  */
 export function resultSetCount(sql) {
   const text = stripSqlComments(sql);
+  const VERBS = /^(select|insert|update|delete|merge)\b/i;
   let depth = 0;
   let inString = false;
   let statementStart = true;
+  /* Set when a statement began `WITH`: the next depth-zero verb then decides that statement,
+     rather than the `WITH` itself. Cleared as soon as a verb is found, so a later `SELECT` inside
+     the same statement -- a `UNION`, or a subquery that happens to sit at depth zero after a
+     closing bracket -- cannot count a second time. */
+  let awaitingVerb = false;
   let count = 0;
 
   for (let i = 0; i < text.length; i += 1) {
@@ -152,6 +167,7 @@ export function resultSetCount(sql) {
     else if (ch === ")") depth -= 1;
     else if (ch === ";" && depth === 0) {
       statementStart = true;
+      awaitingVerb = false;
       continue;
     }
 
@@ -159,7 +175,26 @@ export function resultSetCount(sql) {
 
     if (statementStart && depth === 0) {
       statementStart = false;
-      if (/^select\b/i.test(text.slice(i))) count += 1;
+      if (/^with\b/i.test(text.slice(i))) {
+        awaitingVerb = true;
+        i += 3;
+        continue;
+      }
+      if (VERBS.test(text.slice(i))) {
+        if (/^select\b/i.test(text.slice(i))) count += 1;
+        continue;
+      }
+      continue;
+    }
+
+    if (awaitingVerb && depth === 0) {
+      const rest = text.slice(i);
+      const verb = rest.match(VERBS);
+      if (verb) {
+        awaitingVerb = false;
+        if (/^select\b/i.test(rest)) count += 1;
+        i += verb[0].length - 1;
+      }
     }
   }
   return count;
@@ -231,8 +266,30 @@ test("the SQL batch scanner counts statements, not every SELECT", () => {
                     SELECT a FROM v`),
     1,
   );
-  // A CTE's inner SELECT is inside brackets, and the statement itself starts with WITH.
-  assert.equal(resultSetCount("WITH x AS (SELECT 1 AS n) SELECT n FROM x"), 0);
+  /* A CTE statement returns a result set, and this assertion used to say it returned none.
+     Corrected rather than worked around when the page-eligibility and highlights batches started
+     using CTEs: the old answer would have let a CTE statement be added to a batch with no
+     `NextResultAsync` reading it, which is the exact defect this file exists to catch. */
+  assert.equal(resultSetCount("WITH x AS (SELECT 1 AS n) SELECT n FROM x"), 1);
+  // Two CTE statements in one batch: two result sets.
+  assert.equal(
+    resultSetCount("WITH a AS (SELECT 1 AS n) SELECT n FROM a; WITH b AS (SELECT 2 AS n) SELECT n FROM b"),
+    2,
+  );
+  // A CTE list with several definitions is still one statement.
+  assert.equal(
+    resultSetCount("WITH a AS (SELECT 1 AS n), b AS (SELECT n FROM a) SELECT n FROM b"),
+    1,
+  );
+  // `WITH ... UPDATE` is valid T-SQL and returns nothing.
+  assert.equal(resultSetCount("WITH a AS (SELECT id FROM t) UPDATE t SET x = 1 FROM a"), 0);
+  // A CTE statement mixed with a plain one, in either order.
+  assert.equal(resultSetCount("SELECT 1; WITH a AS (SELECT 1 AS n) SELECT n FROM a"), 2);
+  // A UNION inside a CTE statement is still one result set.
+  assert.equal(
+    resultSetCount("WITH a AS (SELECT 1 AS n UNION SELECT 2) SELECT n FROM a UNION ALL SELECT 9"),
+    1,
+  );
   // Three statements, three result sets, trailing semicolon and all.
   assert.equal(resultSetCount("SELECT 1; SELECT 2; SELECT 3;"), 3);
   // A semicolon in a string literal does not start a statement.

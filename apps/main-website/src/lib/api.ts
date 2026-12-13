@@ -82,12 +82,29 @@ export const PAGE_ELIGIBILITY_TAG = "page-eligibility";
 /** The category tree, the segments and the locality lists: everything a taxonomy edit changes. */
 export const TAXONOMY_TAG = "taxonomy";
 
+/**
+ * What staff curate onto the homepage: the popular-categories row with its icons, the scrolling
+ * strip, and the featured, trending and named shelves.
+ *
+ * One tag for both reads, because one set of screens changes them -- Popular Categories, Scrolling
+ * Text, Featured and the shelf editor -- and every call to `/api/revalidate` expires every tag in
+ * this list anyway, so splitting them would buy no precision.
+ *
+ * Both reads were cached for 300 seconds and carried no tag at all, which is the same defect the
+ * sitemap had: the staff screens do call `revalidatePublicPages(["/"])` on save, and that re-renders
+ * the homepage, but the re-render then reads the same still-valid shared fetch and renders the old
+ * answer. So uploading a category icon or reordering a shelf looked like it had not worked for up
+ * to five minutes, with nothing a staff member could press to hurry it.
+ */
+export const HOMEPAGE_TAG = "homepage";
+
 /** Every tag this website will act on, for the revalidation endpoint to check against. */
 export const CACHE_TAGS = [
   PAGE_META_TAG,
   SITEMAP_TAG,
   PAGE_ELIGIBILITY_TAG,
   TAXONOMY_TAG,
+  HOMEPAGE_TAG,
 ] as const;
 
 /**
@@ -247,7 +264,13 @@ export async function getHighlights(city: string): Promise<Highlights> {
   const empty: Highlights = { featured: [], trending: [], trendingWindowDays: 30, featuredGroups: [] };
   try {
     const query = new URLSearchParams({ city });
-    return (await getJson<Highlights>(`/api/v1/public/listings/highlights?${query.toString()}`, 300)) ?? empty;
+    return (
+      (await getJson<Highlights>(
+        `/api/v1/public/listings/highlights?${query.toString()}`,
+        300,
+        [HOMEPAGE_TAG],
+      )) ?? empty
+    );
   } catch {
     return empty;
   }
@@ -712,7 +735,7 @@ export async function getPublicPlans(): Promise<PublicPlan[]> {
 export async function getHomepageCuration(): Promise<HomepageCuration> {
   const empty: HomepageCuration = { popularCategories: [], scrollingText: [] };
   try {
-    return (await getJson<HomepageCuration>("/api/v1/public/homepage", 300)) ?? empty;
+    return (await getJson<HomepageCuration>("/api/v1/public/homepage", 300, [HOMEPAGE_TAG])) ?? empty;
   } catch {
     return empty;
   }

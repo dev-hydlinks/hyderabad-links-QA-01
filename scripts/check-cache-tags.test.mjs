@@ -130,6 +130,8 @@ test("the reads a staff change can invalidate each carry the right tag", () => {
     [/page-eligibility",\s*\n?\s*\d+,\s*\n?\s*\[PAGE_ELIGIBILITY_TAG\]/, "the indexing verdicts"],
     [/\d+,\s*\[PAGE_META_TAG\]/, "the SEO overrides"],
     [/resolve\?path=\$\{encodeURIComponent\(path\)\}`,\s*\n?\s*\d+,\s*\n?\s*\[TAXONOMY_TAG\]/, "path resolution"],
+    [/highlights\?\$\{query\.toString\(\)\}`,\s*\n?\s*\d+,\s*\n?\s*\[HOMEPAGE_TAG\]/, "the homepage shelves"],
+    [/public\/homepage",\s*\n?\s*\d+,\s*\n?\s*\[HOMEPAGE_TAG\]/, "the popular categories and the strip"],
   ];
 
   for (const [pattern, what] of expectations) {

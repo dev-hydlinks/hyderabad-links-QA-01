@@ -48,17 +48,30 @@ public static class PublicHomepageEndpoints
         return group;
     }
 
+    /// <summary>
+    /// Both lists in one round trip.
+    ///
+    /// <para>
+    /// They were two commands on two pooled connections, and the second bought nothing by being
+    /// separate: neither read feeds the other. The QA database is in Sydney and the API is in
+    /// Central India, so a round trip is about 140 ms of ocean whatever it asks for -- this
+    /// endpoint answered in 379 ms and now answers in about 260 ms, which is one trip instead of
+    /// two. Read positionally; <c>scripts/check-batched-result-sets.test.mjs</c> fails the build if
+    /// a statement is ever added here without the <c>NextResultAsync</c> that reads it.
+    /// </para>
+    /// </summary>
     private static async Task<IResult> GetHomepage(SqlDatabase db, IMediaStorage storage, CancellationToken ct)
     {
         var categories = new List<PopularCategoryDto>();
-        await using (var command = db.CreateCommand(
+        await using var command = db.CreateCommand(
             /* `parent_slug` is sent only for a subcategory, and that CASE is the whole point of
                it. The website builds a card's address as `/{parentSlug}/{slug}` when a parent is
                present and `/{slug}` when it is not -- so once S0030 gave every category a segment,
                an unconditional `parent.slug` turned the card for Restaurants and Food into
                /food/restaurants-and-food, which is not a page. A segment and a category are both
                one path segment deep; only a subcategory is two. */
-            @"SELECT c.slug, c.name,
+            @"-- 1. The categories staff put at the front of the homepage.
+              SELECT c.slug, c.name,
                      CASE WHEN c.level = 2 THEN parent.slug END AS parent_slug,
                      c.icon_key, c.icon_storage_key
               FROM dbo.categories c
@@ -68,35 +81,36 @@ public static class PublicHomepageEndpoints
                 -- A row whose parent was retired has no public URL, so it cannot be a card. For a
                 -- subcategory that parent is its category; for a category it is its segment.
                 AND (c.parent_id IS NULL OR parent.is_active = 1)
-              ORDER BY c.sort_order, c.name"))
-        await using (var reader = await command.ExecuteReaderAsync(ct))
+              ORDER BY c.sort_order, c.name;
+
+              -- 2. The scrolling strip across the top of the page.
+              SELECT message, url FROM dbo.scrolling_texts
+              WHERE is_active = 1 ORDER BY sort_order, id;");
+
+        await using var reader = await command.ExecuteReaderAsync(ct);
+
+        // ---- set 1: the cards under the search box ----------------------------------------------
+        while (await reader.ReadAsync(ct))
         {
-            while (await reader.ReadAsync(ct))
-            {
-                categories.Add(new PopularCategoryDto(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3),
-                    /* The URL is built here rather than stored, so moving the bucket or putting a
-                       CDN in front of it is one setting and not an UPDATE over every row. The
-                       storage key is what the row holds. */
-                    reader.IsDBNull(4) ? null : storage.PublicUrl(reader.GetString(4))));
-            }
+            categories.Add(new PopularCategoryDto(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                /* The URL is built here rather than stored, so moving the bucket or putting a CDN
+                   in front of it is one setting and not an UPDATE over every row. The storage key
+                   is what the row holds. */
+                reader.IsDBNull(4) ? null : storage.PublicUrl(reader.GetString(4))));
         }
 
+        // ---- set 2: the scrolling strip ---------------------------------------------------------
         var lines = new List<ScrollingTextDto>();
-        await using (var command = db.CreateCommand(
-            @"SELECT message, url FROM dbo.scrolling_texts
-              WHERE is_active = 1 ORDER BY sort_order, id"))
-        await using (var reader = await command.ExecuteReaderAsync(ct))
+        await reader.NextResultAsync(ct);
+        while (await reader.ReadAsync(ct))
         {
-            while (await reader.ReadAsync(ct))
-            {
-                lines.Add(new ScrollingTextDto(
-                    reader.GetString(0),
-                    reader.IsDBNull(1) ? null : reader.GetString(1)));
-            }
+            lines.Add(new ScrollingTextDto(
+                reader.GetString(0),
+                reader.IsDBNull(1) ? null : reader.GetString(1)));
         }
 
         return Results.Ok(new HomepageDto(categories, lines));

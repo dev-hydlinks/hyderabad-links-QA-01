@@ -99,57 +99,56 @@ public static class PublicHighlightsEndpoints
         JOIN dbo.categories cat ON cat.id = lc.category_id
         JOIN dbo.listing_entitlements e ON e.listing_id = li.id";
 
+    /// <summary>
+    /// Everything the homepage's shelves need, in one round trip.
+    ///
+    /// <para>
+    /// <b>What this used to cost.</b> Four reads on four pooled connections: the Featured shelf,
+    /// the Trending shelf, the list of named shelves, and then <i>one more per named shelf</i>. The
+    /// N+1 was deliberate and was written down as such -- at most four shelves, and the page is
+    /// cached -- but the premise under it was that a round trip is cheap. It is not: the QA database
+    /// is in Sydney and the API is in Central India, so every one of them is about 140 ms of ocean
+    /// whatever it asks for. With no named shelves at all this endpoint answered in 539 ms; with
+    /// the four it allows it would have been near 1.1 s, every time the 300-second cache lapsed.
+    /// </para>
+    ///
+    /// <para>
+    /// It is now one command with four result sets, and the fourth covers every named shelf at once
+    /// through a <c>ROW_NUMBER</c> window rather than a query each. So the cost no longer depends on
+    /// how many shelves staff have made, which is the part that matters: the previous shape got
+    /// slower as the feature got used.
+    /// </para>
+    ///
+    /// <para>
+    /// Read positionally, and an unread result set is silently dropped rather than raised --
+    /// <c>scripts/check-batched-result-sets.test.mjs</c> counts the statements against the
+    /// <c>NextResultAsync</c> calls and fails the build if they disagree.
+    /// </para>
+    /// </summary>
     private static async Task<IResult> GetHighlights(
         string? city,
         SqlDatabase db,
         IMediaStorage storage,
         CancellationToken ct)
     {
-        var featured = await ReadFeatured(db, storage, city, ct);
-        var trending = await ReadTrending(db, storage, city, ct);
-
-        var groups = await ReadFeaturedGroups(db, storage, city, ct);
-
-        return Results.Ok(new HighlightsDto(featured, trending, TrendingWindowDays, groups));
-    }
-
-    /// <summary>
-    /// The listings a super admin has chosen, most recently chosen first (S0017).
-    ///
-    /// This was "every listing with a paid Verified period running", which made the shelf a list of
-    /// whoever had paid rather than a recommendation anyone stood behind. It is now a decision, taken
-    /// on the super-admin surface and recorded with who took it.
-    ///
-    /// `status = 'active'` is still checked here even though featuring refuses a listing that is not
-    /// live: a featured listing can be suspended afterwards, and the homepage must drop it the moment
-    /// it is, rather than keep a card that leads to a page the public cannot see.
-    /// </summary>
-    private static async Task<List<HighlightDto>> ReadFeatured(
-        SqlDatabase db, IMediaStorage storage, string? city, CancellationToken ct)
-    {
         await using var command = db.CreateCommand($@"
+            -- 1. Featured: the listings a super admin chose for the default shelf (S0017).
+            --
+            --    `status = 'active'` is checked here even though featuring refuses a listing that
+            --    is not live: a featured listing can be suspended afterwards, and the homepage must
+            --    drop it the moment it is, rather than keep a card that leads to a page the public
+            --    cannot see.
             SELECT TOP (@take) {CardColumns}
             {CardJoins}
             WHERE li.status = 'active'
               AND li.featured_at IS NOT NULL
               AND li.homepage_group_id IS NULL
               AND (@city IS NULL OR c.slug = @city)
-            ORDER BY li.featured_at DESC, li.name");
-        command.Parameters.AddWithValue("take", ShelfSize);
-        command.Parameters.AddWithValue("city", (object?)city ?? DBNull.Value);
+            ORDER BY li.featured_at DESC, li.name;
 
-        return await ReadCards(command, storage, ct);
-    }
-
-    /// <summary>
-    /// Ranked by real events inside the window. The three counts are summed with no weighting: an
-    /// enquiry, a favourite and a review each count once, because any weighting between them would
-    /// be a number this project made up.
-    /// </summary>
-    private static async Task<List<HighlightDto>> ReadTrending(
-        SqlDatabase db, IMediaStorage storage, string? city, CancellationToken ct)
-    {
-        await using var command = db.CreateCommand($@"
+            /* 2. Trending: ranked by real events inside the window. The three counts are summed
+                  with no weighting -- an enquiry, a favourite and a review each count once, because
+                  any weighting between them would be a number this project made up. */
             WITH window_start AS (SELECT DATEADD(day, -@days, SYSDATETIMEOFFSET()) AS since),
             activity AS (
                 SELECT li.id AS listing_id,
@@ -169,100 +168,119 @@ public static class PublicHighlightsEndpoints
             WHERE li.status = 'active'
               AND a.events > 0
               AND (@city IS NULL OR c.slug = @city)
-            ORDER BY a.events DESC, li.published_at DESC, li.name");
+            ORDER BY a.events DESC, li.published_at DESC, li.name;
+
+            -- 3. The named shelves staff have made, in the order they chose.
+            SELECT id, slug, title, subtitle FROM dbo.homepage_groups
+            WHERE is_active = 1 ORDER BY sort_order, id;
+
+            /* 4. The cards for every named shelf, in one pass.
+ 
+                  `ROW_NUMBER` partitioned by the shelf gives each one its own top @take without a
+                  query each, and the ordering inside a partition is the one the per-shelf query
+                  used. `homepage_group_id` and `rn` are selected last on purpose: the card columns
+                  keep their ordinals, so `ReadCard` below is the same reader it was for the three
+                  sets above and the four lists cannot drift apart in shape. `group_id` is read by
+                  name rather than by position, so adding a card column cannot disturb it. */
+            WITH shelved AS (
+                SELECT {CardColumns},
+                       li.homepage_group_id AS group_id,
+                       ROW_NUMBER() OVER (PARTITION BY li.homepage_group_id
+                                          ORDER BY li.featured_at DESC, li.name) AS rn
+                {CardJoins}
+                WHERE li.status = 'active'
+                  AND li.featured_at IS NOT NULL
+                  AND li.homepage_group_id IS NOT NULL
+                  AND (@city IS NULL OR c.slug = @city)
+            )
+            SELECT * FROM shelved WHERE rn <= @take ORDER BY group_id, rn;");
         command.Parameters.AddWithValue("take", ShelfSize);
         command.Parameters.AddWithValue("days", TrendingWindowDays);
         command.Parameters.AddWithValue("city", (object?)city ?? DBNull.Value);
 
-        return await ReadCards(command, storage, ct);
-    }
-
-    private static async Task<List<HighlightDto>> ReadCards(
-        Microsoft.Data.SqlClient.SqlCommand command, IMediaStorage storage, CancellationToken ct)
-    {
-        var cards = new List<HighlightDto>();
-
         await using var reader = await command.ExecuteReaderAsync(ct);
+
+        // ---- set 1: Featured --------------------------------------------------------------------
+        var featured = new List<HighlightDto>();
+        while (await reader.ReadAsync(ct)) featured.Add(ReadCard(reader, storage));
+
+        // ---- set 2: Trending --------------------------------------------------------------------
+        await reader.NextResultAsync(ct);
+        var trending = new List<HighlightDto>();
+        while (await reader.ReadAsync(ct)) trending.Add(ReadCard(reader, storage));
+
+        // ---- set 3: the shelves themselves ------------------------------------------------------
+        await reader.NextResultAsync(ct);
+        var shelves = new List<(int Id, string Slug, string Title, string? Subtitle)>();
         while (await reader.ReadAsync(ct))
         {
-            var slug = reader.GetString(0);
-            var citySlug = reader.GetString(2);
-            var localitySlug = reader.GetString(3);
-            var categorySlug = reader.GetString(5);
-
-            cards.Add(new HighlightDto(
-                slug,
+            shelves.Add((
+                reader.GetInt32(0),
                 reader.GetString(1),
-                citySlug,
-                localitySlug,
-                reader.GetString(4),
-                categorySlug,
-                reader.GetString(6),
-                reader.IsDBNull(7) ? null : reader.GetString(7),
-                reader.GetString(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9),
-                PublicUrl.ForListing(citySlug, localitySlug, categorySlug, slug)!,
-                reader.IsDBNull(10) ? null : storage.PublicUrl(reader.GetString(10)),
-                reader.IsDBNull(11) ? null : storage.PublicUrl(reader.GetString(11)),
-                Verified: reader.GetBoolean(12)));
+                reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3)));
         }
 
-        return cards;
+        // ---- set 4: their cards, grouped by shelf -----------------------------------------------
+        await reader.NextResultAsync(ct);
+        var cardsByShelf = new Dictionary<int, List<HighlightDto>>();
+        /* By name, not by ordinal, and this is the one column in the file read that way. The card
+           columns are positional because they are shared by all four sets and cannot move
+           independently; `group_id` sits after them, so its ordinal depends on how many card
+           columns there happen to be. Adding one to `CardColumns` -- an ordinary thing to do --
+           would silently shift it, and `GetInt32` on a string column throws while `GetInt32` on
+           another integer column would not. */
+        var groupIdColumn = reader.GetOrdinal("group_id");
+        while (await reader.ReadAsync(ct))
+        {
+            var groupId = reader.GetInt32(groupIdColumn);
+            if (!cardsByShelf.TryGetValue(groupId, out var cards))
+            {
+                cards = [];
+                cardsByShelf[groupId] = cards;
+            }
+            cards.Add(ReadCard(reader, storage));
+        }
+
+        /* A shelf with no live listings is left out entirely rather than rendered as a heading over
+           nothing, which is the same rule the Featured and Trending shelves follow. */
+        var groups = shelves
+            .Where(shelf => cardsByShelf.ContainsKey(shelf.Id))
+            .Select(shelf => new FeaturedGroupDto(
+                shelf.Slug, shelf.Title, shelf.Subtitle, cardsByShelf[shelf.Id]))
+            .ToList();
+
+        return Results.Ok(new HighlightsDto(featured, trending, TrendingWindowDays, groups));
     }
 
     /// <summary>
-    /// The named shelves, each with its own listings.
+    /// One card from the row the reader is on.
     ///
-    /// One query for the groups and one per group for its cards. That is N+1, and it is the right
-    /// trade here: there are at most four active groups (SuperAdminHomepageGroupEndpoints caps it),
-    /// the alternative is a window function over every featured listing that the card join makes
-    /// awkward to read, and this page is cached. Readability wins at this size.
-    ///
-    /// A group with no live listings is left out entirely rather than rendered as a heading over
-    /// nothing, which is the same rule the Featured and Trending shelves follow.
+    /// Takes the reader rather than a command, because all four result sets are now read from one.
+    /// The thirteen card columns are `CardColumns` in order, so every set reads the same ordinals
+    /// and set 4's two extra columns sit after them where they cannot disturb this.
     /// </summary>
-    private static async Task<List<FeaturedGroupDto>> ReadFeaturedGroups(
-        SqlDatabase db, IMediaStorage storage, string? city, CancellationToken ct)
+    private static HighlightDto ReadCard(Microsoft.Data.SqlClient.SqlDataReader reader, IMediaStorage storage)
     {
-        var groups = new List<(int Id, string Slug, string Title, string? Subtitle)>();
+        var slug = reader.GetString(0);
+        var citySlug = reader.GetString(2);
+        var localitySlug = reader.GetString(3);
+        var categorySlug = reader.GetString(5);
 
-        await using (var command = db.CreateCommand(
-            @"SELECT id, slug, title, subtitle FROM dbo.homepage_groups
-              WHERE is_active = 1 ORDER BY sort_order, id"))
-        await using (var reader = await command.ExecuteReaderAsync(ct))
-        {
-            while (await reader.ReadAsync(ct))
-            {
-                groups.Add((
-                    reader.GetInt32(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3)));
-            }
-        }
-
-        var shelves = new List<FeaturedGroupDto>();
-        foreach (var group in groups)
-        {
-            await using var command = db.CreateCommand($@"
-                SELECT TOP (@take) {CardColumns}
-                {CardJoins}
-                WHERE li.status = 'active'
-                  AND li.featured_at IS NOT NULL
-                  AND li.homepage_group_id = @group
-                  AND (@city IS NULL OR c.slug = @city)
-                ORDER BY li.featured_at DESC, li.name");
-            command.Parameters.AddWithValue("take", ShelfSize);
-            command.Parameters.AddWithValue("group", group.Id);
-            command.Parameters.AddWithValue("city", (object?)city ?? DBNull.Value);
-
-            var cards = await ReadCards(command, storage, ct);
-            if (cards.Count > 0)
-            {
-                shelves.Add(new FeaturedGroupDto(group.Slug, group.Title, group.Subtitle, cards));
-            }
-        }
-
-        return shelves;
+        return new HighlightDto(
+            slug,
+            reader.GetString(1),
+            citySlug,
+            localitySlug,
+            reader.GetString(4),
+            categorySlug,
+            reader.GetString(6),
+            reader.IsDBNull(7) ? null : reader.GetString(7),
+            reader.GetString(8),
+            reader.IsDBNull(9) ? null : reader.GetString(9),
+            PublicUrl.ForListing(citySlug, localitySlug, categorySlug, slug)!,
+            reader.IsDBNull(10) ? null : storage.PublicUrl(reader.GetString(10)),
+            reader.IsDBNull(11) ? null : storage.PublicUrl(reader.GetString(11)),
+            Verified: reader.GetBoolean(12));
     }
 }

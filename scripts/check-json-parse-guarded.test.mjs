@@ -79,8 +79,12 @@ const stripComments = (source) =>
  * means deciding, per caller, what a missing body should look like on screen — worth doing, and
  * worth doing on its own rather than inside a release.
  */
+/* The line number is counted in the comment-stripped file, so it moves whenever code is added
+   above it -- adding HOMEPAGE_TAG shifted it from 74 to 78. That is the intended failure mode: the
+   stale-entry test below turns the drift into a build failure naming the old line, rather than
+   letting the entry quietly permit whatever lands on 74 next. */
 const ALLOWED = new Map([
-  ["apps/main-website/src/lib/api.ts:74", "getJson: the throw is the public site's error boundary"],
+  ["apps/main-website/src/lib/api.ts:78", "getJson: the throw is the public site's error boundary"],
 ]);
 
 test("every inline response.json() sits inside a try block", () => {
