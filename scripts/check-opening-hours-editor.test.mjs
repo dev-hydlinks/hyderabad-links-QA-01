@@ -22,6 +22,13 @@ import { fileURLToPath } from "node:url";
  * So any interval beyond the first is shown, carried in hidden fields, and re-sent on save. It goes
  * only when the owner ticks it off, or when they switch the whole day off. That is the rule this
  * file exists to keep.
+ *
+ * <b>Two later changes, both the owner's.</b> "Open always" is a switch above the week that saves
+ * 00:00-23:59 on all seven days (`lib/always-open`), read before anything else in the action so
+ * the per-day fields cannot contradict it. And `<input type="time">` was replaced by
+ * `TimeSpinner`, which gives hour, minute and am/pm their own arrows and still posts "HH:mm"
+ * under the same two field names -- so every rule below about what is sent is unchanged, and the
+ * tests that cared about the markup now check the component instead.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +43,8 @@ const form = read(...hoursDir, "HoursForm.tsx");
 const code = (source) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 const formCode = code(form);
 const action = read(...hoursDir, "actions.ts");
+const spinner = read("apps", "main-website", "src", "components", "account", "TimeSpinner.tsx");
+const alwaysOpen = read("apps", "main-website", "src", "lib", "always-open.ts");
 const migration = read("database", "sqlserver", "migrations", "S0019__opening_hours.sql");
 
 test("each day has a switch", () => {
@@ -51,14 +60,67 @@ test("each day has exactly two time fields", () => {
   assert.ok(!formCode.includes("opens-${day}b"), "The second opening box is back.");
   assert.ok(!formCode.includes("closes-${day}b"), "The second closing box is back.");
 
-  const timeInputs = [...formCode.matchAll(/type="time"/g)].length;
-  assert.equal(timeInputs, 2, `Expected two time inputs in the day row, found ${timeInputs}.`);
+  // Two spinners a day, and nothing else that could post a time.
+  const spinners = [...formCode.matchAll(/<TimeSpinner\b/g)].length;
+  assert.equal(spinners, 2, `Expected two time controls in the day row, found ${spinners}.`);
+  assert.ok(
+    !formCode.includes('type="time"'),
+    "The native time input is back alongside the spinner; one of the two will not be posted.",
+  );
 });
 
-test("times are typed or stepped, and nothing coarser is imposed", () => {
-  // A native time input accepts a typed value and steps on the arrow keys. A coarse `step` would
-  // make an existing 09:05 invalid, which is why there is none.
-  assert.ok(!/step=\{(?!60\})/.test(formCode), "A step coarser than a minute would reject stored times.");
+test("the time control posts HH:mm under the name the form gives it", () => {
+  /* The whole contract between the spinner and the action: one hidden input, named by the caller,
+     holding a 24-hour time. Everything else about the control is presentation. */
+  assert.match(spinner, /<input type="hidden" name=\{name\} value=\{format\(time\)\} \/>/);
+  assert.match(
+    spinner,
+    /`\$\{String\(hour\)\.padStart\(2, "0"\)\}:\$\{String\(minute\)\.padStart\(2, "0"\)\}`/,
+    "The posted value must stay HH:mm; the API and the database read nothing else.",
+  );
+});
+
+test("every arrow is a button that cannot submit the week by itself", () => {
+  /* These sit inside the hours form. A `<button>` with no type is a submit button, so a press of
+     the up arrow would have saved the whole week instead of changing an hour. */
+  assert.match(spinner, /type="button"/);
+  // Over the markup only: the component's own documentation says the word `<button>` as prose.
+  assert.ok(
+    !/<button(?![^>]*type=)/.test(code(spinner)),
+    "A button inside the hours form with no explicit type defaults to submit.",
+  );
+  // And it is still reachable and announced: arrows are labelled, the value is a live region.
+  assert.match(spinner, /label=\{`\$\{label\}, up`\}/);
+  assert.match(spinner, /aria-label=\{label\}/);
+  assert.match(spinner, /aria-live="polite"/);
+});
+
+test("stepping one column never moves another", () => {
+  // 12 wraps to 1 rather than to 1pm, and 55 minutes wraps to 00 rather than into the next hour.
+  assert.match(spinner, /\(\(hour12 - 1 \+ by \+ 12\) % 12\) \+ 1/);
+  assert.match(spinner, /\(time\.minute \+ by \* 5 \+ 60\) % 60/);
+});
+
+test("Open always saves the whole week and is decided on the server", () => {
+  // The switch itself.
+  assert.match(form, /name="always"/);
+  assert.match(form, /Open always/);
+
+  /* Read before the seven days, so a post that carries both the switch and a contradicting day
+     cannot get the days. This is the ordering the test is really about. */
+  const alwaysAt = action.indexOf('formData.get("always")');
+  const dayAt = action.indexOf("`open-${day}`");
+  assert.ok(alwaysAt !== -1, "The save does not read the Open always switch.");
+  assert.ok(alwaysAt < dayAt, "Open always must be decided before the per-day fields are read.");
+  assert.match(action, /saveOpeningHours\(listingId, alwaysOpenWeek\(\)\)/);
+
+  // And what "always" means is stated once, where the form, the action and the panel all read it.
+  assert.match(alwaysOpen, /export const ALWAYS_OPENS = "00:00";/);
+  assert.match(alwaysOpen, /export const ALWAYS_CLOSES = "23:59";/);
+  assert.ok(
+    !/00:00["`]\s*\)?\s*$/m.test(alwaysOpen.split("ALWAYS_CLOSES")[1] ?? ""),
+    "00:00 to 00:00 would be refused by listing_opening_hours_not_empty.",
+  );
 });
 
 test("a closed day stores nothing, decided by the switch and not by the boxes", () => {

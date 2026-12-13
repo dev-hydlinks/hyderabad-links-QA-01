@@ -209,7 +209,16 @@ test("a key may not be recorded without the size the ledger needs", () => {
     !migration.includes("icon_byte_size IS NOT NULL"),
     "S0047 was edited after being applied; add a migration instead",
   );
-  assert.match(contract, /\[48\] = "Adds a CHECK constraint only/);
+  /* S0048 was listed in `SchemaContract.ToleratedAbove` while the minimum was 47 -- it adds a
+     CHECK and nothing the API reads. The minimum is 49 now (S0049, the contact person), so the
+     entry is gone: `SchemaContractTests` refuses one at or below the minimum, and a constraint
+     that must be applied is not something a deployment may tolerate the absence of. What this
+     test cares about is that the constraint exists and that S0047 was not edited underneath its
+     journal, and both are asserted above. */
+  assert.ok(
+    !/\[48\] = /.test(contract),
+    "S0048 is at or below the minimum schema version now; it may not be listed as tolerable",
+  );
 });
 
 test("the key cannot be influenced by the uploaded filename", () => {
@@ -221,8 +230,16 @@ test("the key cannot be influenced by the uploaded filename", () => {
 });
 
 test("the build declares that it needs S0047", () => {
-  // Both endpoints select icon_storage_key unconditionally: against S0046 the homepage answers 500.
-  assert.match(contract, /public const int MinimumSchemaVersion = 47;/);
+  /* Both endpoints select icon_storage_key unconditionally: against S0046 the homepage answers
+     500. The declared minimum has since been raised past 47 -- to 49, by S0049's contact-person
+     columns -- so what this asserts is "at least 47", which is the claim this file is about.
+     Pinning the exact number here made an unrelated migration fail a test about category icons. */
+  const [, declared] = /public const int MinimumSchemaVersion = (\d+);/.exec(contract) ?? [];
+  assert.ok(declared !== undefined, "SchemaContract does not declare a minimum schema version");
+  assert.ok(
+    Number(declared) >= 47,
+    `the build must require S0047 or later for the uploaded icon; it declares ${declared}`,
+  );
 });
 
 // ---------------------------------------------------------------- the staff screen

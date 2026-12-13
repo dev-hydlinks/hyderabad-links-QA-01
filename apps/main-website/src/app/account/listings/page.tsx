@@ -196,6 +196,38 @@ export default async function MyListingsPage({ searchParams }: Props) {
                   <StatusBadge status={listing.status} />
                 </div>
 
+                {/* Which plan this listing is on, said on the listing itself.
+
+                    It was only ever said on the plans screen, which meant the answer to "is this
+                    one the one I paid for?" lived somewhere other than the card the owner was
+                    looking at. A plan is per listing, so an owner with one Verified business and
+                    two free ones had no way to tell them apart here at all.
+
+                    Not drawn on a placeholder: a listing nobody has saved has no plan worth
+                    discussing, and offering to sell one for a row that may never be filled in is
+                    a sales pitch in the wrong place. */}
+                {!listing.isPlaceholder ? (
+                  <p className="mt-3 flex flex-wrap items-center gap-2">
+                    {listing.verified ? (
+                      <span className="rounded-full bg-brand-700 px-3 py-1 text-[11px] font-black tracking-wide text-white uppercase">
+                        <span aria-hidden="true">&#10003;</span> Verified listing
+                      </span>
+                    ) : (
+                      <>
+                        <span className="rounded-full bg-neutral-100 px-3 py-1 text-[11px] font-black tracking-wide text-neutral-700 uppercase">
+                          Free listing
+                        </span>
+                        <Link
+                          href={`/account/listings/${listing.id}/subscription`}
+                          className="inline-flex min-h-6 items-center text-sm font-black text-brand-700 hover:underline"
+                        >
+                          Upgrade listing <span aria-hidden="true">&rarr;</span>
+                        </Link>
+                      </>
+                    )}
+                  </p>
+                ) : null}
+
                 <p className="mt-3 text-sm text-muted">{describeStatus(listing.status).help}</p>
 
                 {/* A new listing nobody has saved yet. It is in this list so its owner can get

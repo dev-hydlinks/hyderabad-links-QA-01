@@ -143,6 +143,7 @@ public static class StagedListings
               INSERT INTO dbo.listings
                   (business_id, locality_id, slug, name, description, address_line, pincode,
                    location, phone_primary, phone_whatsapp, email, website_url, managed_by,
+                   contact_name, contact_phone, contact_role,
                    status, source, created_by_user_id, plan_slug, staged_for_listing_id)
               OUTPUT INSERTED.id INTO @new (id)
               SELECT li.business_id, li.locality_id,
@@ -151,6 +152,7 @@ public static class StagedListings
                      li.name, li.description, li.address_line, li.pincode,
                      li.location, li.phone_primary, li.phone_whatsapp, li.email, li.website_url,
                      li.managed_by,
+                     li.contact_name, li.contact_phone, li.contact_role,
                      'draft', li.source, @user, li.plan_slug, li.id
               FROM dbo.listings li
               WHERE li.id = @published;
@@ -235,6 +237,12 @@ public static class StagedListings
                   email = staged.email,
                   website_url = staged.website_url,
                   managed_by = staged.managed_by,
+                  /* The contact person (S0049), with the rest. Left out, an owner who corrected
+                     their manager's number on a live listing would have been approved and still
+                     be publishing the old one. */
+                  contact_name = staged.contact_name,
+                  contact_phone = staged.contact_phone,
+                  contact_role = staged.contact_role,
                   /* The area, and the map point that goes with it.
 
                      An owner may move their business to another area, and on a listing that is

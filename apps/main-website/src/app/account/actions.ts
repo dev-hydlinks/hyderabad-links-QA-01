@@ -15,7 +15,7 @@ import { OTHER_VALUE } from "@/lib/searchable-other";
 import { clearSessionCookies, readTokens } from "@/lib/session";
 import type { ListingFormState } from "./form-state";
 
-const FIELDS = ["name", "categorySlug", "localitySlug", "addressLine", "pincode", "phonePrimary", "phoneWhatsapp", "websiteUrl", "managedBy", "description"] as const;
+const FIELDS = ["name", "categorySlug", "localitySlug", "addressLine", "pincode", "phonePrimary", "phoneWhatsapp", "websiteUrl", "managedBy", "contactName", "contactPhone", "contactRole", "description"] as const;
 
 
 function readInput(formData: FormData): { input: ListingFormInput; values: Record<string, string> } {

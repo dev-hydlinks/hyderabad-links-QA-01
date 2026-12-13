@@ -17,7 +17,7 @@ import { LockIcon } from "@/components/account/VerifiedFeatures";
  * with a padlock beside the ones the plan does not include, and the screen itself explains what
  * upgrading would unlock. A feature you cannot see is a feature you cannot want.
  */
-export function ListingNav({ listingId, current, editAction, editHref }: Props) {
+export function ListingNav({ listingId, current, editAction, editHref, verified }: Props) {
   /* What is left is business information and the plan.
      The rows that used to be here -- edit, preview, photos, hours, about, links -- are sections of
      the editor now, which is why there is one row for it rather than six.
@@ -30,7 +30,24 @@ export function ListingNav({ listingId, current, editAction, editHref }: Props) 
      will be; they are reached from Services rather than from here. */
   const items: { key: ListingScreen; href: string; label: string; locked?: boolean }[] = [
     { key: "edit", href: editHref ?? `/account/listings/${listingId}/edit`, label: "Listing details" },
-    { key: "subscription", href: `/account/listings/${listingId}/subscription`, label: "Plan and payment" },
+    /* "Upgrade listing", not "Plan and payment".
+
+       The screen behind it has not changed: it is the listing's plan page, and it is where Proceed
+       to payment lives. What changed is the name, on the owner's instruction, and the reason is
+       worth keeping. "Plan and payment" is the name of the sidebar item that lists every listing's
+       plan and the payments made -- a place to look things up. This row is the one place where a
+       single listing is bought, and giving the two the same name made the dashboard look as though
+       it had the same screen twice. The sidebar keeps its name; this one says what pressing it is
+       for.
+
+       A listing that is already on the plan says "Manage plan" instead. Telling somebody to
+       upgrade something they have already paid for is the kind of small lie that makes an owner
+       wonder whether their payment went through. */
+    {
+      key: "subscription",
+      href: `/account/listings/${listingId}/subscription`,
+      label: verified ? "Manage plan" : "Upgrade listing",
+    },
   ];
 
   return (
@@ -90,10 +107,8 @@ type Props = {
   /**
    * Whether the listing's plan is in force right now.
    *
-   * Not read today -- the two rows that did, Promote and Ads, moved to Services -- so it is not
-   * destructured below. It stays on the props rather than being deleted because every caller
-   * already works it out and the next locked row will want it; the padlock is still rendered for
-   * any row that sets `locked`.
+   * Read again, by the plan row: it is "Upgrade listing" on a free listing and "Manage plan" on
+   * one that is already paid for. The padlock is still rendered for any row that sets `locked`.
    */
   verified: boolean;
 };

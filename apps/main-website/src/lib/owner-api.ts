@@ -45,6 +45,14 @@ export type OwnerListing = {
   managedBy: string | null;
 
   /**
+   * The contact person a customer should ask for (S0049). Asked of every listing on every plan,
+   * and published on every plan — which is what separates it from `managedBy`, a Verified field.
+   */
+  contactName: string | null;
+  contactPhone: string | null;
+  contactRole: string | null;
+
+  /**
    * The plan this one listing is on. Each listing is paid for separately, so a user with three
    * businesses can hold a Verified plan on two and leave the third Free — which is why this is on
    * the listing and not on the account.
@@ -183,6 +191,10 @@ export type ListingFormInput = {
   websiteUrl: string;
   /** Who to ask for. A Verified field; the API ignores it on a listing that may not set one. */
   managedBy?: string;
+  /** The contact person (S0049). Every plan, so nothing here is dropped by the API. */
+  contactName?: string;
+  contactPhone?: string;
+  contactRole?: string;
   /** True when the owner pressed Submit. Absent or false is Save Changes. */
   submitForReview?: boolean;
 };
@@ -214,6 +226,9 @@ function toPayload(input: ListingFormInput) {
     phoneWhatsapp: orNull(input.phoneWhatsapp),
     websiteUrl: orNull(input.websiteUrl),
     managedBy: orNull(input.managedBy),
+    contactName: orNull(input.contactName),
+    contactPhone: orNull(input.contactPhone),
+    contactRole: orNull(input.contactRole),
     /* Which button was pressed. The API creates a draft and leaves an existing listing where
        it is unless this is true, so omitting it is the safe default rather than a silent
        submission. */
@@ -732,10 +747,32 @@ export type SubscriptionSummary = {
   subscribedPlanSlug: string;
 };
 
+/**
+ * One payment, as the dashboard lists it.
+ *
+ * Every attempt is here, not only the ones that worked: `status` is created, pending, paid, failed
+ * or refunded. An owner looking for "did my payment go through" is usually looking for the one
+ * that did not. There is no card or bank detail in this — the API stores none.
+ */
+export type OwnerPayment = {
+  id: number;
+  listingId: number;
+  listingName: string;
+  amountPaise: number;
+  currency: string;
+  status: string;
+  provider: string;
+  providerPaymentId: string | null;
+  paidAt: string | null;
+  createdAt: string;
+};
+
 export type Subscriptions = {
   items: SubscriptionSummary[];
   paidPlan: PaidPlan | null;
   paymentsAvailable: boolean;
+  /** The last twenty across every listing, newest first. Empty until something is bought. */
+  recentPayments: OwnerPayment[];
 };
 
 /** Every listing's plan in one request, rather than one request per listing. */

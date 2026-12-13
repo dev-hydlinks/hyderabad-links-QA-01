@@ -75,6 +75,9 @@ const FIELD_SECTIONS: Record<string, string> = {
   phonePrimary: SECTION.details,
   phoneWhatsapp: SECTION.details,
   websiteUrl: SECTION.details,
+  contactName: SECTION.details,
+  contactPhone: SECTION.details,
+  contactRole: SECTION.details,
   description: SECTION.details,
 };
 
@@ -238,6 +241,9 @@ export default async function EditListingPage({ params, searchParams }: Props) {
     phoneWhatsapp: listing.phoneWhatsapp,
     websiteUrl: listing.websiteUrl,
     managedBy: listing.managedBy,
+    contactName: listing.contactName,
+    contactPhone: listing.contactPhone,
+    contactRole: listing.contactRole,
     description: listing.description,
   };
 
@@ -386,7 +392,14 @@ export default async function EditListingPage({ params, searchParams }: Props) {
         <span aria-hidden="true">&larr;</span> Back to my listings
       </Link>
 
-      <div className="mt-4 border-b border-line pb-5">
+      {/* A panel, not a bare block. The dashboard's background is a dotted pattern, and this
+          header -- the category line, the business name, the status, the completion figure and the
+          nav -- was the one part of the page sitting straight on top of it, so the text read as
+          loose on the dots while every section below it sat on a card. A translucent white panel
+          with a soft border puts something between the two without hiding the pattern: at 70%
+          opacity the dots still show through, which keeps the page looking like one page rather
+          than a white box pasted onto a textured one. */}
+      <div className="mt-4 rounded-2xl border border-line/70 bg-white/70 px-5 py-5 shadow-[0_6px_20px_#002a340a] backdrop-blur-[2px] sm:px-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[11px] font-black tracking-[0.22em] text-muted">
@@ -543,6 +556,9 @@ export default async function EditListingPage({ params, searchParams }: Props) {
           phoneWhatsapp: shown.phoneWhatsapp ?? "",
           websiteUrl: shown.websiteUrl ?? "",
           managedBy: shown.managedBy ?? "",
+          contactName: shown.contactName ?? "",
+          contactPhone: shown.contactPhone ?? "",
+          contactRole: shown.contactRole ?? "",
           description: shown.description ?? "",
         }}
         fieldSections={FIELD_SECTIONS}

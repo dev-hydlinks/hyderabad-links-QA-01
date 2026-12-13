@@ -97,7 +97,16 @@ public static class OwnerListingEndpoints
         /// Whether it reaches the public page is decided by the public read, and whether it may be
         /// changed is decided by <see cref="Verified"/>.
         /// </summary>
-        string? ManagedBy = null);
+        string? ManagedBy = null,
+
+        /// <summary>
+        /// The contact person a customer should ask for (S0049): their name, their own number and
+        /// what they do there. Available on every plan and published on every plan, which is what
+        /// separates it from <see cref="ManagedBy"/> -- that one is part of the Verified plan.
+        /// </summary>
+        string? ContactName = null,
+        string? ContactPhone = null,
+        string? ContactRole = null);
 
     /// <param name="ListingId">The staged copy's own id. This is what the editor opens.</param>
     /// <param name="Status">draft (private), pending_review (in the queue) or rejected (with a note).</param>
@@ -117,7 +126,8 @@ public static class OwnerListingEndpoints
                  e.effective_plan_slug, e.effective_plan_name, e.is_verified, e.paid_until,
                  (SELECT COUNT_BIG(*) FROM dbo.listing_alerts a
                   WHERE a.listing_id = li.id AND a.acknowledged_at IS NULL) AS open_alerts,
-                 li.staged_for_listing_id, li.is_placeholder, li.managed_by
+                 li.staged_for_listing_id, li.is_placeholder, li.managed_by,
+                 li.contact_name, li.contact_phone, li.contact_role
           FROM dbo.listings li
           JOIN dbo.business_members bm ON bm.business_id = li.business_id AND bm.user_id = @user
           JOIN dbo.listing_entitlements e ON e.listing_id = li.id
@@ -738,7 +748,10 @@ public static class OwnerListingEndpoints
             PendingChanges: null,
             StagedForListingId: r.IsDBNull(24) ? null : r.GetInt64(24),
             IsPlaceholder: r.GetBoolean(25),
-            ManagedBy: r.IsDBNull(26) ? null : r.GetString(26));
+            ManagedBy: r.IsDBNull(26) ? null : r.GetString(26),
+            ContactName: r.IsDBNull(27) ? null : r.GetString(27),
+            ContactPhone: r.IsDBNull(28) ? null : r.GetString(28),
+            ContactRole: r.IsDBNull(29) ? null : r.GetString(29));
     }
 
     private static async Task<OwnerListingDto?> LoadOwned(SqlConnection conn, SqlTransaction? tx, long userId, long listingId, CancellationToken ct)

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { rupees } from "@/lib/format";
 import { getSubscriptions } from "@/lib/owner-api";
-import { formatDate } from "@hl/dates";
+import { formatDate, formatDateTime } from "@hl/dates";
 
 export const metadata: Metadata = { title: "Plans and payment" };
 
@@ -18,6 +18,17 @@ export const metadata: Metadata = { title: "Plans and payment" };
  * The plan state for each listing is whatever the API reports — derived from the subscription period
  * against the clock — so a lapsed listing arrives as Free with the date it ended, and this page does
  * not work out expiry for itself.
+ *
+ * <b>Panes, not a list.</b> The listings were a divided list of one-line rows, which is the right
+ * shape for a directory and the wrong one here: each listing has a plan, a state, a date and a
+ * thing to do about it, and four facts squeezed onto one line read as a table with no headings.
+ * One card per listing gives each of them room, and the cards sit in a grid so three listings are
+ * still three things on one screen.
+ *
+ * <b>And the payments.</b> An owner could buy the plan and then find nowhere in the dashboard that
+ * said they had — the only record was the e-mail from the gateway. "Recent transactions" is that
+ * record: every attempt, not only the ones that worked, because the one somebody comes looking for
+ * is usually the one that failed.
  */
 export default async function SubscriptionsPage() {
   const result = await getSubscriptions();
@@ -32,6 +43,9 @@ export default async function SubscriptionsPage() {
   }
 
   const { items, paidPlan, paymentsAvailable } = result.data;
+  /* Defaulted rather than destructured bare: this field arrived with S0049's release, and a
+     browser holding a page from the deployment before it would otherwise map over undefined. */
+  const recentPayments = result.data.recentPayments ?? [];
   const verifiedCount = items.filter((item) => item.verified).length;
 
   return (
@@ -101,39 +115,125 @@ export default async function SubscriptionsPage() {
             {verifiedCount} of {items.length} {items.length === 1 ? "listing" : "listings"} verified
           </p>
 
-          <ul className="mt-3 divide-y divide-line rounded-2xl border border-line bg-white">
+          <ul className="mt-3 grid gap-4 sm:grid-cols-2">
             {items.map((item) => (
-              <li key={item.listingId} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-                <div className="min-w-0">
-                  <p className="font-black text-ink">{item.listingName}</p>
-                  <p className="mt-0.5 text-sm text-muted">
-                    {item.planName} plan
-                    {item.verified && item.paidUntil
-                      ? ` · until ${formatDate(item.paidUntil)}`
-                      : !item.verified && item.subscribedPlanSlug !== "free" && item.paidUntil
-                        ? ` · Verified ended ${formatDate(item.paidUntil)}`
-                        : ""}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-3">
+              <li
+                key={item.listingId}
+                className="flex flex-col rounded-2xl border border-line bg-white p-5 shadow-[0_8px_22px_#002a340b]"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <p className="min-w-0 font-black text-ink">{item.listingName}</p>
                   {item.verified ? (
                     <span className="rounded-full bg-brand-700 px-3 py-1 text-[11px] font-black tracking-wide text-white uppercase">
                       Verified
                     </span>
-                  ) : null}
+                  ) : (
+                    <span className="rounded-full bg-neutral-100 px-3 py-1 text-[11px] font-black tracking-wide text-neutral-700 uppercase">
+                      Free
+                    </span>
+                  )}
+                </div>
+
+                <p className="mt-2 text-sm text-muted">
+                  <span className="font-bold text-ink">{item.planName} plan</span>
+                  {item.verified && item.paidUntil
+                    ? ` · until ${formatDate(item.paidUntil)}`
+                    : !item.verified && item.subscribedPlanSlug !== "free" && item.paidUntil
+                      ? ` · Verified ended ${formatDate(item.paidUntil)}`
+                      : ""}
+                </p>
+
+                <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-line pt-4">
                   <Link
                     href={`/account/listings/${item.listingId}/subscription`}
                     className="inline-flex min-h-6 items-center text-sm font-black text-brand-700 hover:underline"
                   >
-                    {item.verified ? "Manage" : "Get Verified"} <span aria-hidden="true">&rarr;</span>
+                    {item.verified ? "Manage plan" : "Upgrade listing"}{" "}
+                    <span aria-hidden="true">&rarr;</span>
+                  </Link>
+                  <Link
+                    href={`/account/listings/${item.listingId}/edit`}
+                    className="inline-flex min-h-6 items-center text-sm font-bold text-muted hover:underline"
+                  >
+                    Edit listing
                   </Link>
                 </div>
               </li>
             ))}
           </ul>
+
+          {/* ------------------------------------------------------------- recent transactions */}
+          <section className="mt-10">
+            <h2 className="text-lg font-black text-brand-800">Recent transactions</h2>
+            {recentPayments.length === 0 ? (
+              <p className="mt-2 text-sm text-muted">
+                Nothing yet. Payments for the Verified plan will be listed here, including any that
+                did not go through.
+              </p>
+            ) : (
+              <>
+                <p className="mt-1 text-sm text-muted">
+                  Every payment across your listings, newest first. Quote the reference if you need
+                  to ask us about one.
+                </p>
+                <ul className="mt-3 divide-y divide-line rounded-2xl border border-line bg-white">
+                  {recentPayments.map((payment) => (
+                    <li
+                      key={payment.id}
+                      className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 py-4"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-black text-ink">{payment.listingName}</p>
+                        <p className="mt-0.5 text-sm text-muted">
+                          {/* `paidAt` for one that went through, `createdAt` for one that did not:
+                              an attempt that never completed has no paid_at, and showing a blank
+                              there is how somebody concludes the record is broken. */}
+                          {formatDateTime(payment.paidAt ?? payment.createdAt)}
+                          {payment.providerPaymentId ? (
+                            <>
+                              {" · "}
+                              <span className="break-all">{payment.providerPaymentId}</span>
+                            </>
+                          ) : null}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-black text-ink">{rupees(payment.amountPaise)}</span>
+                        <PaymentStatus status={payment.status} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
         </>
       )}
     </>
+  );
+}
+
+/**
+ * One payment's state, in the owner's words rather than the gateway's.
+ *
+ * `created` and `pending` are the same thing to somebody reading this — a payment that was started
+ * and has not finished — so they are shown as one. They are kept apart in the database because the
+ * webhook and the return URL distinguish them, which is a fact about the gateway and not about the
+ * owner's money.
+ */
+function PaymentStatus({ status }: { status: string }) {
+  const { label, className } =
+    status === "paid"
+      ? { label: "Paid", className: "bg-green-100 text-green-900" }
+      : status === "failed"
+        ? { label: "Failed", className: "bg-red-100 text-red-900" }
+        : status === "refunded"
+          ? { label: "Refunded", className: "bg-amber-100 text-amber-900" }
+          : { label: "Not completed", className: "bg-neutral-100 text-neutral-700" };
+
+  return (
+    <span className={`rounded-full px-3 py-1 text-[11px] font-black tracking-wide uppercase ${className}`}>
+      {label}
+    </span>
   );
 }

@@ -126,7 +126,18 @@ public static class PublicDirectoryEndpoints
         /// again once a paid period lapses, because the SELECT gates it on the same entitlement
         /// that drives the badge. The name the owner saved is not deleted by a lapse.
         /// </summary>
-        string? ManagedBy);
+        string? ManagedBy,
+
+        /// <summary>
+        /// The contact person the owner typed in (S0049): who to ask for, the number to reach
+        /// them on and what they do there. <b>Not gated on the plan</b>, unlike
+        /// <see cref="ManagedBy"/> -- it is asked of every listing on every plan, so publishing it
+        /// only for the paid ones would be asking a free owner for something nobody ever sees.
+        /// Any of the three may be null; the page draws the block when there is a name.
+        /// </summary>
+        string? ContactName,
+        string? ContactPhone,
+        string? ContactRole);
 
     /// <param name="Kind">offering, language or amenity.</param>
     public sealed record PublicAttributeDto(string Kind, string Label);
@@ -506,7 +517,9 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
                         than filtered out afterwards, so the name a lapsed listing saved is kept in
                         the row and simply stops being published -- the same bargain the link
                         labels strike (S0029) and over-allowance media strikes (D10). */
-                     CASE WHEN e.is_verified = 1 THEN li.managed_by END AS managed_by
+                     CASE WHEN e.is_verified = 1 THEN li.managed_by END AS managed_by,
+                     -- The contact person (S0049), on every plan: no CASE, nothing to gate on.
+                     li.contact_name, li.contact_phone, li.contact_role
               FROM dbo.listings li
               JOIN dbo.listing_entitlements e ON e.listing_id = li.id
               JOIN dbo.localities lo ON lo.id = li.locality_id
@@ -572,7 +585,10 @@ ORDER BY CASE WHEN l.name LIKE @prefix ESCAPE '\' THEN 0
             extras.Faqs,
             extras.Content,
             extras.Attributes,
-            reader.IsDBNull(18) ? null : reader.GetString(18)));
+            reader.IsDBNull(18) ? null : reader.GetString(18),
+            reader.IsDBNull(19) ? null : reader.GetString(19),
+            reader.IsDBNull(20) ? null : reader.GetString(20),
+            reader.IsDBNull(21) ? null : reader.GetString(21)));
     }
 
     /// <summary>Everything a listing page needs beyond its own row, read in one round trip.</summary>

@@ -215,6 +215,60 @@ export function ListingForm({
         />
       </Field>
 
+      {/* The contact person (S0049). Three fields, on every plan, every one of them optional and
+          every one typed in: the person a customer should ask for is often not the person who
+          registered the business, so neither the name nor the number is inferred from the account.
+
+          Separate from "Business managed by" below, which is a Verified-plan field. The public
+          page shows this block when there is a name here and falls back to that line otherwise, so
+          a listing never prints two names for the same person. */}
+      <fieldset className="grid gap-5 rounded-xl border border-line bg-surface p-4">
+        <legend className="px-1 text-sm font-black text-ink">Contact person (optional)</legend>
+        <p className="-mt-1 text-[13px] text-muted">
+          Who a customer should ask for, and how to reach them. Shown on your public listing page.
+        </p>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field id="contactName" label="Name" error={e.contactName}>
+            <input
+              id="contactName"
+              name="contactName"
+              defaultValue={v.contactName}
+              maxLength={120}
+              placeholder="Ravi Kumar"
+              className={fieldClass}
+              {...aria("contactName")}
+            />
+          </Field>
+          <Field id="contactRole" label="Their role" error={e.contactRole}>
+            <input
+              id="contactRole"
+              name="contactRole"
+              defaultValue={v.contactRole}
+              maxLength={60}
+              placeholder="Manager"
+              className={fieldClass}
+              {...aria("contactRole")}
+            />
+          </Field>
+        </div>
+        <Field
+          id="contactPhone"
+          label="Their phone number"
+          help="A 10-digit Indian mobile number. It can be the same as the business number."
+          error={e.contactPhone}
+        >
+          <input
+            id="contactPhone"
+            name="contactPhone"
+            type="tel"
+            defaultValue={v.contactPhone}
+            inputMode="numeric"
+            className={fieldClass}
+            {...aria("contactPhone")}
+          />
+        </Field>
+      </fieldset>
+
       {/* Who to ask for. A Verified field (S0041): the API ignores a submitted value on a listing
           that may not set one, so this is the screen agreeing with that rather than the control. */}
       {canSetManagedBy ? (

@@ -142,7 +142,7 @@ public static class SchemaContract
        The alternative -- probing for the column and omitting the icon when it is absent -- was
        rejected for the reason it is always rejected here: it turns a deployment-order mistake into
        a site that looks fine and is quietly missing a feature, found weeks later. */
-    public const int MinimumSchemaVersion = 47;
+    public const int MinimumSchemaVersion = 49;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately
@@ -162,21 +162,10 @@ public static class SchemaContract
     /// </summary>
     public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>
     {
-        /* S0048 is the one entry, and it is here rather than as a raised minimum because it is
-           honest: it adds a CHECK constraint and the API reads no column that S0047 did not already
-           give it. The application never depends on that constraint to behave correctly -- the icon
-           endpoints write `icon_storage_key` and `icon_byte_size` in one statement or clear both in
-           one statement, so they cannot produce the row it refuses.
-
-           What the constraint is for is everything that is not those endpoints: a repair script, a
-           later endpoint, a row fixed by hand. So this build runs against a database without it,
-           and a database without it is one bad UPDATE away from a storage ledger that cannot be
-           balanced. Apply it; this entry says the deployment need not wait for it. */
-        [48] = "Adds a CHECK constraint only. The API reads no new column and cannot write the row "
-             + "it refuses, so this build runs with or without it. S0047 is the one that must be "
-             + "applied first.",
-
-        /* Otherwise empty, because the minimum is otherwise the highest migration present.
+        /* Empty again. S0048's entry lived here while the minimum was 47: it adds a CHECK
+           constraint and nothing else, so the API ran with or without it. The minimum is 49 now,
+           which is at or above it, and `SchemaContractTests` refuses an entry there -- rightly, as
+           this dictionary is a statement about what may be *absent*, and S0048 may not be any more.
 
            S0039 and S0040 were listed here while the minimum was 38, each with the reason this
            build could run without it: S0039's three notification kinds are written after the
@@ -201,5 +190,12 @@ public static class SchemaContract
            the attributes screen, the public listing page and the plan screen all fail rather than
            degrade, so the migration has to be applied before this API is deployed -- not after,
            which is the order S0029 and S0039 could use and this one cannot. */
+
+        /* S0049 is why the minimum moved from 47 to 49. This build reads `listings.contact_name`,
+           `listings.contact_phone` and `listings.contact_role` in the owner's listing SELECT and
+           in the public detail SELECT, with no COL_LENGTH probe and no fallback, and it writes all
+           three on every listing save. Against an S0048 database the owner's editor and every
+           public listing page fail outright rather than degrade, so the migration goes on before
+           this API does. 48 is swept up with it: there is no database that has 49 and not 48. */
     };
 }

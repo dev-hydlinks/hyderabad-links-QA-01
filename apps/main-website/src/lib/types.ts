@@ -98,6 +98,14 @@ export type ListingDetail = {
    * that drives the badge, so this page shows what it is given rather than deciding.
    */
   managedBy: string | null;
+  /**
+   * The contact person the owner typed in (S0049): who to ask for, their own number and what they
+   * do there. On every plan, so unlike `managedBy` these do not disappear when a plan lapses. Any
+   * of the three may be null; the page draws the block only when there is a name.
+   */
+  contactName: string | null;
+  contactPhone: string | null;
+  contactRole: string | null;
 };
 
 /** `kind` is "offering", "language" or "amenity". */

@@ -42,6 +42,15 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: monorepoRoot,
   turbopack: { root: monorepoRoot },
   poweredByHeader: false,
+
+  /* The same cap the main website raises, and for the same reason: staff upload a listing's video
+     through a Server Action, and Next.js refuses a Server Action body over 1 MB by default --
+     before the action runs, so the only thing the uploader sees is the error boundary. 8 MB leaves
+     room for the multipart envelope around a 5 MiB MP4. The API still decides. */
+  experimental: {
+    serverActions: { bodySizeLimit: "8mb" },
+  },
+
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

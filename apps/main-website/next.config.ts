@@ -74,6 +74,21 @@ const nextConfig: NextConfig = {
   turbopack: { root: monorepoRoot },
   poweredByHeader: false,
 
+  /* Every upload on this site goes through a Server Action, and Next.js caps a Server Action body
+     at 1 MB unless it is told otherwise. A photo is at most 500 KB, so photos always worked; a
+     video is allowed up to 5 MiB (`MAX_VIDEO_BYTES`), so every video over 1 MB was rejected by the
+     framework before the action ran. The owner saw no upload error -- the request never reached our
+     code -- only the page's error boundary saying the page could not be loaded, with a digest and
+     nothing to act on.
+
+     8 MB, not 5: the body is multipart form data, so it carries boundaries, headers and the other
+     fields besides the file itself, and a limit set exactly at the file limit would refuse a file
+     that is exactly at it. The real control is still the API, which re-checks the size and walks
+     the container's own bytes. */
+  experimental: {
+    serverActions: { bodySizeLimit: "8mb" },
+  },
+
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

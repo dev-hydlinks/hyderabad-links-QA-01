@@ -18,7 +18,13 @@ public sealed record ListingInput(
     double? Latitude,
     double? Longitude,
     /// <summary>Who to ask for (S0041). A Verified field; the plan is checked where it is saved.</summary>
-    string? ManagedBy = null)
+    string? ManagedBy = null,
+    /// <summary>The contact person's name (S0049). Every plan; typed in, never inferred.</summary>
+    string? ContactName = null,
+    /// <summary>The contact person's own number (S0049). Normalised like every other phone here.</summary>
+    string? ContactPhone = null,
+    /// <summary>What the contact person does there -- Owner, Manager, Front desk (S0049).</summary>
+    string? ContactRole = null)
 {
     /// <summary>
     /// Whether the owner pressed Submit rather than Save Changes.
@@ -49,7 +55,10 @@ public sealed record ValidListing(
     string? WebsiteUrl,
     double? Latitude,
     double? Longitude,
-    string? ManagedBy = null);
+    string? ManagedBy = null,
+    string? ContactName = null,
+    string? ContactPhone = null,
+    string? ContactRole = null);
 
 public sealed record ListingValidationResult(ValidListing? Value, Dictionary<string, string[]> Errors);
 
@@ -59,6 +68,12 @@ public static partial class ListingValidator
 
     /// <summary>`listings.managed_by` is `nvarchar(120)` in S0041.</summary>
     public const int MaxManagedByLength = 120;
+
+    /// <summary>`listings.contact_name` is `nvarchar(120)` in S0049.</summary>
+    public const int MaxContactNameLength = 120;
+
+    /// <summary>`listings.contact_role` is `nvarchar(60)` in S0049.</summary>
+    public const int MaxContactRoleLength = 60;
 
     // A rough box around Hyderabad. A map point outside it is almost certainly a mistake.
     public const double MinLatitude = 17.0, MaxLatitude = 17.9, MinLongitude = 78.0, MaxLongitude = 78.9;
@@ -192,6 +207,43 @@ public static partial class ListingValidator
             Fail("managedBy", "This contains characters that are not allowed (such as < or >).");
         }
 
+        /* The contact person (S0049): a name, a number and a role, all optional and all on every
+           plan. The number goes through the same India normaliser as the business's own, so the
+           page can offer a `tel:` link that works, and a bad one is refused here rather than
+           stored and rendered as a dead link. */
+        var contactName = Clean(input.ContactName);
+        if (contactName is not null && contactName.Length > MaxContactNameLength)
+        {
+            Fail("contactName", $"Keep this under {MaxContactNameLength} characters.");
+        }
+        else if (contactName is not null && HasBadCharacters(contactName, allowNewlines: false))
+        {
+            Fail("contactName", "This contains characters that are not allowed (such as < or >).");
+        }
+
+        string? contactPhone = null;
+        if (Clean(input.ContactPhone) is { } contactPhoneRaw)
+        {
+            if (PhoneNumber.TryNormalizeIndia(contactPhoneRaw, out var normalised))
+            {
+                contactPhone = normalised;
+            }
+            else
+            {
+                Fail("contactPhone", "Enter a valid 10-digit Indian mobile number.");
+            }
+        }
+
+        var contactRole = Clean(input.ContactRole);
+        if (contactRole is not null && contactRole.Length > MaxContactRoleLength)
+        {
+            Fail("contactRole", $"Keep this under {MaxContactRoleLength} characters.");
+        }
+        else if (contactRole is not null && HasBadCharacters(contactRole, allowNewlines: false))
+        {
+            Fail("contactRole", "This contains characters that are not allowed (such as < or >).");
+        }
+
         if (input.Latitude.HasValue != input.Longitude.HasValue)
         {
             Fail("latitude", "Send both latitude and longitude, or neither.");
@@ -209,7 +261,7 @@ public static partial class ListingValidator
         }
 
         return new ListingValidationResult(
-            new ValidListing(name!, description, city, locality, category!, address, pincode, phonePrimary!, phoneWhatsapp, website, input.Latitude, input.Longitude, managedBy),
+            new ValidListing(name!, description, city, locality, category!, address, pincode, phonePrimary!, phoneWhatsapp, website, input.Latitude, input.Longitude, managedBy, contactName, contactPhone, contactRole),
             errors);
     }
 

@@ -137,9 +137,40 @@ function factsFor(listing: ListingDetail): { label: string; value: React.ReactNo
       ),
     });
   }
-  /* Null unless the listing is Verified: the API gates it in the SELECT, so there is nothing to
-     decide here. */
-  if (listing.managedBy) {
+  /* The contact person the owner typed in (S0049): who to ask for, what they do there, and the
+     number to reach *them* on, which is often not the number on the shutter. On every plan.
+
+     One fact, not three: "Ravi Kumar (Manager)" with the number under it reads as a person, while
+     three rows of a table read as three unrelated facts about a business. */
+  if (listing.contactName || listing.contactPhone) {
+    facts.push({
+      label: "Contact person",
+      value: (
+        <span className="block">
+          {listing.contactName ? (
+            <span className="font-bold text-ink">
+              {listing.contactName}
+              {listing.contactRole ? (
+                <span className="font-medium text-muted"> &middot; {listing.contactRole}</span>
+              ) : null}
+            </span>
+          ) : null}
+          {listing.contactPhone ? (
+            <a
+              href={telHref(listing.contactPhone)}
+              className="mt-0.5 inline-flex min-h-6 items-center text-brand-700 hover:underline"
+            >
+              {listing.contactPhone}
+            </a>
+          ) : null}
+        </span>
+      ),
+    });
+  } else if (listing.managedBy) {
+    /* The Verified-plan line (S0041), kept as the fallback rather than shown beside the block
+       above: both name a person to ask for, and a page that prints two of them is a page that
+       makes a visitor choose. Null unless the listing is Verified -- the API gates it in the
+       SELECT, so there is nothing to decide here. */
     facts.push({ label: "Managed by", value: listing.managedBy });
   }
   if (listing.websiteUrl) {

@@ -1,13 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import type { OpeningInterval } from "@/lib/owner-api";
+import { TimeSpinner } from "@/components/account/TimeSpinner";
+import { ALWAYS_CLOSES, ALWAYS_OPENS, isAlwaysOpen } from "@/lib/always-open";
 import { saveHoursAction, type HoursState } from "./actions";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-
-const INPUT =
-  "rounded-lg border border-line px-3 py-2 text-sm outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-100";
 
 /**
  * The week: one switch and two times for each day.
@@ -27,17 +26,29 @@ const INPUT =
  * already has a lunch break has not lost it -- see the note on `extras` below. Only the editor is
  * simpler.
  *
- * <b>`<input type="time">` rather than a custom picker.</b> It is native, so it is already keyboard
- * and screen-reader accessible, it accepts a time typed straight in, its arrow keys and spinner
- * step the value up and down, and on a phone it opens the system time wheel. `step` is left at its
- * default of one minute on purpose: a coarser step would make a time already stored as 09:05
- * invalid, and the editor's job is not to reject what the business actually does.
+ * <b>Open always.</b> One switch at the top, for a business that never closes -- a 24-hour
+ * pharmacy, a petrol pump, a hospital. It saves 00:00 to 23:59 on all seven days, which is what the
+ * table already understands, so nothing downstream needed a new idea: the public page reads the
+ * same seven rows and says "Open 24 hours" when it recognises them. With it on, the seven-day grid
+ * is hidden rather than disabled -- there is nothing to answer, and leaving fourteen greyed fields
+ * on screen would suggest otherwise.
+ *
+ * <b>Arrows rather than `<input type="time">`.</b> The native control was here first and was
+ * chosen for good reasons; it was replaced on the owner's instruction because of how it behaves on
+ * a desktop browser -- a 24-hour box whose spinner only appears on hover. `TimeSpinner` gives each
+ * of hour, minute and am/pm its own pair of arrows, keeps the keyboard and screen-reader
+ * behaviour, and still posts "HH:mm". See the note on that component.
  */
 export function HoursForm({ listingId, initial }: { listingId: number; initial: OpeningInterval[] }) {
   const [state, formAction, pending] = useActionState<HoursState, FormData>(
     saveHoursAction.bind(null, listingId),
     {},
   );
+
+  /* Whether this business never closes. Seeded from what is stored, so an owner who saved it last
+     week opens the form and finds the switch already on rather than a week of 00:00-23:59 rows
+     they have to recognise for themselves. */
+  const [always, setAlways] = useState(() => isAlwaysOpen(initial));
 
   /**
    * A day's intervals, earliest first: the one the two fields edit, and any others.
@@ -58,9 +69,35 @@ export function HoursForm({ listingId, initial }: { listingId: number; initial: 
 
   return (
     <form action={formAction} className="rounded-xl border border-line bg-white p-5 shadow-[0_8px_22px_#002a340b]">
-      <p className="text-sm text-muted">
-        Switch off any day you are closed. Times that run past midnight are fine &mdash; put{" "}
-        <strong>18:00</strong> to <strong>02:00</strong>.
+      {/* The one question that makes the other seven unnecessary. */}
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-brand-200 bg-brand-50 p-4">
+        <input
+          type="checkbox"
+          name="always"
+          checked={always}
+          onChange={(event) => setAlways(event.target.checked)}
+          className="mt-0.5 size-4 rounded border-line text-brand-700 focus:ring-2 focus:ring-brand-100"
+        />
+        <span className="text-sm">
+          <span className="block font-black text-brand-800">Open always</span>
+          <span className="mt-0.5 block text-muted">
+            Open 24 hours, every day. Tick this and you do not need to fill in any day or time
+            below.
+          </span>
+        </span>
+      </label>
+
+      {always ? (
+        <p className="mt-4 text-sm text-muted">
+          Your listing will say <strong>Open 24 hours</strong> and will always show as open. Untick
+          the switch to set the days and times yourself.
+        </p>
+      ) : null}
+
+      <div hidden={always}>
+      <p className="mt-5 text-sm text-muted">
+        Switch off any day you are closed. Times that run past midnight are fine &mdash; set{" "}
+        <strong>6:00 PM</strong> to <strong>2:00 AM</strong>.
       </p>
 
       <div className="mt-5 grid gap-3">
@@ -82,23 +119,19 @@ export function HoursForm({ listingId, initial }: { listingId: number; initial: 
               </label>
 
               <div className="grid gap-2 min-[560px]:flex min-[560px]:flex-wrap min-[560px]:items-center">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="time"
+                <div className="flex flex-wrap items-center gap-2">
+                  <TimeSpinner
                     name={`opens-${day}`}
-                    defaultValue={first?.opens ?? ""}
-                    aria-label={`${name} opening time`}
-                    className={INPUT}
+                    value={first?.opens ?? ""}
+                    label={`${name} opening time`}
                   />
                   <span aria-hidden="true" className="text-muted">
                     &ndash;
                   </span>
-                  <input
-                    type="time"
+                  <TimeSpinner
                     name={`closes-${day}`}
-                    defaultValue={first?.closes ?? ""}
-                    aria-label={`${name} closing time`}
-                    className={INPUT}
+                    value={first?.closes ?? ""}
+                    label={`${name} closing time`}
                   />
                 </div>
 
@@ -127,6 +160,7 @@ export function HoursForm({ listingId, initial }: { listingId: number; initial: 
             </div>
           );
         })}
+      </div>
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-4">

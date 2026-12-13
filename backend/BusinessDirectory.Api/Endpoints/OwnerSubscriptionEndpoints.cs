@@ -62,10 +62,38 @@ public static class OwnerSubscriptionEndpoints
         DateTimeOffset? PaidUntil,
         string SubscribedPlanSlug);
 
+    /// <summary>
+    /// One payment this owner's listings have been through, newest first.
+    /// </summary>
+    /// <remarks>
+    /// Read straight from <c>dbo.subscription_payments</c>, joined to the owner's listings through
+    /// <c>business_members</c>, so an owner sees their own and nobody else's. <b>Every status is
+    /// listed, not only the successful ones</b>: an owner who tried to pay and was refused needs to
+    /// see that attempt more than they need to see the ones that worked -- hiding it is how
+    /// somebody ends up paying twice.
+    ///
+    /// Nothing identifying the instrument is here, and there is nothing to leak: the table holds no
+    /// card, UPI or bank detail. <c>ProviderPaymentId</c> is the gateway's own reference, which is
+    /// what a support conversation needs to quote.
+    /// </remarks>
+    public sealed record PaymentDto(
+        long Id,
+        long ListingId,
+        string ListingName,
+        long AmountPaise,
+        string Currency,
+        string Status,
+        string Provider,
+        string? ProviderPaymentId,
+        DateTimeOffset? PaidAt,
+        DateTimeOffset CreatedAt);
+
     public sealed record SubscriptionsDto(
         List<SubscriptionSummaryDto> Items,
         PaidPlanDto? PaidPlan,
-        bool PaymentsAvailable);
+        bool PaymentsAvailable,
+        /// <summary>The last few payments across all of this owner's listings, newest first.</summary>
+        List<PaymentDto> RecentPayments);
 
     public static RouteGroupBuilder MapOwnerSubscriptionEndpoints(
         this RouteGroupBuilder listings)
@@ -134,11 +162,48 @@ public static class OwnerSubscriptionEndpoints
             }
         }
 
+        /* The payment history, in the same round of work. Capped at twenty: this is "recent
+           transactions" on a dashboard, not an accounting export, and an owner may hold at most
+           five listings. `created_at` orders it rather than `paid_at`, because an attempt that was
+           never paid has no `paid_at` and is exactly the row somebody is looking for.
+
+           Staged copies cannot appear: nothing is ever bought for one -- the subscription routes
+           refuse a staged listing outright -- and the join is on the listing the payment names. */
+        var recentPayments = new List<PaymentDto>();
+
+        await using (var command = new SqlCommand(
+            @"SELECT TOP (20) sp.id, sp.listing_id, li.name, sp.amount_paise, sp.currency,
+                     sp.status, sp.provider, sp.provider_payment_id, sp.paid_at, sp.created_at
+              FROM dbo.subscription_payments sp
+              JOIN dbo.listings li ON li.id = sp.listing_id
+              JOIN dbo.business_members bm
+                ON bm.business_id = li.business_id AND bm.user_id = @user
+              ORDER BY sp.created_at DESC", conn))
+        {
+            command.Parameters.AddWithValue("user", userId);
+
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                recentPayments.Add(new PaymentDto(
+                    reader.GetInt64(0),
+                    reader.GetInt64(1),
+                    reader.GetString(2),
+                    reader.GetInt64(3),
+                    reader.GetString(4),
+                    reader.GetString(5),
+                    reader.GetString(6),
+                    await reader.IsDBNullAsync(7, ct) ? null : reader.GetString(7),
+                    await reader.IsDBNullAsync(8, ct) ? null : reader.GetDateTimeOffset(8),
+                    reader.GetDateTimeOffset(9)));
+            }
+        }
+
         var paidPlan = await ReadPaidPlan(
             conn, null, payments.PlanSlug, payments.PeriodMonths, ct);
 
         return Results.Ok(new SubscriptionsDto(
-            items, paidPlan, gateway.IsConfigured));
+            items, paidPlan, gateway.IsConfigured, recentPayments));
     }
 
     private static async Task<IResult> Get(

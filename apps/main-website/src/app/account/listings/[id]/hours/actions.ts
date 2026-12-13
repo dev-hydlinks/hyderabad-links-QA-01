@@ -1,5 +1,6 @@
 "use server";
 
+import { alwaysOpenWeek } from "@/lib/always-open";
 import { revalidateEditor } from "@/lib/editor-paths";
 import { saveOpeningHours, type OpeningInterval } from "@/lib/owner-api";
 
@@ -18,6 +19,12 @@ export type HoursState = { error?: string; saved?: boolean };
  * once it says the day is open. A day switched off stores nothing, whatever its boxes happen to
  * contain, which is also what makes a hand-made post unable to smuggle hours onto a closed day.
  *
+ * <b>Open always short-circuits all of it.</b> The switch is read before the seven days, and when
+ * it is on the whole week is replaced with 00:00-23:59 on every day -- the day switches, the times
+ * and any split shift are ignored, because the owner has just said the business never closes and
+ * the form hides those fields while it is on. A hand-made post that sends both gets the same
+ * answer, which is the point of deciding it here rather than in the browser.
+ *
  * <b>Why the extras are copied back.</b> `PUT /me/listings/{id}/opening-hours` replaces the whole
  * week, so whatever this function does not send is deleted. The editor offers one pair per day now;
  * a listing that already had a split shift has more than one row for some day, and those rows are
@@ -31,6 +38,16 @@ export async function saveHoursAction(
   _previous: HoursState,
   formData: FormData,
 ): Promise<HoursState> {
+  /* "Open always": all seven days, all day. Checked first, so nothing below runs. */
+  if (formData.get("always") !== null) {
+    const result = await saveOpeningHours(listingId, alwaysOpenWeek());
+    if (!result.ok) {
+      return { error: Object.values(result.fieldErrors)[0] ?? result.message };
+    }
+    revalidateEditor(listingId);
+    return { saved: true };
+  }
+
   const intervals: OpeningInterval[] = [];
 
   for (let day = 0; day < 7; day++) {

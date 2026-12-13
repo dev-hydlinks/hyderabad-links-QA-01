@@ -1,3 +1,4 @@
+import { isAlwaysOpen } from "@/lib/always-open";
 import type { OpenStatus, OpeningHours } from "@/lib/types";
 
 type Props = {
@@ -23,12 +24,19 @@ function friendly(time: string): string {
  *
  * Several intervals on one day are shown on one line — "9am–1pm, 4pm–8pm" — because that is how a
  * sign in a window reads, and a day with no intervals says Closed rather than being left blank.
+ *
+ * A business that is open all day every day gets one line instead of seven. That is what the
+ * owner's "Open always" switch saves — 00:00 to 23:59 on each of the seven days (see
+ * `lib/always-open`) — and printing "12am–11:59pm" seven times is a worse way of saying it than
+ * "Open 24 hours, every day". Nothing about the data is special; only this sentence is.
  */
 export function OpeningHoursPanel({ hours, status }: Props) {
   if (hours.length === 0) {
     // No hours recorded is not the same as closed. Saying nothing is the honest answer.
     return null;
   }
+
+  const alwaysOpen = isAlwaysOpen(hours);
 
   // One row per day, Monday first, so the table has seven rows whether or not each has hours.
   const byDay = Array.from({ length: 7 }, (_, day) => ({
@@ -64,6 +72,9 @@ export function OpeningHoursPanel({ hours, status }: Props) {
         </p>
       ) : null}
 
+      {alwaysOpen ? (
+        <p className="mt-4 text-sm font-bold text-ink">Open 24 hours, every day.</p>
+      ) : (
       <dl className="mt-4 grid gap-1.5">
         {byDay.map(({ day, intervals }) => (
           <div key={day} className="flex items-baseline justify-between gap-4 text-sm">
@@ -76,6 +87,7 @@ export function OpeningHoursPanel({ hours, status }: Props) {
           </div>
         ))}
       </dl>
+      )}
     </section>
   );
 }
