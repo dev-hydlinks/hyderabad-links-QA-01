@@ -4005,3 +4005,23 @@ not by eye — Vercel Deployment Protection answers an unauthenticated fetch wit
 sign-in, and a staff password is needed for the rest. No database row was read or written, no API
 file was changed, and no API deployment is involved: `deploy-qa-api.yml` triggers on `backend/**`,
 which this change does not touch.
+
+### Deployed to QA, 2026-12-13
+
+Commit `d687f39`, pushed to `origin checkpoint/db-target-guard-enforcement` with approval. **No API
+deployment was triggered** and none was wanted: `deploy-qa-api.yml` fires on `backend/**`, the push
+touched none, and `gh run list` shows no new run — the last QA API deployment is still Phase 5's.
+The QA staff website rebuilt on Vercel (team `hyderabad-links`, project
+`hyderabad-links-qa-01-staff-website`, build 18s, **Ready**) and holds the stable alias.
+
+Eleven addresses probed unauthenticated on the deployed site: `/admin`, `/admin/listings` with and
+without `status=all` and each plan, `/admin/listing-changes`, `/super-admin/listings` with each plan,
+`/super-admin/listing-changes` and `/super-admin/moderation`. Every one answers **307** to its own
+surface's sign-in — `?tab=admin` for the admin routes, `?tab=super` for the super ones — with the
+whole query string preserved in `next`, so a sign-in lands on the filtered page that was asked for.
+Nothing 404s, so every row the two sidebars now offer resolves on the deployed build.
+
+That is the end of what can be checked without a staff password: the sidebar's own rendering, the
+chevron, the marked row and the drawer on a phone are still asserted only by the tests and the
+build. **One signed-in look at `/admin/listings` and `/super-admin/listings` is the remaining step**,
+and it is worth doing before this is called finished.
