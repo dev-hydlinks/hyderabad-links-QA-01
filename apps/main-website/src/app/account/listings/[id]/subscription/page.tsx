@@ -8,6 +8,7 @@ import { VerifiedFeatures } from "@/components/account/VerifiedFeatures";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { rupees } from "@/lib/format";
 import { getListingMedia, getListingSubscription, getMyListing } from "@/lib/owner-api";
+import { formatDate } from "@hl/dates";
 
 export const metadata: Metadata = { title: "Plan and payment" };
 
@@ -22,10 +23,6 @@ type Props = {
   searchParams: Promise<{ payment?: string }>;
 };
 
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
-}
 
 /**
  * This listing's plan, and how to buy or renew the paid one.

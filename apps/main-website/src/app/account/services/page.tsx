@@ -3,6 +3,7 @@ import Link from "next/link";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { getServices, listMyListings } from "@/lib/owner-api";
 import { RequestServiceForm, WithdrawButton } from "./ServiceForms";
+import { formatShortDate as formatDate } from "@hl/dates";
 
 export const metadata: Metadata = { title: "Services" };
 
@@ -35,10 +36,6 @@ const STATUS_WORDS: Record<string, { label: string; tone: string }> = {
   declined: { label: "Not this time", tone: "bg-red-50 text-red-900" },
   withdrawn: { label: "You withdrew this", tone: "bg-brand-50 text-muted" },
 };
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-}
 
 export default async function ServicesPage() {
   const [result, listingsResult] = await Promise.all([getServices(), listMyListings()]);

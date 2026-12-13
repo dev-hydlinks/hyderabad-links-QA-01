@@ -4,6 +4,7 @@ import { PageHero } from "@/components/PageHero";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { getBlogPage, getPageMeta, withPageMeta } from "@/lib/api";
 import { absoluteUrl } from "@/lib/format";
+import { formatDate } from "@hl/dates";
 
 /** `?page=` as a positive integer. Anything else, including junk and negatives, means page 1. */
 function pageNumber(raw: string | undefined): number {
@@ -46,10 +47,6 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
    The list is read on every render; there is nothing left here to time. */
 
 type Props = { searchParams: Promise<{ page?: string }> };
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
-}
 
 /**
  * The blog index.

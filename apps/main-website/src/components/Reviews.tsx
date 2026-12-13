@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ReviewComposer } from "@/components/ReviewComposer";
 import type { PublicReview, ReviewSummary } from "@/lib/types";
+import { formatDate } from "@hl/dates";
 
 /**
  * The reviews a visitor sees on a business page: the average, then the approved reviews.
@@ -32,7 +33,7 @@ function ReviewItem({ review }: { review: PublicReview }) {
       <p className="mt-2 leading-relaxed text-ink whitespace-pre-line">{review.body}</p>
       <p className="mt-1.5 text-xs text-muted">
         <time dateTime={review.createdAt}>
-          {new Date(review.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}
+          {formatDate(review.createdAt)}
         </time>
       </p>
     </li>

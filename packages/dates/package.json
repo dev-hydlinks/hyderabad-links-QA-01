@@ -1,0 +1,16 @@
+{
+  "name": "@hl/dates",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Formats every timestamp in India Standard Time, so staff and owners read the clock on their wall.",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts"]
+}

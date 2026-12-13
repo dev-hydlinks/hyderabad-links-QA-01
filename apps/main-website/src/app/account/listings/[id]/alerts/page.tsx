@@ -4,15 +4,11 @@ import { notFound } from "next/navigation";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { getMyListing, listListingAlerts } from "@/lib/owner-api";
 import { acknowledgeAlertAction } from "./actions";
+import { formatDate } from "@hl/dates";
 
 export const metadata: Metadata = { title: "Messages about your listing" };
 
 type Props = { params: Promise<{ id: string }> };
-
-/** The date an owner reads, not an ISO string. */
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
-}
 
 /**
  * What staff have asked the owner to change on one listing.

@@ -7,6 +7,7 @@ import { BRAND_NAME } from "@/lib/brand";
 import { getBlogPost } from "@/lib/api";
 import { absoluteUrl } from "@/lib/format";
 import { JsonLd } from "@/components/JsonLd";
+import { formatDate } from "@hl/dates";
 
 /* **No `revalidate` export, deliberately** — see the note in ../page.tsx. `getBlogPost` is
    `no-store`, so the API is asked on every render and a post moved back to drafts stops being
@@ -14,10 +15,6 @@ import { JsonLd } from "@/components/JsonLd";
    uncached fetch is a build error in Next, not a silent fallback. */
 
 type Props = { params: Promise<{ slug: string }> };
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
-}
 
 /**
  * Per-post metadata, so a shared post arrives with its own title, summary and picture rather than

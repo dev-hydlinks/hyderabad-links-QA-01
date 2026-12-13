@@ -3,13 +3,10 @@ import Link from "next/link";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { rupees } from "@/lib/format";
 import { getSubscriptions } from "@/lib/owner-api";
+import { formatDate } from "@hl/dates";
 
 export const metadata: Metadata = { title: "Plans and payment" };
 
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
-}
 
 /**
  * Every listing's plan in one place, with the paid plan explained once.

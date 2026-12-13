@@ -8,6 +8,7 @@ import { listEnquiries, listMyListings, type OwnerEnquiry } from "@/lib/owner-ap
 import { telHref, whatsappHref } from "@/lib/format";
 import { MAX_PAGE } from "@/lib/pagination";
 import { setStatusAction } from "./actions";
+import { formatShortDate, formatTime } from "@hl/dates";
 
 export const metadata: Metadata = { title: "Enquiries" };
 
@@ -58,7 +59,6 @@ function StatusButton({ id, status, label }: { id: number; status: string; label
 }
 
 function EnquiryCard({ enquiry }: { enquiry: OwnerEnquiry }) {
-  const received = new Date(enquiry.createdAt);
   return (
     <li className="rounded-xl border border-line bg-white p-5 shadow-[0_8px_22px_#002a340b]">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -67,9 +67,9 @@ function EnquiryCard({ enquiry }: { enquiry: OwnerEnquiry }) {
           <h3 className="mt-1 text-lg font-black text-ink">{enquiry.name}</h3>
           <p className="mt-0.5 text-sm text-muted">
             <time dateTime={enquiry.createdAt}>
-              {received.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+              {formatShortDate(enquiry.createdAt)}
               {", "}
-              {received.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+              {formatTime(enquiry.createdAt)}
             </time>
           </p>
         </div>

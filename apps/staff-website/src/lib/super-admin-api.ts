@@ -1,3 +1,4 @@
+import { formatDateTime } from "@hl/dates";
 import { redirect } from "next/navigation";
 import { readTokens } from "./session";
 import type { SessionTokens } from "./session-cookies";
@@ -274,17 +275,14 @@ export const getAudit = (options: { action?: string; entityType?: string; page?:
   return authed<AuditPage>("/api/v1/super-admin/audit" + (suffix ? "?" + suffix : ""));
 };
 
-/** Dates in the format the rest of the staff tools use. */
-export function formatWhen(value: string | null): string {
-  if (!value) return "—";
-  return new Date(value).toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+/**
+ * Short, unambiguous date and time for a reviewer, in India Standard Time.
+ *
+ * These screens render on the server, so the zone can never be "whatever the runtime is": on
+ * Vercel that is UTC, and a reviewer in Hyderabad was reading timestamps 5.5 hours behind their
+ * own watch. @hl/dates pins the zone. See that package for the whole story.
+ */
+export const formatWhen = (value: string | null): string => formatDateTime(value);
 
 // ---- listings: add, correct, archive, delete
 // These moved off the admin surface: an admin reviews what owners submit, and writing a listing is
