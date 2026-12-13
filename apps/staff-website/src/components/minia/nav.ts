@@ -66,6 +66,12 @@ export const PERM = {
 const ALL = "all";
 
 /**
+ * The review queue itself: what the moderation screen defaults to, named so the sidebar row and
+ * the screen's own fallback cannot disagree about which queue "the queue" is.
+ */
+const QUEUE = "pending_review";
+
+/**
  * The Admin sidebar.
  *
  * The original's "Listings" group held Add listing and My listings; the business-owner rows beside
@@ -170,6 +176,20 @@ export const SUPER_ADMIN_NAV: MiniaNavItem[] = [
       { label: "All Listings", href: "/super-admin/listings" },
       { label: "Free Listings", href: "/super-admin/listings?plan=free" },
       { label: "Verified Listings", href: "/super-admin/listings?plan=verified" },
+    ],
+  },
+  {
+    label: "Moderation",
+    icon: "fas fa-clipboard-check",
+    permission: PERM.listingsReview,
+    children: [
+      /* The queue a listing is approved or rejected from. It is `/super-admin/moderation` rather
+         than `/super-admin/listings` because that address is already the listing *management*
+         screen above -- and until this row existed, the most privileged account in the system
+         could manage a listing and could not approve one. */
+      { label: "Submission queue", href: `/super-admin/moderation?status=${QUEUE}` },
+      { label: "All Submissions", href: `/super-admin/moderation?status=${ALL}` },
+      { label: "Rejected", href: "/super-admin/moderation?status=rejected" },
     ],
   },
   {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import type { StaffSurface } from "@/lib/staff-surface";
 import { liveStatusAction } from "../actions";
 import { initialDecisionState } from "../decision-state";
 
@@ -12,8 +13,20 @@ import { initialDecisionState } from "../decision-state";
  *
  * On the theme's form classes. The card around it is the page's, so this is the form only.
  */
-export function LiveStatusForm({ listingId, suspended }: { listingId: number; suspended: boolean }) {
-  const [state, formAction, pending] = useActionState(liveStatusAction.bind(null, listingId), initialDecisionState);
+export function LiveStatusForm({
+  surface,
+  listingId,
+  suspended,
+}: {
+  /** Passed to the action so suspending returns to this listing on the surface in use. */
+  surface: StaffSurface;
+  listingId: number;
+  suspended: boolean;
+}) {
+  const [state, formAction, pending] = useActionState(
+    liveStatusAction.bind(null, surface, listingId),
+    initialDecisionState,
+  );
 
   return (
     <form action={formAction}>

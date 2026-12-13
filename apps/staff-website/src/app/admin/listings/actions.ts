@@ -12,6 +12,7 @@ import {
   suspendListing,
 } from "@/lib/admin-api";
 import { pagesAffectedBy, revalidatePublicPages } from "@/lib/revalidate";
+import { type StaffSurface, bothModerationPaths, moderationPath } from "@/lib/staff-surface";
 import { clearSessionCookies, readTokens } from "@/lib/session";
 import type { AlertState } from "./alert-state";
 import type { CorrectionState } from "./correction-state";
@@ -22,7 +23,12 @@ import type { DecisionState } from "./decision-state";
  * whether this admin may do it: these actions never check permissions themselves, because a server
  * action is just another caller.
  */
-export async function decideAction(listingId: number, _previous: DecisionState, formData: FormData): Promise<DecisionState> {
+export async function decideAction(
+  surface: StaffSurface,
+  listingId: number,
+  _previous: DecisionState,
+  formData: FormData,
+): Promise<DecisionState> {
   const intent = String(formData.get("intent") ?? "");
   const reason = String(formData.get("reason") ?? "");
 
@@ -36,9 +42,13 @@ export async function decideAction(listingId: number, _previous: DecisionState, 
   // rather than leaving a visitor to wait out the public site's cache window.
   await revalidatePublicPages(pagesAffectedBy(result.data));
 
-  // The queue and this listing both changed.
-  revalidatePath("/admin/listings");
-  redirect(`/admin/listings?decided=${intent === "approve" ? "approved" : "rejected"}`);
+  /* The queue changed on BOTH surfaces: they are separate cache entries over the same rows, and
+     revalidating only the one the moderator used leaves the other showing a listing as still
+     waiting after somebody has decided it. The redirect goes back to the surface they are on. */
+  for (const path of bothModerationPaths()) revalidatePath(path);
+  redirect(
+    `${moderationPath(surface)}?decided=${intent === "approve" ? "approved" : "rejected"}`,
+  );
 }
 
 /**
@@ -46,6 +56,7 @@ export async function decideAction(listingId: number, _previous: DecisionState, 
  * the pressed button says which, and the API decides whether this admin may do it.
  */
 export async function liveStatusAction(
+  surface: StaffSurface,
   listingId: number,
   _previous: DecisionState,
   formData: FormData,
@@ -64,9 +75,13 @@ export async function liveStatusAction(
 
   // It has just left or rejoined the public site, so refresh those pages now.
   await revalidatePublicPages(pagesAffectedBy(result.data));
-  revalidatePath("/admin/listings");
-  revalidatePath("/admin/listings/" + listingId);
-  redirect("/admin/listings/" + listingId + "?live=" + (suspending ? "suspended" : "reinstated"));
+  for (const path of bothModerationPaths()) revalidatePath(path);
+  for (const path of bothModerationPaths("/" + listingId)) revalidatePath(path);
+  redirect(
+    moderationPath(surface, "/" + listingId) +
+      "?live=" +
+      (suspending ? "suspended" : "reinstated"),
+  );
 }
 
 export async function signOutAction(): Promise<void> {
@@ -101,8 +116,9 @@ export async function sendAlertAction(
     return { error: Object.values(result.fieldErrors)[0] ?? result.message, reason, message };
   }
 
-  // The listing page lists what has already been asked for, so staff can see it without resending.
-  revalidatePath("/admin/listings/" + listingId);
+  // The listing page lists what has already been asked for, so staff can see it without
+  // resending -- on both surfaces, because both show the same list.
+  for (const path of bothModerationPaths("/" + listingId)) revalidatePath(path);
   return { sent: true };
 }
 
@@ -150,7 +166,7 @@ export async function correctListingAction(
      itself, so a category correction refreshes both the old and the new page it belongs on. */
   await revalidatePublicPages(pagesAffectedBy(result.data));
 
-  revalidatePath("/admin/listings");
-  revalidatePath("/admin/listings/" + listingId);
+  for (const path of bothModerationPaths()) revalidatePath(path);
+  for (const path of bothModerationPaths("/" + listingId)) revalidatePath(path);
   return { saved: true, rev: (previous.rev ?? 0) + 1 };
 }

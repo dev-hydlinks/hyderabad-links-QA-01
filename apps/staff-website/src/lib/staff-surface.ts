@@ -35,3 +35,31 @@ export function sectionPath(surface: StaffSurface, path: string): string {
 export function bothSurfacePaths(path: string): string[] {
   return (["admin", "super-admin"] as const).map((surface) => sectionPath(surface, path));
 }
+
+/**
+ * Where the moderation queue is mounted on each surface.
+ *
+ * It needs a helper of its own because the two mounts do not share a section name, and the reason
+ * is worth stating. `/super-admin/listings` is already the platform owner's listing *management*
+ * screen -- create, edit, delete, feature, drill down by category -- which is a different job from
+ * triaging what owners have submitted. Mounting the queue there would collide with a screen that
+ * exists, so on the super-admin surface the queue is called what it is.
+ *
+ * `moderationPath("admin")` is `/admin/listings`, unchanged: that address is in people's history,
+ * in `ADMIN_NAV`, and in the redirect the admin dashboard performs.
+ */
+export function moderationPath(surface: StaffSurface, path = ""): string {
+  return surface === "admin" ? `/admin/listings${path}` : `/super-admin/moderation${path}`;
+}
+
+/**
+ * Both mounts of the moderation queue, for revalidating a cache that serves them both.
+ *
+ * `bothSurfacePaths` cannot do this: it assumes the section has the same name on each surface, and
+ * this one does not. Revalidating only the caller's mount is the mistake the homepage actions made
+ * -- the two mounts are separate cache entries over the same rows, so the other surface was left a
+ * decision behind, showing a listing still waiting that somebody had already approved.
+ */
+export function bothModerationPaths(path = ""): string[] {
+  return (["admin", "super-admin"] as const).map((surface) => moderationPath(surface, path));
+}

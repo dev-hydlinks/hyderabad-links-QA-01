@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import type { StaffSurface } from "@/lib/staff-surface";
 import { decideAction } from "../actions";
 import { initialDecisionState } from "../decision-state";
 
@@ -10,8 +11,18 @@ import { initialDecisionState } from "../decision-state";
  *
  * On the theme's form classes. The card around it is the page's, so this is the form only.
  */
-export function DecisionForm({ listingId }: { listingId: number }) {
-  const [state, formAction, pending] = useActionState(decideAction.bind(null, listingId), initialDecisionState);
+export function DecisionForm({
+  surface,
+  listingId,
+}: {
+  /** Passed to the action so approving sends the moderator back to their own surface. */
+  surface: StaffSurface;
+  listingId: number;
+}) {
+  const [state, formAction, pending] = useActionState(
+    decideAction.bind(null, surface, listingId),
+    initialDecisionState,
+  );
 
   return (
     <form action={formAction}>

@@ -40,8 +40,16 @@ const superApi = read("backend", "BusinessDirectory.Api", "Endpoints", "SuperAdm
 const queueQuery = read("backend", "BusinessDirectory.Api", "Listings", "ModerationQueueQuery.cs");
 const seed = read("database", "sqlserver", "seeds", "reference", "R003_roles_permissions.sql");
 const v0003 = read("database", "sqlserver", "checks", "v0003_smoke.sql");
-const queuePage = read("apps", "staff-website", "src", "app", "admin", "listings", "page.tsx");
-const detailPage = read("apps", "staff-website", "src", "app", "admin", "listings", "[id]", "page.tsx");
+/* The two screens, not the files that mount them. Both are now rendered on `/admin/listings` and on
+   `/super-admin/moderation` -- one implementation, two mounts -- so the bodies these tests read
+   moved into `*Screen.tsx` and `page.tsx` became four lines that pass a surface. Reading the mount
+   would make every assertion below pass against a file that contains none of the markup. */
+const queuePage = read(
+  "apps", "staff-website", "src", "app", "admin", "listings", "ModerationQueueScreen.tsx",
+);
+const detailPage = read(
+  "apps", "staff-website", "src", "app", "admin", "listings", "[id]", "ListingDecisionScreen.tsx",
+);
 const form = read("apps", "staff-website", "src", "app", "admin", "listings", "[id]", "CorrectionForm.tsx");
 const actions = read("apps", "staff-website", "src", "app", "admin", "listings", "actions.ts");
 const client = read("apps", "staff-website", "src", "lib", "admin-api.ts");
@@ -227,7 +235,14 @@ test("a stored category that is no longer offered is still an option", () => {
 test("a saved correction refreshes the public pages it changed", () => {
   const action = actions.match(/export async function correctListingAction\(([\s\S]*?)\n\}/)[1];
   assert.match(action, /revalidatePublicPages\(pagesAffectedBy\(result\.data\)\)/);
-  assert.match(action, /revalidatePath\("\/admin\/listings"\)/);
+
+  /* Both mounts of the queue, not the literal `/admin/listings` this used to name. The queue is
+     rendered on two surfaces now, and they are separate cache entries over the same rows: a
+     correction made by a super admin that refreshed only the admin mount would leave their own
+     screen showing the old phone number. `bothModerationPaths` is what covers both, and
+     `check-staff-parity.test.mjs` pins that every write here uses it. */
+  assert.match(action, /bothModerationPaths\(\)/);
+  assert.match(action, /bothModerationPaths\("\/" \+ listingId\)/);
   // The client type carries no name either, so the form and the caller agree with the API.
   const type = client.match(/export type ListingCorrection = \{([\s\S]*?)\};/)[1];
   for (const forbidden of ["name", "status", "managedBy"]) {
