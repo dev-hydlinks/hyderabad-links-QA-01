@@ -28,7 +28,7 @@ export default function GlobalError({ error }: { error: Error & { digest?: strin
 
   return (
     <html lang="en">
-      <body className="min-h-screen bg-white font-sans text-ink antialiased">
+      <body className="min-h-screen bg-dot-grid font-sans text-ink antialiased">
         <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center px-4 text-center">
           <p className="text-lg font-black tracking-tight text-brand-800">
             HYDERABAD <span className="text-brand-700">LINKS</span>

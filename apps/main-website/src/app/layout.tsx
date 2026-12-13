@@ -60,7 +60,7 @@ const capriola = Capriola({ subsets: ["latin"], weight: "400", variable: "--font
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${mulish.variable} ${capriola.variable}`}>
-      <body className="min-h-screen bg-white font-sans text-ink antialiased">
+      <body className="min-h-screen bg-dot-grid font-sans text-ink antialiased">
         <SiteHeader />
         {children}
         <SiteFooter />

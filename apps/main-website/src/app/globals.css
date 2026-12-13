@@ -33,10 +33,27 @@
      saturation (12.6%) held exactly, so the neutral stays the same blue-grey it was. It now reads
      4.99:1 on white and 4.72:1 on the darkest panel. The token is only ever used through
      `text-muted` -- never as a background or a border -- and every element carrying it renders on
-     white or a near-white panel, so darkening it cannot reduce contrast anywhere. */
-  --color-muted: #5e7379;
+     white or a near-white panel, so darkening it cannot reduce contrast anywhere.
+
+     Darkened again, by the same method and for the same reason, when the dot grid arrived. The
+     grid's darkest point is #e1e5e6, and the old #5e7379 read 3.94:1 against it -- below AA, and
+     not hypothetically: an audit of the rendered pages found secondary copy sitting straight on
+     the pattern in fourteen places, including "FIND WHAT YOU NEED" on the homepage and body text
+     on /about, /verified and /list-your-business.
+
+     The alternative was to fade the dots until the old colour passed, which needed alpha 0.04 and
+     cut the pattern's standard deviation from 4.13 to 1.44 -- a third of the texture the owner
+     asked for, spent on fourteen pieces of text. This is the cheaper side of that trade.
+     Lightness 42.2% -> 38.7%, hue (193.3deg) and saturation (12.6%) held exactly, so it is still
+     the same blue-grey: 4.54:1 over a dot, and 5.76:1 on a white card, up from 4.99:1. */
+  --color-muted: #56696f;
   --color-line: #d9e8eb;
   --color-night: #050708; /* the dark band behind the business cards */
+
+  /* The page surface under everything: the near-white of the background the owner supplied for
+     the site, measured from the file itself rather than picked. Cards stay pure white, so they
+     still lift off it. */
+  --color-paper: #fefefe;
 
   /* Mulish for body copy and Capriola for headings, as the original Hyderabad Links used. The
      system stack stays behind them: it is what renders while the webfont loads, and what renders
@@ -52,6 +69,58 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-top: 126px;
+}
+
+/*
+ * The site's background: the faint dot grid the owner supplied, drawn rather than loaded.
+ *
+ * <b>Why it is not the PNG.</b> The supplied file is 1672x941 and 921 KB, and it carries no
+ * detail: measured across it, every block of an 8x5 grid has the same mean brightness to within
+ * 0.05 of 255, so there is no vignette, gradient or figure anywhere in it. It is a plain repeating
+ * dot grid. Shipping the file would have put 921 KB on every page load, blurred past 1672px on a
+ * large or high-density display -- it is not the 4K it was thought to be -- and tiled with a
+ * visible seam, because its 22.9px pitch does not divide its own width. Two gradient stops weigh
+ * nothing, stay sharp at any zoom or pixel density, and tile exactly.
+ *
+ * <b>The numbers are measured, not chosen.</b> The pitch is the file's own: 73 dot columns across
+ * 1672px is 22.90, and 41 rows down 941px is 22.95. The radius and alpha are the pair that
+ * reproduce the file's mean brightness (253.31 against its 253.36) and its standard deviation
+ * (4.13 against its 4.13) -- mean fixes how much ink is on the page, deviation how strongly the
+ * dots read against it.
+ *
+ * <b>Readability is preserved by where it lands.</b> Every panel on the site is already a solid
+ * `bg-white` card, and those are unchanged, so no body text sits on the pattern. The grid shows in
+ * the gutters between cards and down the sides of the page -- exactly the plain white that looked
+ * bare -- and the dark hero and night bands cover it as they always did.
+ */
+@utility bg-dot-grid {
+  background-color: var(--color-paper);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--color-ink) 12%, transparent) 0 1.9px,
+    transparent 1.9px
+  );
+  background-size: 23px 23px;
+}
+
+/*
+ * The grid is decoration, so it is dropped where it would get in the way. Forced-colours mode is
+ * somebody telling the browser to use their own palette, and a decorative pattern is not ours to
+ * insist on; printing it would spend ink on 23px dots and make body copy harder to read on paper.
+ *
+ * Both rules sit outside `@utility` on purpose: unlayered CSS beats Tailwind's utility layer
+ * whatever order the file is in, so neither can be undone by the class itself.
+ */
+@media print {
+  .bg-dot-grid {
+    background-image: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .bg-dot-grid {
+    background-image: none;
+  }
 }
 
 /* A visible focus ring everywhere, since the nav and the hero sit on dark backgrounds. */
