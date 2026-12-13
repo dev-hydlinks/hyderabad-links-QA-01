@@ -155,10 +155,17 @@ test("a page nobody linked marks nothing rather than the nearest prefix", () => 
   assert.equal(openOnAdmin("/admin/access-denied"), null);
 });
 
+test("the admin Dashboard row is marked on the dashboard and nowhere else", () => {
+  assert.equal(markedOnAdmin("/admin/overview"), "/admin/overview");
+  assert.notEqual(markedOnAdmin("/admin/listings", "status=all"), "/admin/overview");
+  // It is a row of its own, not a group member, so it opens no group.
+  assert.equal(openOnAdmin("/admin/overview"), null);
+});
+
 test("a surface root matches exactly, so no row is marked on every screen", () => {
-  /* `/admin` is an ancestor of every admin screen. It has no row any more -- the Dashboard button
-     that only redirected to the queue is gone -- but the rule is what made that row safe to have,
-     and `/admin` still redirects, so somebody can still be on it for an instant. */
+  /* `/admin` is an ancestor of every admin screen, and it redirects to the dashboard rather than
+     being one, so no row points at it. The rule is what would make such a row safe, and somebody
+     can still be on `/admin` for the instant before the redirect. */
   assert.equal(activeRowHref("/admin/reviews", "", ["/admin"]), null);
   assert.equal(activeRowHref("/admin", "", ["/admin"]), "/admin");
   assert.equal(activeRowHref("/super-admin/audit", "", ["/super-admin"]), null);

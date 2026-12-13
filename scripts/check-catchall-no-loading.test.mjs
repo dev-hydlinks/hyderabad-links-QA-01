@@ -105,7 +105,7 @@ test("loading states that are safe are still present, so this did not become a b
  * for rather than quietly absorbed.
  */
 const STREAMING_BODY_REDIRECT_ALLOWED = new Map([
-  ["apps/staff-website/src/app/admin", "noindex, auth-gated; forwards to /admin/listings"],
+  ["apps/staff-website/src/app/admin", "noindex, auth-gated; forwards to /admin/overview"],
   ["apps/staff-website/src/app/super-admin", "noindex, auth-gated; forwards to /super-admin/overview"],
 ]);
 

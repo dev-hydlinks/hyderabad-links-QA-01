@@ -241,10 +241,26 @@ export type ListingPlan = (typeof LISTING_PLANS)[number];
  * business rings up about its listing. The API trims it and ignores a blank one, so an empty box
  * means "no search" rather than "match nothing".
  */
-export const getQueue = (status: string, page: number, plan?: ListingPlan, q?: string) => {
+export const getQueue = (
+  status: string,
+  page: number,
+  plan?: ListingPlan,
+  q?: string,
+  /**
+   * How many rows to return. Omitted, the API's own default (20) applies, which is what the queue
+   * screen wants.
+   *
+   * The dashboard asks for `pageSize=1` instead: it needs the `total` this endpoint already returns
+   * and not the rows, so a tile counting 4,000 listings reads one of them. Where a tile also feeds
+   * a list it asks for five. The API clamps anything above 50 (`ModerationQueueQuery.MaxPageSize`),
+   * so this cannot be used to ask for the whole table.
+   */
+  pageSize?: number,
+) => {
   const query = new URLSearchParams({ status, page: String(page) });
   if (plan) query.set("plan", plan);
   if (q) query.set("q", q);
+  if (pageSize) query.set("pageSize", String(pageSize));
   return authed<QueuePage>(`/api/v1/admin/listings?${query.toString()}`);
 };
 

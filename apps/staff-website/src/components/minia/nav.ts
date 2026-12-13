@@ -91,17 +91,18 @@ const QUEUE = "pending_review";
  * address: Free, Verified, and the edits waiting on listings that are already live. There is no
  * "All Listings" row under it any more, because that is what the row itself does now.
  *
- * <b>There is no Dashboard row.</b> There never was a dashboard: `/admin` is a single
- * `redirect("/admin/listings")`, so the row could only ever land on the moderation queue, and on
- * that queue pressing it redirected to the page already open. It was reported as a button that does
- * nothing, which is exactly what it was. Moderation is this surface's job and Listings is how it is
- * reached; the super-admin surface keeps its Dashboard because `/super-admin/overview` is a real
- * page. `/admin` still redirects, so the logo and every saved link keep working.
+ * <b>The Dashboard row opens a real page.</b> It used to point at `/admin`, which was a single
+ * `redirect("/admin/listings")` -- so on the queue, pressing Dashboard reloaded the queue. It was
+ * reported twice as a button that does nothing, and 31s removed it rather than leave it there. The
+ * page now exists: `/admin/overview` counts the directory, the two queues and the listings by
+ * status, every figure through the endpoints this surface already has, and `/admin` redirects to it
+ * so the logo and every saved link arrive in the same place.
  *
  * Rows whose page is served by the super-admin surface are gated on a super-only permission, so an
  * administrator never sees them: `visibleNav` drops a row the account cannot hold.
  */
 export const ADMIN_NAV: MiniaNavItem[] = [
+  { label: "Dashboard", href: "/admin/overview", icon: "fas fa-tachometer-alt" },
   {
     label: "Listings",
     href: `/admin/listings?status=${ALL}`,

@@ -4025,3 +4025,88 @@ That is the end of what can be checked without a staff password: the sidebar's o
 chevron, the marked row and the drawer on a phone are still asserted only by the tests and the
 build. **One signed-in look at `/admin/listings` and `/super-admin/listings` is the remaining step**,
 and it is worth doing before this is called finished.
+
+## 31t. The admin surface has a dashboard — 2026-12-13
+
+31o found the admin Dashboard button did nothing and called it correct behaviour; 31s removed the row
+because there was nothing for it to open. This is the page that should have been behind it.
+`/admin/overview` exists, the sidebar's first row opens it, and `/admin` — which was a single
+`redirect("/admin/listings")`, the whole reason the button was dead — now forwards there, as does the
+topbar logo. The queue has not moved: it is still `/admin/listings`, one press away.
+
+### Nine figures, none of them computed here
+
+Every count is a filter of the moderation queue, read from the `total` that
+`/api/v1/admin/listings` already returns, with `pageSize=1` where only the figure is wanted. The
+staged-edit figure counts the rows of `/api/v1/admin/listing-changes`. **Nothing was added to the
+API**, so no endpoint, permission, query or SQL statement changed, and `deploy-qa-api.yml` did not
+fire.
+
+| Tile | Counts | Opens |
+| --- | --- | --- |
+| Total listings | `?status=all` | `/admin/listings?status=all` |
+| Verified | `?status=all&plan=verified` | the same filter |
+| Free | `?status=all&plan=free` | the same filter |
+| Waiting for Review | `?status=pending_review` | the same filter |
+| Listing changes waiting | `/admin/listing-changes` rows | that screen |
+| Live, Rejected, Draft, Suspended | `?status=<status>` | the same filter |
+
+A tile and the screen it opens are therefore **the same query** — the card's href is built by
+`listingFilterHref`, the function the Listings page's own filter tabs use, from the same tile that
+issued the count. A figure cannot drift from the list behind it, and a test asserts each pairing.
+
+**The cost, stated:** nine reads per page load, issued in parallel. One dashboard endpoint would be
+one read, and the super-admin surface has one — but `/api/v1/super-admin/overview` is gated on
+`analytics.view` behind a super-admin token, and writing a second counter for this surface is the
+same counting in two places that can then disagree. Reusing the queue's own totals was the
+instruction and is also the safer trade.
+
+### What else is on it
+
+- **Submitted and waiting for review**, five rows. The card states its order, because it is not the
+  obvious one: the queue is first-come-first-served (`ModerationQueueQuery.OldestFirst`), so these
+  are the five that have waited **longest**, not the five that arrived last. Newest-first would need
+  an `order` parameter on the endpoint — a backend change and an API deployment — which this did not
+  do. Say the word if you want it the other way round.
+- **Listing changes awaiting review**, five rows, each with how many fields and sections differ. An
+  account without `listings.review` is told which permission it needs instead.
+- **Recently added or changed**, five rows, newest change first — a submission, an approval or a
+  correction all count as a change, so this is where a listing submitted a minute ago appears.
+- **Quick links**, six, each gated on the permission the API checks behind it: the queue, listing
+  changes, reviews, reports, area and category requests, service requests.
+
+A failed count reads as **—** with one sentence at the top saying what went wrong, and never as a
+zero: a dashboard reporting 0 listings because the API was unreachable is worse than one saying it
+could not count them. Only the tiles the account can see are reported on, so an account without
+`listings.review` is not shown a refusal for a tile it was never offered.
+
+### The Super Admin dashboard is unchanged
+
+Not one line of `/super-admin/overview`, `getOverview` or `/api/v1/super-admin/overview` was
+touched, and `StatCard` — which both dashboards draw — keeps its own default width; a test asserts
+that, because restyling the shared card would have changed the super-admin page without anybody
+editing it. The admin page imports nothing from the super-admin client and links nowhere into that
+surface.
+
+### Verification
+
+`npm run verify`: **exit 0** — 764 script tests, 131 web tests, two production builds (`/admin/overview`
+server-rendered, `ƒ`), the .NET build with 0 warnings, 1,316 unit and 393 integration tests.
+
+Two new test files: `admin-dashboard.test.mts` (the nine tiles and what each counts and opens, the
+labels against the Listings tabs' own, the permission gating, and the grid — every group's columns
+must divide its row at phone, tablet and desktop width, which is what caught three tiles laid out
+two-and-one on a phone) and `scripts/check-admin-dashboard.test.mjs` (the route and its shell, the
+figures' provenance, no hardcoded or zero-defaulted count, `table-responsive` on every table, the
+quick links resolving to real routes, the permission codes existing in `AdminPermissions.cs`, and the
+super-admin dashboard being untouched).
+
+**Eleven mutations, each caught by the test named for it:** a hardcoded figure; a written-out card
+address; an uncountable figure defaulting to zero; every tile asking the same filter; a table losing
+its scroll wrapper; the Dashboard row pointed back at `/admin`; a quick link to a screen that does
+not exist; a permission the API does not have; the staged-edit tile losing its gate; `StatCard`
+restyled; and a tenth tile counting something nothing records.
+
+**Not verified in a browser.** The figures, the links and the layout are asserted by tests and by the
+production build; what the page looks like on a phone, and the real counts from the QA database, need
+a signed-in look that a staff password is required for.

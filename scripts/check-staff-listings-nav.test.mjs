@@ -134,22 +134,27 @@ test("Listing Changes is gated on the permission the API checks", () => {
   }
 });
 
-test("the admin menu has no Dashboard row, because there is no admin dashboard", () => {
+test("the admin Dashboard row opens a page, not a redirect to the queue", () => {
+  /* The row pointed at `/admin`, which was a single `redirect("/admin/listings")`: on the queue,
+     pressing Dashboard reloaded the queue. 31s removed the row because there was nothing for it to
+     open; 31t gave it `/admin/overview` to open. Pointing it back at `/admin` is the regression. */
   const block = navBlock("ADMIN_NAV");
-  assert.ok(!block.includes('label: "Dashboard"'), "the dead Dashboard row is back");
+  assert.match(block, /label: "Dashboard", href: "\/admin\/overview"/);
   assert.ok(
     !/href: "\/admin"/.test(block),
-    "a row points at /admin, which only redirects to the queue",
+    "a row points at /admin, which is a redirect rather than a screen",
   );
 });
 
-test("the super-admin menu keeps its Dashboard, which is a real page", () => {
-  // The fix was one dead control, not a sweep of every Dashboard row.
+test("the super-admin menu keeps its own Dashboard, unchanged", () => {
+  // The admin dashboard is a second page, not a shared one: nothing about the super surface moved.
   assert.match(navBlock("SUPER_ADMIN_NAV"), /label: "Dashboard", href: "\/super-admin\/overview"/);
 });
 
-test("/admin still redirects, so the logo and saved links keep working", () => {
-  assert.match(code(read(staffSrc, "app", "admin", "page.tsx")), /redirect\("\/admin\/listings"\)/);
+test("/admin forwards to the dashboard, so the logo and saved links agree", () => {
+  assert.match(code(read(staffSrc, "app", "admin", "page.tsx")), /redirect\("\/admin\/overview"\)/);
+  // And the shell's logo goes to the same place, as the super-admin shell's does.
+  assert.match(code(read(staffSrc, "components", "AdminChrome.tsx")), /homeHref="\/admin\/overview"/);
 });
 
 test("a group header that navigates is a link beside the chevron, not one control doing both", () => {
