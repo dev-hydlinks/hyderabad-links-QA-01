@@ -10,7 +10,12 @@ import {
   type ListingChangeSection,
 } from "@/lib/admin-api";
 import { ChangeDecision } from "./ChangeDecision";
-import { type StaffSurface, sectionPath } from "@/lib/staff-surface";
+import {
+  LISTING_CHANGES,
+  LISTING_STATUS_TABS,
+  listingFilterHref,
+} from "@/lib/listing-tabs";
+import { type StaffSurface, listingsPath, sectionPath } from "@/lib/staff-surface";
 
 type Props = {
   /** Which surface is rendering this: it decides where every link points. */
@@ -116,7 +121,27 @@ export async function ListingChangesScreen({ surface, searchParams }: Props) {
   const title = (
     <PageTitle
       title="Listing changes"
-      breadcrumb={[{ label: "Moderation" }, { label: "Listing changes" }]}
+      breadcrumb={[{ label: "Listings" }, { label: "Listing changes" }]}
+    />
+  );
+
+  /* The Listings section's own row of tabs, with Listing Changes marked.
+     This screen is the seventh tab on the Listings page, and without the row it looked like a
+     detour out of the section rather than part of it -- there was no way back to Live or Draft but
+     the sidebar. The other six go to the surface's Listings page: `/admin/listings` for a
+     moderator, `/super-admin/listings` for the platform owner. Neither the plan filter nor the
+     search is drawn here, because this queue is over the staged rows and has neither. */
+  const sectionTabs = (
+    <FilterTabs
+      tabs={LISTING_STATUS_TABS}
+      current={LISTING_CHANGES}
+      hrefFor={(value) =>
+        listingFilterHref(
+          { listings: listingsPath(surface), changes: sectionPath(surface, "/listing-changes") },
+          { status: LISTING_CHANGES, plan: "", q: "" },
+          { status: value },
+        )
+      }
     />
   );
 
@@ -136,6 +161,7 @@ export async function ListingChangesScreen({ surface, searchParams }: Props) {
   return (
     <>
       {title}
+      {sectionTabs}
 
       {decided ? (
         <div role="status" className="alert alert-success">

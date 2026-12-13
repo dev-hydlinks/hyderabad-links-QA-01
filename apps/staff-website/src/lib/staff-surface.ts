@@ -53,6 +53,23 @@ export function moderationPath(surface: StaffSurface, path = ""): string {
 }
 
 /**
+ * The surface's **Listings** page: what its sidebar's Listings row opens, and what the status tabs
+ * on the staged-edit screen come back to.
+ *
+ * The two surfaces answer "every listing" with different screens, and neither is a copy of the
+ * other. On the admin surface it is the moderation queue at `/admin/listings` — a moderator's list
+ * of listings is the queue, filtered. On the super-admin surface it is the directory at
+ * `/super-admin/listings`, where a listing is created, corrected, featured and deleted; its queue
+ * is `moderationPath("super-admin")` and is a different job.
+ *
+ * So `listingsPath("admin") === moderationPath("admin")` and the two differ on the super surface.
+ * That is not a coincidence to be tidied away: it is why both helpers exist.
+ */
+export function listingsPath(surface: StaffSurface, path = ""): string {
+  return surface === "admin" ? `/admin/listings${path}` : `/super-admin/listings${path}`;
+}
+
+/**
  * Both mounts of the moderation queue, for revalidating a cache that serves them both.
  *
  * `bothSurfacePaths` cannot do this: it assumes the section has the same name on each surface, and

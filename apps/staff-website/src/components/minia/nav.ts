@@ -8,7 +8,9 @@
  *
  * Three fields decide what a row does:
  *
- *   `href`        where it goes in THIS application. Null means there is nowhere to go.
+ *   `href`        where it goes in THIS application. Null means there is nowhere to go. A row with
+ *                 `children` may carry one too: then the header navigates and the chevron beside it
+ *                 opens the group, which is what Listings does on both surfaces.
  *   `permission`  the row is hidden unless the signed-in account holds it. The original decided
  *                 this with a numeric RoleID (1 = full admin, 2 = delegated, 3 = editor, 4 = owner);
  *                 we have real permission codes, so we use those. No role numbers are invented.
@@ -81,23 +83,38 @@ const QUEUE = "pending_review";
 /**
  * The Admin sidebar.
  *
- * Grouped by what a thing is rather than by where it came from. The Listings group is the three
- * views that matter -- everything, free, paid -- and nothing else: "My listings" was never anybody's
- * own listings, it was the moderation queue under a name that implied ownership.
+ * Grouped by what a thing is rather than by where it came from. "My listings" was never anybody's
+ * own listings, it was the moderation queue under a name that implied ownership, and it is gone.
+ *
+ * <b>Listings is a row and a group at once.</b> Pressing it opens All Listings — every status, every
+ * plan, with the filter tabs on the page — and the three rows under it are the views worth their own
+ * address: Free, Verified, and the edits waiting on listings that are already live. There is no
+ * "All Listings" row under it any more, because that is what the row itself does now.
+ *
+ * <b>There is no Dashboard row.</b> There never was a dashboard: `/admin` is a single
+ * `redirect("/admin/listings")`, so the row could only ever land on the moderation queue, and on
+ * that queue pressing it redirected to the page already open. It was reported as a button that does
+ * nothing, which is exactly what it was. Moderation is this surface's job and Listings is how it is
+ * reached; the super-admin surface keeps its Dashboard because `/super-admin/overview` is a real
+ * page. `/admin` still redirects, so the logo and every saved link keep working.
  *
  * Rows whose page is served by the super-admin surface are gated on a super-only permission, so an
  * administrator never sees them: `visibleNav` drops a row the account cannot hold.
  */
 export const ADMIN_NAV: MiniaNavItem[] = [
-  { label: "Dashboard", href: "/admin", icon: "fas fa-tachometer-alt" },
   {
     label: "Listings",
+    href: `/admin/listings?status=${ALL}`,
     icon: "fas fa-newspaper",
     permission: PERM.listingsView,
     children: [
-      { label: "All Listings", href: `/admin/listings?status=${ALL}` },
       { label: "Free Listings", href: `/admin/listings?status=${ALL}&plan=free` },
       { label: "Verified Listings", href: `/admin/listings?status=${ALL}&plan=verified` },
+      /* Edits to listings that are already on the site -- not new submissions, which are decided in
+         the queue the row above opens. The same permission as that queue: it is the same judgement
+         about the same content (S0031). It used to sit under Reviews & Reports, two groups away
+         from the listings it is about. */
+      { label: "Listing Changes", href: "/admin/listing-changes", permission: PERM.listingsReview },
     ],
   },
   {
@@ -106,9 +123,6 @@ export const ADMIN_NAV: MiniaNavItem[] = [
     children: [
       { label: "Reviews", href: "/admin/reviews", permission: PERM.listingsReview },
       { label: "Reports", href: "/admin/reports", permission: PERM.reportsHandle },
-      /* Edits to listings that are already on the site. The same permission as the listing queue:
-         it is the same judgement about the same content (S0031). */
-      { label: "Listing Changes", href: "/admin/listing-changes", permission: PERM.listingsReview },
     ],
   },
   {
@@ -168,14 +182,21 @@ export const ADMIN_NAV: MiniaNavItem[] = [
  */
 export const SUPER_ADMIN_NAV: MiniaNavItem[] = [
   { label: "Dashboard", href: "/super-admin/overview", icon: "fas fa-tachometer-alt" },
+  /* Listings is a row and a group at once, exactly as it is on the admin surface: the row opens the
+     directory with every status and every plan, and the three under it are the views worth their own
+     address. `status=all` is in the row's own href so that arriving from the sidebar marks the All
+     tab on the page -- the page treats it as the absence of a filter, which is what it is. */
   {
     label: "Listings",
+    href: `/super-admin/listings?status=${ALL}`,
     icon: "fas fa-boxes",
     permission: PERM.listingsView,
     children: [
-      { label: "All Listings", href: "/super-admin/listings" },
-      { label: "Free Listings", href: "/super-admin/listings?plan=free" },
-      { label: "Verified Listings", href: "/super-admin/listings?plan=verified" },
+      { label: "Free Listings", href: `/super-admin/listings?status=${ALL}&plan=free` },
+      { label: "Verified Listings", href: `/super-admin/listings?status=${ALL}&plan=verified` },
+      /* Edits to live listings. Approving a new submission is the Moderation group below; this is
+         the other half of moderation, and it belongs with the listings it changes. */
+      { label: "Listing Changes", href: "/super-admin/listing-changes", permission: PERM.listingsReview },
     ],
   },
   {
@@ -198,7 +219,7 @@ export const SUPER_ADMIN_NAV: MiniaNavItem[] = [
     children: [
       { label: "Reviews", href: "/super-admin/reviews", permission: PERM.listingsReview },
       { label: "Reports", href: "/super-admin/reports", permission: PERM.reportsHandle },
-      { label: "Listing Changes", href: "/super-admin/listing-changes", permission: PERM.listingsReview },
+      // Listing Changes moved into the Listings group, where the listings it changes are.
     ],
   },
   {
@@ -302,8 +323,11 @@ export function visibleNav(
       continue;
     }
     const children = item.children.filter(allowed).map(mark);
-    // A group whose every row was hidden would otherwise open onto nothing.
-    if (children.length > 0) result.push({ ...item, children });
+    /* A group whose every row was hidden would otherwise open onto nothing. The header is marked
+       like any other row, because a group header can be a link in its own right now -- Listings
+       opens All Listings -- and a header pointing across surfaces is the same mistake as a child
+       doing it. */
+    if (children.length > 0) result.push({ ...mark(item), children });
   }
   return result;
 }

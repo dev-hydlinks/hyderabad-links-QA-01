@@ -1,0 +1,56 @@
+/*
+ * The sidebar rows the theme has no markup for.
+ *
+ * Minia's sidebar knows two kinds of row: a link, and a group header that only opens the group.
+ * This file adds the third — a header that does both — and nothing else. Everything else about the
+ * sidebar is app.min.css's, or restated from it in minia-shell.css.
+ *
+ * Imported by `SidebarMenu.tsx`, the component these class names belong to, the way MiniaShell
+ * imports minia-shell.css.
+ */
+
+/*
+ * A group header that navigates, with a chevron beside it that opens the group.
+ *
+ * Listings is one row and one group at once: pressing the label opens All Listings, pressing the
+ * chevron shows Free Listings, Verified Listings and Listing Changes. They have to be two controls —
+ * a link cannot carry `aria-expanded`, and on a phone a single tap that did both would leave a
+ * submenu open over the page it had just navigated to.
+ *
+ * The link inside is still `#sidebar-menu ul li a`, so it keeps the theme's padding, colour, hover
+ * and active state untouched; only the row they sit on is laid out here.
+ */
+#sidebar-menu ul li .minia-nav-split {
+  display: flex;
+  align-items: stretch;
+}
+
+#sidebar-menu ul li .minia-nav-split > a {
+  /* The label takes the row and the chevron takes what it needs, so a long label truncates rather
+     than pushing the chevron out of the sidebar. */
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#sidebar-menu ul li .minia-nav-toggle {
+  flex: 0 0 2.75rem;
+  width: 2.75rem;
+  /* The theme draws the chevron as a `float: right` ::after inside the row's right padding, so the
+     padding is kept on that side and dropped on the other. 2.75rem keeps the tap target at the
+     44px a finger needs, which is the size the rest of this sidebar was just corrected to. */
+  padding: 0.62rem 1.1rem 0.62rem 0;
+  cursor: pointer;
+}
+
+/*
+ * The chevron points down when the group is open.
+ *
+ * The theme rotates it with `#sidebar-menu .mm-active > .has-arrow:after`, which needs the arrow to
+ * be a direct child of the `li` — here it is inside the flex row, and `mm-active` also means "this
+ * group holds the page you are on", which is not the same question. The button already states the
+ * answer in `aria-expanded`, so the rotation follows that: one source of truth, and no class to
+ * forget to set.
+ */
+#sidebar-menu ul li .minia-nav-toggle[aria-expanded="true"]:after {
+  transform: rotate(90deg);
+}

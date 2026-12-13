@@ -53,6 +53,9 @@ const detailPage = read(
 const form = read("apps", "staff-website", "src", "app", "admin", "listings", "[id]", "CorrectionForm.tsx");
 const actions = read("apps", "staff-website", "src", "app", "admin", "listings", "actions.ts");
 const client = read("apps", "staff-website", "src", "lib", "admin-api.ts");
+/* The filter rows both Listings pages draw, which is where the hrefs the queue's tabs point at are
+   built since the super-admin page started drawing the same two rows. */
+const tabs = read("apps", "staff-website", "src", "lib", "listing-tabs.ts");
 
 const CORRECT = "listings.edit.moderated";
 
@@ -190,9 +193,16 @@ test("a blank search means no search, and an over-long one is trimmed rather tha
 });
 
 test("the search travels with the filters and the page number", () => {
-  // A term that vanishes when you change the status filter, or when you turn the page, is a term
-  // somebody types three times.
-  assert.match(queuePage, /if \(search\) query\.set\("q", search\);/);
+  /* A term that vanishes when you change the status filter, or when you turn the page, is a term
+     somebody types three times.
+
+     The screen used to build its own tab hrefs, and this read the line that carried the term. That
+     rule is `listingFilterHref` in lib/listing-tabs.ts now, shared with the super-admin Listings
+     page and asserted against real addresses in listing-tabs.test.mts; what is checked here is that
+     this screen still hands it the term. */
+  assert.match(queuePage, /listingFilterHref\(paths, state, next\)/);
+  assert.match(queuePage, /const state = \{ status, plan: plan \?\? "", q: search \?\? "" \}/);
+  assert.match(tabs, /if \(state\.q\) query\.set\("q", state\.q\);/);
   const paging = queuePage.match(/params=\{\{([\s\S]*?)\}\}/)[1];
   assert.match(paging, /q: search/);
   // `plan` was missing from the paging parameters, so page two of Verified Listings showed

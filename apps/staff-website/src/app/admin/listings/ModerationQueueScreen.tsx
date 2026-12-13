@@ -13,7 +13,13 @@ import {
   getQueue,
   type ListingPlan,
 } from "@/lib/admin-api";
-import { type StaffSurface, moderationPath } from "@/lib/staff-surface";
+import {
+  LISTING_CHANGES,
+  LISTING_PLAN_TABS,
+  LISTING_STATUS_TABS,
+  listingFilterHref,
+} from "@/lib/listing-tabs";
+import { type StaffSurface, listingsPath, moderationPath, sectionPath } from "@/lib/staff-surface";
 
 type Props = {
   /** Which surface is rendering this: it decides where every link on the screen points. */
@@ -70,26 +76,29 @@ export async function ModerationQueueScreen({ surface, searchParams }: Props) {
 
   const [result, me] = await Promise.all([getQueue(status, page, plan, search), getAdminProfile()]);
 
-  /* The two filters are independent, so changing one keeps the other. Page is deliberately not
-     carried over: the first page of a different filter is where you want to be. */
-  const filterHref = (next: { status?: string; plan?: string }) => {
-    const query = new URLSearchParams({ status: next.status ?? status });
-    const wanted = next.plan === undefined ? plan : next.plan;
-    if (wanted) query.set("plan", wanted);
-    // The search survives a filter change: narrowing a result you are already looking at is the
-    // normal next move, and losing the term is how somebody types it three times.
-    if (search) query.set("q", search);
-    return `${here}?${query.toString()}`;
-  };
+  /* Where the filter rows point. `lib/listing-tabs.ts` decides what a tab does -- the other filter
+     survives, the search survives, the page number does not -- and both Listings pages draw their
+     rows from it, so the two surfaces cannot drift apart on the question of which listings there
+     are. */
+  const paths = { listings: here, changes: sectionPath(surface, "/listing-changes") };
+  const state = { status, plan: plan ?? "", q: search ?? "" };
+  const filterHref = (next: { status?: string; plan?: string }) =>
+    listingFilterHref(paths, state, next);
 
-  /* The same filters with the search taken off, which is what Clear goes to. Built from the parts
-     rather than by editing the string filterHref returns: a regular expression over a query string
-     is how `?status=all` becomes `?status=al`. */
-  const clearedHref = () => {
-    const query = new URLSearchParams({ status });
-    if (plan) query.set("plan", plan);
-    return `${here}?${query.toString()}`;
-  };
+  /* The same filters with the search taken off, which is what Clear goes to. */
+  const clearedHref = () => listingFilterHref(paths, { ...state, q: "" }, {});
+
+  /* Whether the staged-edit tab belongs on this mount.
+
+     This screen is the Listings page on the admin surface, and the *submission queue* on the
+     super-admin one -- there, Listings is the directory at `/super-admin/listings`. The tab is
+     offered where its row comes back to, which is the Listings page. On the submission queue it
+     would send somebody to a screen whose own All tab returns them to a different list than the one
+     they left. */
+  const offersChangesTab = here === listingsPath(surface);
+  const statusTabs = offersChangesTab
+    ? LISTING_STATUS_TABS
+    : LISTING_STATUS_TABS.filter((tab) => tab.value !== LISTING_CHANGES);
 
   const heading = status === ALL_STATUSES ? "All listings" : describeStatus(status).label;
 
@@ -138,25 +147,23 @@ export async function ModerationQueueScreen({ surface, searchParams }: Props) {
                 </div>
               </form>
 
+              {/* The status row: All, the five statuses a listing can hold, and -- on the Listings
+                  page -- the staged edits waiting on listings that are already live. The last is
+                  not a status and does not filter this table: it opens the screen that compares the
+                  published listing with what its owner proposes. */}
               <FilterTabs
-                tabs={[
-                  { value: ALL_STATUSES, label: "All" },
-                  ...QUEUE_STATUSES.map((value) => ({ value, label: describeStatus(value).label })),
-                ]}
+                tabs={statusTabs}
                 current={status}
                 hrefFor={(value) => filterHref({ status: value })}
               />
 
               {/* The plan, on its own row of the same tabs the statuses use -- this is what the
                   Free Listings and Verified Listings menu rows open. Verified means paid up right
-                  now, from the entitlement view, not what the listing once bought. */}
+                  now, from the entitlement view, not what the listing once bought. Independent of
+                  the row above: "Live" and "Verified" is a question somebody asks. */}
               <FilterTabs
                 label="Filter by plan"
-                tabs={[
-                  { value: "", label: "All plans" },
-                  { value: "free", label: "Free" },
-                  { value: "verified", label: "Verified" },
-                ]}
+                tabs={LISTING_PLAN_TABS}
                 current={plan ?? ""}
                 hrefFor={(value) => filterHref({ plan: value })}
               />

@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { activeRowHref, navHrefs, openGroupLabel } from "@/lib/staff-nav";
 import type { MiniaNavItem } from "./nav";
+import "./minia-sidebar.css";
 
 /**
  * The sidebar list, in place of metisMenu.
@@ -16,53 +18,35 @@ import type { MiniaNavItem } from "./nav";
  *
  * The group holding the current page starts open, the way metisMenu did on load, and opening
  * another closes it — the original's accordion behaviour.
- */
-
-/** The `plan` filter a row or a URL carries, with its absence spelled out as "every plan". */
-function planOf(query: string): string {
-  return new URLSearchParams(query).get("plan") ?? "";
-}
-
-function isCurrent(pathname: string, search: string, href: string): boolean {
-  const [path, query = ""] = href.split("?");
-
-  // The two dashboards are prefixes of everything on their surface, so they match exactly or not
-  // at all; every other row may also be the parent of a detail page.
-  if (path === "/admin" || path === "/super-admin/overview") return pathname === path;
-
-  /* All, Free and Verified Listings are one page with one filter between them, so the path alone
-     cannot tell them apart -- compared on the path only, all three would light up at once. The
-     filter decides, and no filter is itself a value. */
-  if (pathname === path) return planOf(query) === planOf(search);
-
-  return pathname.startsWith(`${path}/`);
-}
-
-/**
- * Which group, if any, contains the page being shown.
  *
- * Matched on the path alone, deliberately: a group holding All, Free and Verified Listings should
- * open on any of them, not only on the one whose filter is in the address.
+ * <b>A group header can be a link.</b> Listings opens All Listings and still holds Free, Verified
+ * and Listing Changes under it, so that header is two controls side by side: the label navigates and
+ * a chevron button opens the group. Not one control doing both — a link cannot carry
+ * `aria-expanded`, and a tap that navigates *and* expands leaves a phone showing a submenu over the
+ * page it just left. Which row is marked and which group is open are decided by `lib/staff-nav.ts`,
+ * which is a pure function of the address and is tested as one.
  */
-function groupForPath(items: MiniaNavItem[], pathname: string): string | null {
-  for (const item of items) {
-    if (item.children?.some((child) => child.href && isCurrent(pathname, "", child.href.split("?")[0] ?? child.href))) {
-      return item.label;
-    }
-  }
-  return null;
+
+/** A stable id per group, so the chevron can say which list it controls. */
+function submenuId(label: string): string {
+  return `minia-submenu-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
 }
 
 export function SidebarMenu({ items }: { items: MiniaNavItem[] }) {
   const pathname = usePathname();
   const search = useSearchParams().toString();
-  const [open, setOpen] = useState<string | null>(() => groupForPath(items, pathname));
+
+  /* The one row to mark, and the group that holds it. Both from the same answer, so a marked row
+     can never sit inside a group the menu has decided to leave shut. */
+  const active = activeRowHref(pathname, search, navHrefs(items));
+  const holdingGroup = openGroupLabel(items, active);
+
+  const [open, setOpen] = useState<string | null>(holdingGroup);
 
   // Following a link into another group opens that group, as metisMenu did on each page load.
   useEffect(() => {
-    const group = groupForPath(items, pathname);
-    if (group) setOpen(group);
-  }, [pathname, items]);
+    if (holdingGroup) setOpen(holdingGroup);
+  }, [holdingGroup]);
 
   return (
     <div id="sidebar-menu">
@@ -72,13 +56,12 @@ export function SidebarMenu({ items }: { items: MiniaNavItem[] }) {
             <Group
               key={item.label}
               item={item}
-              pathname={pathname}
-              search={search}
+              active={active}
               open={open === item.label}
               onToggle={() => setOpen((current) => (current === item.label ? null : item.label))}
             />
           ) : (
-            <Row key={item.label} item={item} pathname={pathname} search={search} />
+            <Row key={item.label} item={item} active={active} />
           ),
         )}
       </ul>
@@ -88,34 +71,69 @@ export function SidebarMenu({ items }: { items: MiniaNavItem[] }) {
 
 function Group({
   item,
-  pathname,
-  search,
+  active,
   open,
   onToggle,
 }: {
   item: MiniaNavItem;
-  pathname: string;
-  search: string;
+  active: string | null;
   open: boolean;
   onToggle: () => void;
 }) {
-  const holdsCurrent = item.children?.some(
-    (child) => child.href && isCurrent(pathname, search, child.href),
-  );
-  return (
-    <li className={open || holdsCurrent ? "mm-active" : undefined}>
+  const holdsCurrent =
+    (item.href != null && item.href === active) ||
+    (item.children?.some((child) => child.href === active) ?? false);
+  const current = item.href != null && item.href === active;
+  const subId = submenuId(item.label);
+
+  /* A header that goes somewhere is a link plus a chevron; one that does not is the chevron alone,
+     with the label on it. A header `visibleNav` has marked as pointing at the other surface keeps
+     the chevron -- the rows under it may well be on this one -- and wears the badge, so the group
+     still opens and nothing claims the header is one click away. */
+  const header =
+    item.href && !item.otherSurface ? (
+      <div className="minia-nav-split">
+        <Link
+          href={item.href}
+          className={current ? "active" : undefined}
+          aria-current={current ? "page" : undefined}
+        >
+          {item.icon ? <i className={item.icon} /> : null}
+          <span>{item.label}</span>
+        </Link>
+        <button
+          type="button"
+          className="minia-nav-btn minia-nav-toggle has-arrow"
+          aria-expanded={open}
+          aria-controls={subId}
+          aria-label={`${open ? "Hide" : "Show"} ${item.label} submenu`}
+          onClick={onToggle}
+        />
+      </div>
+    ) : (
       <button
         type="button"
         className="minia-nav-btn has-arrow"
         aria-expanded={open}
+        aria-controls={subId}
         onClick={onToggle}
       >
         {item.icon ? <i className={item.icon} /> : null}
         <span>{item.label}</span>
+        {item.otherSurface ? (
+          <span className="badge bg-light text-muted ms-2">
+            {item.otherSurface === "super" ? "Super Admin" : "Admin"}
+          </span>
+        ) : null}
       </button>
-      <ul className={`sub-menu mm-collapse${open ? " mm-show" : ""}`}>
+    );
+
+  return (
+    <li className={open || holdsCurrent ? "mm-active" : undefined}>
+      {header}
+      <ul id={subId} className={`sub-menu mm-collapse${open ? " mm-show" : ""}`}>
         {item.children?.map((child) => (
-          <Row key={child.label} item={child} pathname={pathname} search={search} nested />
+          <Row key={child.label} item={child} active={active} nested />
         ))}
       </ul>
     </li>
@@ -124,13 +142,11 @@ function Group({
 
 function Row({
   item,
-  pathname,
-  search,
+  active,
   nested = false,
 }: {
   item: MiniaNavItem;
-  pathname: string;
-  search: string;
+  active: string | null;
   nested?: boolean;
 }) {
   /* A leaf with nowhere to go. No menu row is written this way any more -- the "Coming Soon" rows
@@ -170,7 +186,7 @@ function Row({
     );
   }
 
-  const current = isCurrent(pathname, search, item.href);
+  const current = item.href === active;
   return (
     <li className={current ? "mm-active" : undefined}>
       <Link

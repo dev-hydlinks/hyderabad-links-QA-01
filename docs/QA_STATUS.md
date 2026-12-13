@@ -3905,3 +3905,103 @@ build (45) runs against an S0046 database, and S0046 adds only a table and a nul
 
 **Not deployed.** Commit `8d2da17` is local only. The feature does not exist for a user until it
 ships, and that push is an API deployment — it needs its own approval.
+
+## 31s. The Listings section: one shape on both staff surfaces — 2026-12-13
+
+Asked for: the Listings menu row should open All Listings, keep exactly three rows under it — Free
+Listings, Verified Listings, Listing Changes — and the Listings page itself should carry exactly
+seven status tabs (All, Waiting for Review, Live, Rejected, Draft, Suspended, Listing Changes) and a
+separate plan filter of exactly three (All Plans, Free, Verified), on **both** surfaces, with the
+previously reported Admin Dashboard button fixed as well.
+
+### What was wrong
+
+Four things, and they were four different shapes of the same problem: the two surfaces had grown
+their own answers to "which listings are there?".
+
+- **The Listings row did nothing.** It was a group header and nothing else, so reaching every
+  listing took two presses and the first was wasted. Under it, an "All Listings" row did what the
+  header should have done.
+- **Listing Changes sat under Reviews & Reports**, two groups away from the listings it is about, on
+  both menus.
+- **The admin Dashboard button was a dead control**, as 31o established: `/admin` is a single
+  `redirect("/admin/listings")`, so it could only land on the moderation queue, and pressing it on
+  that queue redirected to the page already open. 31o left it alone because removing a row is a
+  product decision; the decision has now been made.
+- **The two Listings pages asked the same question differently.** `/admin/listings` had two rows of
+  filter tabs; `/super-admin/listings` had two `<select>` boxes inside its search form, labelled
+  "Any" rather than "All", with no Listing Changes anywhere and with `archived` offered as a status.
+
+### What was done
+
+**The menus.** `Listings` is one row and one group at once on both surfaces: the header opens
+`?status=all` and the three rows under it are Free Listings, Verified Listings and Listing Changes.
+The `All Listings` child is gone, because that is what the header does; the duplicate Listing Changes
+row is gone from Reviews & Reports; the admin `Dashboard` row is gone. The super-admin `Dashboard`
+stays — `/super-admin/overview` is a real page — and `/admin` still redirects, so the logo and every
+saved link keep working. `visibleNav` now marks a group *header* for the other surface as well as its
+children, because a header is a destination now and a cross-surface one would be the 31p fault again.
+
+**The sidebar.** A header that navigates cannot also be the control that expands: a link carries no
+`aria-expanded`, and on a phone one tap doing both leaves a submenu open over the page it just left.
+So the header is a link beside a chevron button (`aria-expanded`, `aria-controls`, and an
+`aria-label` of its own, since it has no text), laid out by `minia-sidebar.css` — 56 lines, the only
+part of the sidebar the theme has no markup for.
+
+**Which row is marked** moved into `apps/staff-website/src/lib/staff-nav.ts`, a module with no
+imports, so it can be asserted directly. The rule: of the rows whose path covers the page and whose
+own filters do not contradict the address, the deepest path wins, then the row naming more of those
+filters. `all` is a wildcard, because it is this application's name for the absence of a filter. That
+fixed two faults beyond the ones reported — `/super-admin/listings/by-category` used to mark the
+Listings header as well as its own row, and the three Moderation rows, which differ only by status,
+were all marked at once on every one of them.
+
+**The pages.** `apps/staff-website/src/lib/listing-tabs.ts` holds the seven status tabs and the three
+plan tabs once, and the href rule: the other filter survives a change, the search survives, the page
+number does not. Both Listings pages draw both rows from it, and so does the staged-edit screen,
+which now shows the same row with Listing Changes marked and the other six pointing back at its own
+surface's Listings page (`listingsPath`, new beside `moderationPath` — `/admin/listings` is the
+moderation queue, `/super-admin/listings` is the directory, and both are "the Listings page"). The
+super-admin page's two `<select>` boxes are gone; its search is a GET form carrying the two filters
+as hidden fields, as the admin page's already was.
+
+**Listing Changes shows staged edits and never a new submission**, which was already true in the API
+and is now asserted: `/api/v1/admin/listing-changes` selects `WHERE s.staged_for_listing_id IS NOT
+NULL`, and both listing lists select `IS NULL`. No endpoint, permission or query was changed.
+
+### Two deliberate losses, stated
+
+- **`archived` has no tab**, because the seven were specified. Archived listings are still listed and
+  counted under **All**, with "Archived" on the badge, so none is hidden — but there is no longer a
+  way to see *only* them on the super-admin page. Say the word and it becomes an eighth tab.
+- **The staged-edit tab is not offered on `/super-admin/moderation`**, which shares the queue
+  component with `/admin/listings`. That screen is the submission queue, not the surface's Listings
+  page, and a tab there would send somebody to a screen whose own All tab returns them to a
+  different list than the one they left.
+
+### Verification
+
+`npm run verify`: **exit 0** — 751 script tests, 119 web tests, two production builds, the .NET build
+with 0 warnings, 1,316 unit tests and 393 integration tests, 0 failures. One existing script test
+needed updating (`check-admin-listing-management`: the line it read had moved into the shared module),
+which is the same kind of update 31p needed and for the same reason.
+
+Three new test files, 24 new assertions in total: `listing-tabs.test.mts` (the seven tabs and the
+three, in order, by label and by value; the five filterable statuses are exactly
+`ModerationQueueQuery.AllowedStatuses`; every tab's href marks that same tab when followed),
+`staff-nav.test.mts` (every case above, against the real menus), and
+`scripts/check-staff-listings-nav.test.mjs` (the structure: the three rows, the missing Dashboard,
+the shared modules, the API's staged/unstaged split).
+
+**Ten mutations, each caught by the test named for it.** The Dashboard row put back; an "All
+Listings" row added; Listing Changes moved back under Reviews & Reports; the chevron removed; a copy
+of the active-row rule left in the component; a page number carried through a filter change; `all`
+sent to the API as a status; the staged-edit queue pointed at unstaged rows; the plan tabs written
+out by hand again; and the rule made to ignore the status.
+
+**Not verified, and stated as such: nothing was looked at in a browser.** The sidebar's rendering, the
+chevron's rotation and the drawer on a phone are asserted structurally and by the production build,
+not by eye — Vercel Deployment Protection answers an unauthenticated fetch with a redirect to its own
+sign-in, and a staff password is needed for the rest. No database row was read or written, no API
+file was changed, and no API deployment is involved: `deploy-qa-api.yml` triggers on `backend/**`,
+which this change does not touch.

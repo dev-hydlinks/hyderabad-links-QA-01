@@ -1,10 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Pagination } from "@/components/Pagination";
-import { EmptyState } from "@/components/minia/FilterTabs";
+import { EmptyState, FilterTabs } from "@/components/minia/FilterTabs";
 import { PageTitle } from "@/components/minia/PageTitle";
 import {
-  LISTING_STATUSES,
+  EVERY_STATUS,
+  LISTING_PLAN_TABS,
+  LISTING_STATUS_TABS,
+  currentPlanTab,
+  currentStatusTab,
+  listingFilterHref,
+} from "@/lib/listing-tabs";
+import {
   PERMISSION_LISTINGS_CREATE,
   PERMISSION_LISTINGS_DELETE,
   PERMISSION_LISTINGS_FEATURE,
@@ -47,8 +54,28 @@ const TONES: Record<string, string> = {
  * rejecting what owners submit happens on the admin site.
  */
 export default async function ListingsPage({ searchParams }: Props) {
-  const { q, status, plan, page: rawPage, done, error } = await searchParams;
+  const { q, status: rawStatus, plan: rawPlan, page: rawPage, done, error } = await searchParams;
   const page = Number.parseInt(rawPage ?? "1", 10);
+
+  /* The two filter rows, from `lib/listing-tabs.ts`, which the admin surface's Listings page draws
+     from as well. They were two `<select>` boxes inside the search form here: the same filters, one
+     press further away, and labelled differently from the other surface's. */
+  const statusTab = currentStatusTab(rawStatus);
+  const planTab = currentPlanTab(rawPlan);
+
+  /* "All" is the absence of a status filter wearing a name, so it can travel in a query string
+     (`ModerationQueueQuery.AllStatuses`). The endpoint compares `li.status = @status`, so sending
+     it would match nothing at all: it is translated here rather than passed on. An unknown status
+     is All too -- `currentStatusTab` decides that -- which is why a hand-typed `?status=live` now
+     shows the list instead of an empty table. */
+  const status = statusTab === EVERY_STATUS ? undefined : statusTab;
+  const plan = planTab || undefined;
+
+  const paths = { listings: "/super-admin/listings", changes: "/super-admin/listing-changes" };
+  const filterHref = (next: { status?: string; plan?: string }) =>
+    listingFilterHref(paths, { status: statusTab, plan: planTab, q: q ?? "" }, next);
+  /* The same filters with the search taken off, which is what Clear goes to. */
+  const clearedHref = listingFilterHref(paths, { status: statusTab, plan: planTab, q: "" }, {});
 
   /* Where the Feature toggle sends you back to: this same page, with the search, filter and page
      intact, so curating the shelf does not lose your place in a list of hundreds. */
@@ -58,6 +85,10 @@ export default async function ListingsPage({ searchParams }: Props) {
   if (plan) params.set("plan", plan);
   if (rawPage) params.set("page", rawPage);
   const returnTo = params.size > 0 ? `/super-admin/listings?${params}` : "/super-admin/listings";
+
+  /* What the breadcrumb says, taken from the tab that is marked rather than written again here. */
+  const currentTabLabel =
+    LISTING_STATUS_TABS.find((tab) => tab.value === statusTab)?.label ?? "All";
 
   const [result, me] = await Promise.all([
     listListings({ q, status, plan, page: Number.isSafeInteger(page) && page > 0 ? page : 1 }),
@@ -75,7 +106,7 @@ export default async function ListingsPage({ searchParams }: Props) {
     <>
       <PageTitle
         title="Listings"
-        breadcrumb={[{ label: "Listings" }, { label: "Recent" }]}
+        breadcrumb={[{ label: "Listings" }, { label: currentTabLabel }]}
         action={
           mayAdd ? (
             <Link href="/super-admin/listings/new" className="btn btn-primary">
@@ -109,45 +140,59 @@ export default async function ListingsPage({ searchParams }: Props) {
                 owners submit happens on the admin site.
               </p>
 
-              {/* A plain GET form, so the search and the filter end up in the URL and can be shared. */}
-              <form className="row g-2 align-items-end mb-3">
-                <div className="col-md-4">
-                  <label htmlFor="q" className="form-label">
-                    Search by name
-                  </label>
-                  <input id="q" name="q" defaultValue={q ?? ""} placeholder="Smile Care" className="form-control" />
-                </div>
-                <div className="col-md-3">
-                  <label htmlFor="status" className="form-label">
-                    Status
-                  </label>
-                  <select id="status" name="status" defaultValue={status ?? ""} className="form-select">
-                    <option value="">Any</option>
-                    {LISTING_STATUSES.map((value) => (
-                      <option key={value} value={value}>
-                        {describeStatus(value).label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {/* The plan, which is what the Free Listings and Verified Listings menu rows
-                    open. Verified means paid up right now, from the entitlement view. */}
-                <div className="col-md-3">
-                  <label htmlFor="plan" className="form-label">
-                    Plan
-                  </label>
-                  <select id="plan" name="plan" defaultValue={plan ?? ""} className="form-select">
-                    <option value="">Any</option>
-                    <option value="free">Free</option>
-                    <option value="verified">Verified</option>
-                  </select>
-                </div>
-                <div className="col-md-2">
-                  <button type="submit" className="btn btn-primary w-100">
+              {/* A plain GET form, so the search and the filters end up in the URL and can be
+                  shared. The two filters are hidden fields rather than boxes of their own: they are
+                  the tab rows below, and a search inside "Draft" should stay inside it. */}
+              <form method="get" action="/super-admin/listings" className="mb-3" role="search">
+                {status ? <input type="hidden" name="status" value={status} /> : null}
+                {plan ? <input type="hidden" name="plan" value={plan} /> : null}
+                <label htmlFor="q" className="form-label font-size-13">
+                  Search by name
+                </label>
+                <div className="d-flex gap-2" style={{ maxWidth: "32rem" }}>
+                  <input
+                    id="q"
+                    name="q"
+                    type="search"
+                    defaultValue={q ?? ""}
+                    maxLength={80}
+                    placeholder="Smile Care"
+                    className="form-control"
+                  />
+                  <button type="submit" className="btn btn-primary">
                     Search
                   </button>
+                  {q ? (
+                    <Link href={clearedHref} className="btn btn-outline-secondary">
+                      Clear
+                    </Link>
+                  ) : null}
                 </div>
               </form>
+
+              {/* The status row: All, the five statuses a listing can hold, and the staged edits
+                  waiting on listings that are already live. The last is not a status and does not
+                  filter this table -- it opens the screen that compares the published listing with
+                  what its owner proposes.
+
+                  An archived listing has no tab of its own, as it has no row in
+                  `ModerationQueueQuery.AllowedStatuses`: it is off the site and out of moderation.
+                  It is still listed and counted under All, with "Archived" on its badge. */}
+              <FilterTabs
+                tabs={LISTING_STATUS_TABS}
+                current={statusTab}
+                hrefFor={(value) => filterHref({ status: value })}
+              />
+
+              {/* The plan, on its own row, because it is an independent question: "Live" and
+                  "Verified" is one somebody asks. Verified means paid up right now, from the
+                  entitlement view, not what the listing once bought. */}
+              <FilterTabs
+                label="Filter by plan"
+                tabs={LISTING_PLAN_TABS}
+                current={planTab}
+                hrefFor={(value) => filterHref({ plan: value })}
+              />
 
               {!result.ok ? (
                 <div role="alert" className="alert alert-danger mb-0">
@@ -155,7 +200,9 @@ export default async function ListingsPage({ searchParams }: Props) {
                 </div>
               ) : result.data.items.length === 0 ? (
                 <EmptyState icon="bx bx-search-alt" title="No listings match that">
-                  Try a different name, or clear the status filter.
+                  {q
+                    ? "The search looks at the business name and the page address. Both filters still apply, so try All."
+                    : "No listing has this status and plan. Try All, or All Plans."}
                 </EmptyState>
               ) : (
                 <>
