@@ -4138,3 +4138,109 @@ That is the end of what can be checked without a staff password. The nine live c
 submitted and pending-changes tables, and the page on a phone are still asserted only by the tests
 and the production build. **One signed-in look at `/admin/overview` remains**, together with the
 `/admin/listings` and `/super-admin/listings` look that section 31s is still waiting on.
+
+## 31u. The owner's listing: a contact person, Open always, and a plan on every card — 2026-12-13
+
+Seven things the owner asked for in one pass, and the defect behind the first of them. Committed as
+`e770329`, pushed, **deployed to all three QA targets** (GitHub Actions run `49149285120` succeeded;
+both QA Vercel projects redeployed Ready from the same push), and **`S0049` is applied to
+`hyderab3_qa2_hl_db`** — `SchemaContract.MinimumSchemaVersion` is 49 now, so it had to be, and it
+went on before the API did. All **43** database checks pass against it and `npm run verify` is exit
+0: 784 script tests, 131 web tests, 1,316 unit tests, 393 integration tests, two production builds,
+0 warnings.
+
+### 31u-a. Uploading a video broke the page, and nothing could say why
+
+**The report.** Adding a video to a listing landed on "This page could not be loaded", with a
+digest reference and no upload error anywhere.
+
+**The cause, and why it looked like nothing.** Every upload on this site goes through a Next.js
+Server Action, and Next.js caps a Server Action body at **1 MB** unless it is configured otherwise.
+Neither website configured it. So the request was refused by the framework *before* the action ran:
+our code never saw it, `MediaUploader` had no result to report, and the only thing left to render
+was the error boundary. A banner image is capped at 500 KB and therefore always worked; a video is
+allowed 5 MiB (`MAX_VIDEO_BYTES`) and therefore never did, above a megabyte. The API, the storage
+and the allowance were all innocent.
+
+**The fix.** `experimental.serverActions.bodySizeLimit: "8mb"` in both `next.config.ts` files —
+staff upload video too, through `/super-admin/listings/{id}/media`, so both had the bug. 8 MB rather
+than 5: the body is multipart, so it carries boundaries, headers and the other form fields, and a
+limit set exactly at the file limit refuses a file that is exactly at it. **Nothing about the real
+control changed**: the API still re-checks the size and walks the container's own bytes, and the
+browser-side checks in `lib/media-limits.ts` still refuse a bad file before it is sent.
+
+**Not verified by an upload.** This was found and fixed by reading, and the deployed site was not
+walked with a real MP4 — that needs a signed-in owner in a browser. Stated as such.
+
+### 31u-b. The contact person (S0049)
+
+Three new nullable columns on `dbo.listings` — `contact_name`, `contact_phone`, `contact_role` —
+with one CHECK refusing a blank string in any of them. Asked of **every** listing on **every** plan,
+typed in rather than inferred from the account, and published on the public page as one "Contact
+person" fact: the name, the role beside it, and a `tel:` link to the person's own number.
+
+**Why not `managed_by`.** S0041's column already names a person and is deliberately untouched. It is
+a Verified-plan field, gated in the public SELECT, dropped on create, preserved on an unverified
+save, and pinned on all four surfaces by `scripts/check-managed-by.test.mjs`. Making the contact
+person that column meant either ungating what the Verified plan sells or asking a free owner for a
+name nobody would ever see. The public page shows the contact block **or** the "Managed by" line,
+never both, so a listing never prints two names for the same person.
+
+The staged-copy writer copies all three on the way in and publishes all three on approval — without
+that, an owner who corrected their manager's number on a live listing would have been approved and
+still be publishing the old one.
+
+**The super-admin listing form was not given these fields.** It still edits `managed_by` only. Said
+plainly rather than left to be discovered.
+
+### 31u-c. Open always, and arrows instead of a time box
+
+**Open always** is one switch above the week. It saves 00:00–23:59 on all seven days, which
+`listing_opening_hours` has understood since S0019, and it is read **before** the per-day fields in
+`saveHoursAction` so a hand-made post carrying both cannot get the days. There is no
+`is_always_open` column and deliberately not going to be one: a flag would have meant teaching the
+open-now calculation, the staff screens, the moderation copy and the public table a second way for a
+business to be open, and the first reader missed would quietly tell a visitor that a 24-hour
+pharmacy is shut. What "always" means is stated once, in `lib/always-open.ts`, which the form, the
+action and the public panel all import — so the panel recognises the week and prints "Open 24 hours,
+every day" instead of "12am–11:59pm" seven times. 23:59 and not 00:00, because
+`listing_opening_hours_not_empty` refuses an interval that opens and closes at the same moment.
+
+**`TimeSpinner`** replaces `<input type="time">`, on instruction: hour, minute and am/pm each with
+their own up and down arrows. The native control was chosen for good reasons and the complaint was
+about how it behaves on a desktop browser — a 24-hour box whose spinner appears only on hover — so
+the three things worth keeping were kept: every arrow is a real `<button type="button">` (not
+"submit", or pressing up would have saved the week), each carries an `aria-label`, the value sits in
+an `aria-live` region, and the hidden input still posts `HH:mm`. Each column wraps on its own, so
+correcting the minutes can never move the hour. Minutes step by five; a listing already storing
+09:05 keeps it, because the value only ever changes on a press.
+
+### 31u-d. Four smaller things
+
+* **A panel behind the editor's header.** The category line, the business name, the status badge,
+  the completion figure and the nav were the one part of the page sitting straight on the dotted
+  background while every section below sat on a card. They are on a translucent white panel now —
+  70%, so the dots still show through.
+* **"Upgrade listing", not "Plan and payment"**, on a listing's own nav. The sidebar keeps that
+  name; two screens with one name made the dashboard look as though it had the same page twice. A
+  listing that is already verified says "Manage plan" instead — telling somebody to upgrade what
+  they have paid for is how they start wondering whether the payment went through.
+* **Plans and payment** is one pane per listing rather than a row each, with **Recent transactions**
+  underneath: the last twenty payments across every listing, read from `dbo.subscription_payments`
+  joined through `business_members`. **Every status, not only `paid`** — the payment somebody comes
+  looking for is usually the one that failed. No card, UPI or bank detail is involved; the table
+  holds none.
+* **My Listings** says *Free listing* or *Verified listing* on each card, with an "Upgrade listing"
+  link on the free ones. A plan is per listing, and until now the answer to "is this the one I paid
+  for?" lived on a different screen.
+
+### 31u-e. What was not done
+
+* **No owner walk-through in a browser.** The editor, the hours switch, the time arrows, the new
+  panes and the video upload were not exercised with a signed-in owner session on the deployed site.
+  Builds, types, 784 script tests, 131 web tests and 1,709 .NET tests pass, and the deployed API was
+  probed on a real listing — `contactName`, `contactPhone` and `contactRole` come back on
+  `/public/listings/...`, which proves the new SELECT runs against the migrated database. None of
+  that is the same as pressing the buttons.
+* **No payment, no email, no SMS, no upload to a real bucket.** Nothing outward was sent.
+* **No Playwright.**
