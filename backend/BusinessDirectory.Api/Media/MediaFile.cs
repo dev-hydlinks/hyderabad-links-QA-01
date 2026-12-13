@@ -80,6 +80,19 @@ public static class MediaFile
     /// <summary>5 MiB. Video has no transcoding (decision D12), so the original is what gets served.</summary>
     public const long MaxVideoBytes = 5_242_880;
 
+    /// <summary>
+    /// 100 KB, for an uploaded category icon. 102,400 bytes, which is 100 x 1024.
+    ///
+    /// <para>
+    /// Five times tighter than a listing photo, and deliberately so: this image is drawn at 40
+    /// pixels square on the homepage and at 22 in the staff table. A file that needs more than
+    /// 100 KB to say that much is a photograph somebody chose instead of an icon, and it will look
+    /// like one on the card. The same number is in `categories_icon_image_check` (S0047) and in
+    /// `media-limits.ts`, and `scripts/media-limits.test.mjs` fails the build if the three disagree.
+    /// </para>
+    /// </summary>
+    public const long MaxCategoryIconBytes = 102_400;
+
     public const string Jpeg = "image/jpeg";
     public const string Png = "image/png";
     public const string Mp4 = "video/mp4";
@@ -182,9 +195,17 @@ public static class MediaFile
     /// client-reported size is not evidence: the real length is the one that counts against the
     /// per-file limit and the storage budget.
     /// </param>
-    public static MediaValidation Validate(Stream stream, MediaKind kind, long declaredLength)
+    /// <param name="limitOverride">
+    /// A tighter ceiling than the kind's own, in bytes. The category icon is the one caller: it is
+    /// an image like a logo and passes every check a logo passes, but at 100 KB rather than 500.
+    /// Null means the kind's own limit, which is what every listing upload uses. A *looser* value
+    /// is not refused here, because nothing asks for one -- the callers are this file's neighbours,
+    /// not the network.
+    /// </param>
+    public static MediaValidation Validate(
+        Stream stream, MediaKind kind, long declaredLength, long? limitOverride = null)
     {
-        var limit = MaxBytesFor(kind);
+        var limit = limitOverride ?? MaxBytesFor(kind);
 
         // The real length, from the stream rather than from the caller.
         var length = stream.CanSeek ? stream.Length : declaredLength;
@@ -557,6 +578,24 @@ public static class MediaFile
     {
         var random = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
         return $"listings/{listingId}/{kind.ToString().ToLowerInvariant()}/{random}{ExtensionFor(contentType)}";
+    }
+
+    /// <summary>
+    /// A storage name for a category's icon, on the same rule as a listing's media: the row it
+    /// belongs to, then random bytes, then the extension of the type we verified. Nothing from the
+    /// uploaded filename survives.
+    ///
+    /// <para>
+    /// The `categories/` prefix is what keeps an icon out of the `listings/` tree, which matters to
+    /// `media-reconcile`: it matches bucket objects against rows by key, and the two kinds of row
+    /// are found by two different queries. `categories_icon_storage_prefix_check` (S0047) says the
+    /// same thing in the database.
+    /// </para>
+    /// </summary>
+    public static string NewCategoryIconKey(int categoryId, string contentType)
+    {
+        var random = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
+        return $"categories/{categoryId}/icon/{random}{ExtensionFor(contentType)}";
     }
 
     /// <summary>

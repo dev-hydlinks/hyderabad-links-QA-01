@@ -1,4 +1,5 @@
 using BusinessDirectory.Api.Data;
+using BusinessDirectory.Api.Media;
 
 namespace BusinessDirectory.Api.Endpoints;
 
@@ -24,9 +25,15 @@ public static class PublicHomepageEndpoints
         /// public URL of a subcategory is /parent/child, so a card cannot link without it.</summary>
         string? ParentSlug,
         /// <summary>The icon staff chose (S0042), or null. Null is ordinary, not missing data: the
-        /// website falls back to the icon the slug has always had, then to the first letter of the
-        /// name, so a card never renders an empty square.</summary>
-        string? IconKey);
+        /// website falls back to the automatic default for the slug, so a card never renders an
+        /// empty square.</summary>
+        string? IconKey,
+        /// <summary>
+        /// The address of an image staff uploaded for this category (S0047), or null. When it is
+        /// present the website draws it instead of any drawing, because it was chosen for this
+        /// category specifically and the drawings are a default.
+        /// </summary>
+        string? IconUrl);
 
     /// <summary>One line on the scrolling strip. <c>Url</c> is a site-relative path or null.</summary>
     public sealed record ScrollingTextDto(string Message, string? Url);
@@ -41,7 +48,7 @@ public static class PublicHomepageEndpoints
         return group;
     }
 
-    private static async Task<IResult> GetHomepage(SqlDatabase db, CancellationToken ct)
+    private static async Task<IResult> GetHomepage(SqlDatabase db, IMediaStorage storage, CancellationToken ct)
     {
         var categories = new List<PopularCategoryDto>();
         await using (var command = db.CreateCommand(
@@ -53,7 +60,7 @@ public static class PublicHomepageEndpoints
                one path segment deep; only a subcategory is two. */
             @"SELECT c.slug, c.name,
                      CASE WHEN c.level = 2 THEN parent.slug END AS parent_slug,
-                     c.icon_key
+                     c.icon_key, c.icon_storage_key
               FROM dbo.categories c
               LEFT JOIN dbo.categories parent ON parent.id = c.parent_id
               WHERE c.is_popular = 1
@@ -70,7 +77,11 @@ public static class PublicHomepageEndpoints
                     reader.GetString(0),
                     reader.GetString(1),
                     reader.IsDBNull(2) ? null : reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3)));
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    /* The URL is built here rather than stored, so moving the bucket or putting a
+                       CDN in front of it is one setting and not an UPDATE over every row. The
+                       storage key is what the row holds. */
+                    reader.IsDBNull(4) ? null : storage.PublicUrl(reader.GetString(4))));
             }
         }
 

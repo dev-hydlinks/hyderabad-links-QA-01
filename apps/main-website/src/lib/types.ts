@@ -375,8 +375,14 @@ export type PopularCategory = {
   slug: string;
   name: string;
   parentSlug: string | null;
-  /** The icon staff chose (S0042), or null to let the card fall back. */
+  /** The icon staff chose (S0042), or null to let the card use its automatic default. */
   iconKey: string | null;
+  /**
+   * The image staff uploaded for this category (S0047), or null. When it is there the card draws
+   * it instead of any of the project's own drawings: it was chosen for this category, and the
+   * drawings are a default.
+   */
+  iconUrl: string | null;
 };
 
 /** One line on the scrolling strip. `url` is a site-relative path, or null for an announcement. */

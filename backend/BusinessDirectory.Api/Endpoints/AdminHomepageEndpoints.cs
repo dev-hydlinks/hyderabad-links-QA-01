@@ -1,7 +1,9 @@
+using System.Data;
 using System.Security.Claims;
 using BusinessDirectory.Api.Auth;
 using BusinessDirectory.Api.Data;
 using BusinessDirectory.Api.Listings;
+using BusinessDirectory.Api.Media;
 using Microsoft.Data.SqlClient;
 
 namespace BusinessDirectory.Api.Endpoints;
@@ -51,8 +53,16 @@ public static class AdminHomepageEndpoints
         bool IsPopular,
         /// <summary>Live listings on it. A popular category with none is an empty shelf, and staff should see that before choosing it.</summary>
         int ListingCount,
-        /// <summary>The icon on its homepage card (S0042), or null for the website's own fallback.</summary>
-        string? IconKey);
+        /// <summary>The icon name on its homepage card (S0042), or null for the automatic default.</summary>
+        string? IconKey,
+        /// <summary>
+        /// The address of the icon image staff uploaded (S0047), or null when there is none. It
+        /// wins over <c>IconKey</c> and over the automatic default, so a row with one of these is
+        /// drawn from the bucket on both the homepage and this screen.
+        /// </summary>
+        string? IconUrl,
+        /// <summary>What that image weighs. Shown so staff can see they are near the 100 KB limit.</summary>
+        int? IconByteSize);
 
     public static RouteGroupBuilder MapAdminHomepageEndpoints(this RouteGroupBuilder admin)
     {
@@ -60,6 +70,12 @@ public static class AdminHomepageEndpoints
         popular.MapGet("", ListPopularCategories);
         popular.MapGet("/icons", ListIcons);
         popular.MapPut("/{id:int}", SetPopular);
+        /* The uploaded icon (S0047). The same per-IP limiter as the listing upload routes: a
+           multipart body is buffered and read before any of the cheap refusals can fire, and that
+           cost is worth bounding whoever the caller claims to be. */
+        popular.MapPost("/{id:int}/icon-image", UploadIcon)
+            .RequireRateLimiting(MediaRateLimitPolicy.Upload);
+        popular.MapDelete("/{id:int}/icon-image", RemoveIcon);
 
         var strip = admin.MapGroup("/scrolling-text");
         strip.MapGet("", ListScrollingText);
@@ -88,7 +104,7 @@ public static class AdminHomepageEndpoints
     /// what is chosen plus a separate picker for what is not.
     /// </summary>
     private static async Task<IResult> ListPopularCategories(
-        ClaimsPrincipal principal, SqlDatabase db, CancellationToken ct)
+        ClaimsPrincipal principal, SqlDatabase db, IMediaStorage storage, CancellationToken ct)
     {
         var (_, refused) = await Gate(principal, db, ct);
         if (refused is not null)
@@ -103,7 +119,7 @@ public static class AdminHomepageEndpoints
                      (SELECT COUNT(*) FROM dbo.listing_categories lc
                       JOIN dbo.listings li ON li.id = lc.listing_id AND li.status = 'active'
                       WHERE lc.category_id = c.id) AS listing_count,
-                     c.icon_key
+                     c.icon_key, c.icon_storage_key, c.icon_byte_size
               FROM dbo.categories c
               LEFT JOIN dbo.categories parent ON parent.id = c.parent_id
               -- Categories and subcategories only. A segment (level 0, S0030) is a grouping for the
@@ -128,7 +144,9 @@ public static class AdminHomepageEndpoints
                 reader.GetBoolean(6),
                 reader.GetBoolean(7),
                 reader.GetInt32(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9)));
+                reader.IsDBNull(9) ? null : reader.GetString(9),
+                reader.IsDBNull(10) ? null : storage.PublicUrl(reader.GetString(10)),
+                reader.IsDBNull(11) ? null : reader.GetInt32(11)));
         }
 
         return Results.Ok(items);
@@ -237,6 +255,350 @@ public static class AdminHomepageEndpoints
         await tx.CommitAsync(ct);
 
         return Results.NoContent();
+    }
+
+    // ---- the uploaded icon (S0047) --------------------------------------------------------------
+
+    /// <summary>
+    /// Replaces a category's icon with an image from the staff member's own computer.
+    ///
+    /// <para>
+    /// <b>Why this exists.</b> Until Phase 4 an icon was a <i>name</i> out of a list of forty-one
+    /// drawings, and that list was the whole choice: a category either looked like one of the forty
+    /// one or it looked like the first letter of its name. The forty-one are still there as the
+    /// automatic default, chosen from the slug with no staff action at all, and this is the override
+    /// -- the one case the list cannot serve, which is a brand, a logo or a drawing somebody made.
+    /// </para>
+    ///
+    /// <para>
+    /// <b>What it reuses.</b> Everything. The same <see cref="IMediaStorage"/> that holds listing
+    /// photos, the same <see cref="MediaFile.Validate"/> that reads the file's own bytes rather than
+    /// its name, the same <see cref="MediaBudget"/> ledger that keeps the bucket inside R2's free
+    /// allowance, and the same <c>homepage.manage</c> permission that already decides who may choose
+    /// an icon at all. The only thing new is the limit: 100 KB, five times tighter than a photo.
+    /// </para>
+    ///
+    /// <para>
+    /// <b>Order of operations.</b> Reserve, store, then record -- the same order as a listing
+    /// upload, for the same reason: a row that points at an object which was never written is a
+    /// broken image on the homepage, and bytes in the bucket that no row references are found and
+    /// removed by <c>media-reconcile</c>. The old object is deleted *after* the new one is
+    /// committed, so a failure anywhere leaves the category wearing something.
+    /// </para>
+    /// </summary>
+    private static async Task<IResult> UploadIcon(
+        int id,
+        HttpRequest request,
+        ClaimsPrincipal principal,
+        SqlDatabase db,
+        IMediaStorage storage,
+        MediaStorageSettings budget,
+        ILogger<CategoryIconUpload> logger,
+        CancellationToken ct)
+    {
+        var (admin, refused) = await Gate(principal, db, ct);
+        if (refused is not null)
+        {
+            return refused;
+        }
+
+        if (!storage.IsConfigured)
+        {
+            return Results.Problem(
+                "Uploads are not available right now: no media storage is configured.",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        if (budget.UploadsDisabled)
+        {
+            return Results.Problem(
+                "Uploads are paused at the moment.",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        if (!request.HasFormContentType)
+        {
+            return Results.Problem(
+                "Send the file as multipart/form-data.",
+                statusCode: StatusCodes.Status415UnsupportedMediaType);
+        }
+
+        var form = await request.ReadFormAsync(ct);
+        var file = form.Files["file"];
+        if (file is null)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["file"] = ["Choose an image file."],
+            });
+        }
+
+        /* The gate. `MediaKind.Logo` because an icon *is* a logo as far as the format rules go --
+           PNG or JPEG, no SVG, no WebP, and the container walked through rather than trusted from
+           twelve bytes of header. The limit is the icon's own. */
+        MediaValidation inspection;
+        await using (var inspect = file.OpenReadStream())
+        {
+            inspection = MediaFile.Validate(
+                inspect, MediaKind.Logo, file.Length, MediaFile.MaxCategoryIconBytes);
+        }
+
+        if (!inspection.Ok)
+        {
+            return Results.Problem(inspection.Message, statusCode: inspection.StatusCode);
+        }
+
+        var contentType = inspection.ContentType!;
+        var byteSize = file.Length;
+        var storageKey = MediaFile.NewCategoryIconKey(id, contentType);
+
+        /* That the category exists is checked before the bytes are stored, not only by the UPDATE's
+           row count below. A 404 after a successful write would leave an object in the bucket for a
+           category that was never going to hold it. */
+        await using (var preflight = await db.OpenConnectionAsync(ct))
+        await using (var exists = new SqlCommand("SELECT 1 FROM dbo.categories WHERE id = @id", preflight))
+        {
+            exists.Parameters.AddWithValue("id", id);
+            if (await exists.ExecuteScalarAsync(ct) is null)
+            {
+                return Results.NotFound(new { message = "No such category." });
+            }
+        }
+
+        /* `listingId: null` -- an icon belongs to a category, not a listing. `userId: null` -- the
+           per-owner upload rate limit counts reservations by `users.id` and staff are not a `users`
+           row; the per-IP limiter on the route is what covers them. */
+        var reservation = await MediaBudget.ReserveAsync(
+            db, budget, storageKey, byteSize, MediaBudget.CategoryIconLedgerKind,
+            listingId: null, userId: null, ct);
+
+        switch (reservation.Outcome)
+        {
+            case MediaBudget.Outcome.StorageFull:
+                logger.LogWarning(
+                    "Category icon upload refused: the media storage cap would be exceeded. Used {Used} of {Cap} bytes.",
+                    reservation.UsedBytes, reservation.CapBytes);
+                return Results.Problem(
+                    MediaBudget.StorageFullMessage,
+                    statusCode: StatusCodes.Status507InsufficientStorage);
+
+            case MediaBudget.Outcome.RateLimited:
+                return Results.Problem(
+                    "That is a lot of uploads in a short time. Please wait a moment and try again.",
+                    statusCode: StatusCodes.Status429TooManyRequests);
+
+            case MediaBudget.Outcome.Disabled:
+                return Results.Problem(
+                    "Uploads are paused at the moment.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        try
+        {
+            await using var content = file.OpenReadStream();
+            await storage.SaveAsync(storageKey, contentType, content, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Storing the icon for category {CategoryId} failed.", id);
+            await MediaBudget.ReleaseAsync(db, reservation.Id, "storage write failed");
+            return Results.Problem(
+                "The image could not be stored. Please try again.",
+                statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        string? previousKey;
+        int? previousSize;
+        try
+        {
+            await using var conn = await db.OpenConnectionAsync(ct);
+            await using var tx = await conn.BeginSqlTransactionAsync(ct);
+
+            var swap = await SwapIconAsync(conn, tx, id, storageKey, (int)byteSize, ct);
+            if (!swap.Found)
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                await AbandonIcon(db, storage, reservation.Id, storageKey, "category gone at commit");
+                return Results.NotFound(new { message = "No such category." });
+            }
+
+            previousKey = swap.OldKey;
+            previousSize = swap.OldSize;
+
+            await AuditLog.WriteAsync(
+                conn, tx, admin!.Id, "category.icon.uploaded", "category", id.ToString(),
+                request.HttpContext,
+                new { contentType, bytes = byteSize, replaced = previousKey is not null }, ct);
+
+            if (!await MediaBudget.CommitAsync(conn, tx, reservation.Id, ct))
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                await AbandonIcon(db, storage, reservation.Id, storageKey, "reservation expired before commit");
+                logger.LogWarning(
+                    "Category icon upload abandoned: reservation {Reservation} expired mid-upload.",
+                    reservation.Id);
+                return Results.Problem(
+                    "That upload took too long and was not saved. Please try again.",
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            await tx.CommitAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Recording the uploaded icon for category {CategoryId} failed.", id);
+            await AbandonIcon(db, storage, reservation.Id, storageKey, "recording the row failed");
+            throw;
+        }
+
+        // The icon it replaced, now that the new one is safely recorded.
+        await DiscardIconObject(db, storage, logger, previousKey, previousSize);
+
+        return Results.Ok(new { iconUrl = storage.PublicUrl(storageKey), iconByteSize = byteSize });
+    }
+
+    /// <summary>
+    /// Takes the uploaded icon off a category. It then falls back to its chosen
+    /// <c>icon_key</c> if it has one, and to the automatic default for its slug if it does not --
+    /// so there is no state in which a card has nothing to draw.
+    /// </summary>
+    private static async Task<IResult> RemoveIcon(
+        int id,
+        ClaimsPrincipal principal,
+        HttpContext http,
+        SqlDatabase db,
+        IMediaStorage storage,
+        ILogger<CategoryIconUpload> logger,
+        CancellationToken ct)
+    {
+        var (admin, refused) = await Gate(principal, db, ct);
+        if (refused is not null)
+        {
+            return refused;
+        }
+
+        string? removedKey;
+        int? removedSize;
+        await using (var conn = await db.OpenConnectionAsync(ct))
+        {
+            await using var tx = await conn.BeginSqlTransactionAsync(ct);
+
+            var swap = await SwapIconAsync(conn, tx, id, null, null, ct);
+            if (!swap.Found)
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                return Results.NotFound(new { message = "No such category." });
+            }
+
+            removedKey = swap.OldKey;
+            removedSize = swap.OldSize;
+
+            /* Written even when there was nothing to remove. "Staff pressed the button and the
+               category had no uploaded icon" is a true and occasionally useful line; a silent
+               no-op is not. */
+            await AuditLog.WriteAsync(
+                conn, tx, admin!.Id, "category.icon.removed", "category", id.ToString(), http,
+                new { removed = removedKey is not null, bytes = removedSize }, ct);
+
+            await tx.CommitAsync(ct);
+        }
+
+        await DiscardIconObject(db, storage, logger, removedKey, removedSize);
+        return Results.NoContent();
+    }
+
+    /// <summary>
+    /// Points a category at a new icon object, or at none, and says what it was pointing at before.
+    /// </summary>
+    /// <remarks>
+    /// <c>OUTPUT ... INTO</c> rather than a bare <c>OUTPUT</c>: <c>dbo.categories</c> carries the
+    /// <c>categories_trigrams</c> trigger (S0008), and SQL Server refuses a bare OUTPUT clause on a
+    /// table with a trigger on it. The old key has to come back from the same statement that
+    /// overwrites it -- reading it first and updating second is a race that loses an object in the
+    /// bucket with nothing left pointing at it.
+    /// </remarks>
+    private static async Task<(bool Found, string? OldKey, int? OldSize)> SwapIconAsync(
+        SqlConnection conn, SqlTransaction tx, int id, string? newKey, int? newSize, CancellationToken ct)
+    {
+        await using var command = new SqlCommand(
+            @"DECLARE @prior TABLE (storage_key nvarchar(400), byte_size int);
+
+              UPDATE dbo.categories
+              SET icon_storage_key = @key,
+                  icon_byte_size   = @size
+              OUTPUT DELETED.icon_storage_key, DELETED.icon_byte_size INTO @prior (storage_key, byte_size)
+              WHERE id = @id;
+
+              SELECT storage_key, byte_size FROM @prior;", conn, tx);
+        command.Parameters.AddWithValue("id", id);
+        command.Parameters.Add(new SqlParameter("key", SqlDbType.NVarChar, 400)
+        {
+            Value = (object?)newKey ?? DBNull.Value,
+        });
+        command.Parameters.AddWithValue("size", (object?)newSize ?? DBNull.Value);
+
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return (false, null, null);
+        }
+
+        return (
+            true,
+            reader.IsDBNull(0) ? null : reader.GetString(0),
+            reader.IsDBNull(1) ? null : reader.GetInt32(1));
+    }
+
+    /// <summary>
+    /// Removes an icon object that no row points at any more, and gives its bytes back to the
+    /// ledger.
+    /// </summary>
+    /// <remarks>
+    /// Never throws. The row is already correct at this point, so a failed delete is an orphaned
+    /// object and not a broken screen -- and an orphan is exactly what <c>media-reconcile</c> is for.
+    /// Telling staff their icon did not save because a stale file could not be deleted would be the
+    /// wrong answer to the wrong question.
+    /// </remarks>
+    private static async Task DiscardIconObject(
+        SqlDatabase db, IMediaStorage storage, ILogger logger, string? storageKey, int? byteSize)
+    {
+        if (storageKey is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await storage.DeleteAsync(storageKey, CancellationToken.None);
+            if (byteSize is { } bytes)
+            {
+                await MediaBudget.RecordDeletionAsync(db, bytes, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "The replaced category icon could not be deleted from storage. media-reconcile will find it.");
+        }
+    }
+
+    /// <summary>
+    /// Undoes a reservation and the object it covered, after the row that would have referenced it
+    /// could not be written.
+    /// </summary>
+    private static async Task AbandonIcon(
+        SqlDatabase db, IMediaStorage storage, long reservationId, string storageKey, string reason)
+    {
+        await MediaBudget.ReleaseAsync(db, reservationId, reason);
+        try
+        {
+            await storage.DeleteAsync(storageKey, CancellationToken.None);
+        }
+        catch
+        {
+            // An orphan, which media-reconcile reports. Losing the real error would be worse.
+        }
     }
 
     // ---- the scrolling strip -------------------------------------------------------------------
@@ -462,3 +824,6 @@ public static class AdminHomepageEndpoints
         return Results.NoContent();
     }
 }
+
+/// <summary>Log category for the category-icon upload. A class, because `ILogger&lt;T&gt;` needs one.</summary>
+public sealed class CategoryIconUpload;

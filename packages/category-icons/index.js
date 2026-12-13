@@ -399,13 +399,19 @@ export const CATEGORY_ICONS = [
 export const CATEGORY_ICON_KEYS = CATEGORY_ICONS.map((icon) => icon.key);
 
 /**
- * The icon each category wore before staff could choose, so an unchosen category keeps its face.
+ * The icon a category gets without anybody choosing one (S0042, widened in Phase 4).
  *
- * S0042 copies this into `categories.icon_key` for the rows that had one, which makes this map
- * history rather than configuration -- but it stays, because it is also the answer for a category
- * created after that migration whose slug matches one of these.
+ * Every category in the reference seed is named here, parents and subcategories alike, so a card
+ * is drawn from the category it is for rather than from whatever a staff member happened to pick
+ * out of a grid. `scripts/check-category-icons.test.mjs` reads
+ * `database/sqlserver/seeds/reference/R002_categories.sql` and fails if a seeded slug is missing,
+ * which is what stops this list falling behind the tree.
+ *
+ * The seventeen top-level entries are also what S0042 backfilled into `categories.icon_key`, so
+ * those rows and this map agree by construction; the test asserts that too.
  */
 export const DEFAULT_ICON_BY_SLUG = {
+  // ---- top level ------------------------------------------------------------------------------
   "home-services": "wrench",
   "restaurants-and-food": "utensils",
   healthcare: "circle-plus",
@@ -423,14 +429,192 @@ export const DEFAULT_ICON_BY_SLUG = {
   "business-services": "clipboard",
   "fitness-and-sports": "dumbbell",
   "movers-and-transport": "truck",
+
+  // ---- home services ---------------------------------------------------------------------------
+  plumbers: "droplet",
+  electricians: "plug",
+  carpenters: "wrench",
+  painters: "paintbrush",
+  "ac-repair-and-service": "plug",
+  "pest-control": "leaf",
+  "house-cleaning": "sparkles",
+  "water-purifier-service": "droplet",
+  "home-appliance-repair": "wrench",
+  "cctv-installation": "shield",
+  locksmiths: "key",
+
+  // ---- restaurants and food --------------------------------------------------------------------
+  restaurants: "utensils",
+  "biryani-restaurants": "utensils",
+  cafes: "coffee",
+  bakeries: "cake",
+  "catering-services": "utensils",
+  "tiffin-services": "utensils",
+  "sweet-shops": "cake",
+  "fast-food": "utensils",
+  "ice-cream-parlours": "cake",
+
+  // ---- healthcare ------------------------------------------------------------------------------
+  "general-physicians": "circle-plus",
+  dentists: "circle-plus",
+  "eye-clinics": "circle-plus",
+  "skin-clinics": "sparkles",
+  pediatricians: "heart",
+  gynecologists: "heart",
+  "orthopedic-doctors": "circle-plus",
+  physiotherapists: "dumbbell",
+  "diagnostic-labs": "droplet",
+  hospitals: "building",
+  pharmacies: "circle-plus",
+  "ayurvedic-doctors": "leaf",
+  psychologists: "heart",
+
+  // ---- beauty and salons -----------------------------------------------------------------------
+  "beauty-salons": "scissors",
+  "mens-salons": "scissors",
+  "unisex-salons": "scissors",
+  spas: "sparkles",
+  "bridal-makeup": "sparkles",
+
+  // ---- education and training ------------------------------------------------------------------
+  "home-tutors": "book-open",
+  "coaching-centres": "graduation-cap",
+  schools: "graduation-cap",
+  preschools: "star",
+  "computer-training-institutes": "laptop",
+  "spoken-english-classes": "book-open",
+  "music-classes": "music",
+  "dance-classes": "music",
+  "competitive-exam-coaching": "graduation-cap",
+  "ielts-and-abroad-coaching": "send",
+
+  // ---- automotive ------------------------------------------------------------------------------
+  "car-repair-and-service": "car",
+  "bike-repair-and-service": "car",
+  "car-washing-and-detailing": "droplet",
+  "driving-schools": "car",
+  "tyre-dealers": "car",
+  "battery-dealers": "plug",
+  "car-accessories": "car",
+  "towing-services": "truck",
+  "car-dealers": "car",
+
+  // ---- real estate -----------------------------------------------------------------------------
+  "real-estate-agents": "home",
+  "pg-and-hostels": "building",
+  "builders-and-developers": "building",
+  "plot-and-land-dealers": "ruler",
+  "co-working-spaces": "briefcase",
+
+  // ---- construction and interiors --------------------------------------------------------------
+  "interior-designers": "sofa",
+  architects: "ruler",
+  "civil-contractors": "ruler",
+  "building-materials": "building",
+  "modular-kitchen-dealers": "home",
+  "tiles-and-flooring": "ruler",
+  "waterproofing-services": "droplet",
+  "false-ceiling-contractors": "ruler",
+
+  // ---- events and weddings ---------------------------------------------------------------------
+  "wedding-planners": "rings",
+  "event-organisers": "sparkles",
+  photographers: "camera",
+  videographers: "camera",
+  "function-halls": "building",
+  decorators: "sparkles",
+  "djs-and-sound-systems": "music",
+  "mehendi-artists": "paintbrush",
+  "tent-houses": "sparkles",
+
+  // ---- shopping --------------------------------------------------------------------------------
+  "mobile-shops": "smartphone",
+  "electronics-showrooms": "plug",
+  "furniture-stores": "sofa",
+  "clothing-stores": "shirt",
+  "footwear-stores": "shopping-bag",
+  "jewellery-shops": "sparkles",
+  "supermarkets-and-groceries": "store",
+  "stationery-shops": "book-open",
+  "sports-shops": "dumbbell",
+  "gift-shops": "gift",
+  opticals: "sun",
+
+  // ---- professional services -------------------------------------------------------------------
+  "chartered-accountants": "clipboard",
+  lawyers: "scale",
+  "tax-consultants": "clipboard",
+  "insurance-agents": "shield",
+  "financial-advisors": "landmark",
+  "notary-services": "clipboard",
+  "company-registration-services": "briefcase",
+
+  // ---- IT and digital --------------------------------------------------------------------------
+  "web-designers": "laptop",
+  "digital-marketing-agencies": "send",
+  "software-companies": "laptop",
+  "app-developers": "smartphone",
+  "computer-repair": "laptop",
+  "mobile-repair": "smartphone",
+
+  // ---- travel and hotels -----------------------------------------------------------------------
+  hotels: "building",
+  resorts: "sun",
+  lodges: "building",
+  "travel-agents": "send",
+  "tour-operators": "send",
+  "visa-consultants": "send",
+
+  // ---- pets ------------------------------------------------------------------------------------
+  "veterinary-clinics": "paw-print",
+  "pet-shops": "paw-print",
+  "pet-grooming": "scissors",
+  "pet-boarding": "paw-print",
+
+  // ---- business services -----------------------------------------------------------------------
+  "printing-services": "clipboard",
+  "packaging-services": "gift",
+  "office-supplies": "clipboard",
+  "recruitment-agencies": "briefcase",
+  "security-services": "shield",
+  "housekeeping-services": "sparkles",
+  "advertising-agencies": "send",
+
+  // ---- fitness and sports ----------------------------------------------------------------------
+  gyms: "dumbbell",
+  "yoga-classes": "leaf",
+  "zumba-and-aerobics": "music",
+  "swimming-pools": "droplet",
+  "cricket-coaching": "star",
+  "badminton-academies": "star",
+  "martial-arts-classes": "shield",
+  "personal-trainers": "dumbbell",
+
+  // ---- movers and transport --------------------------------------------------------------------
+  "packers-and-movers": "truck",
+  "courier-services": "send",
+  "car-rental": "car",
+  "taxi-services": "car",
+  "tempo-and-mini-trucks": "truck",
+  "bus-hire": "truck",
 };
+
+/**
+ * The icon for a category nobody has named: a shopfront.
+ *
+ * Staff may add a category this file has never heard of, and before Phase 4 that card drew the
+ * first letter of its name in a circle. A letter is legible but it is not an icon, and the row of
+ * cards under the search box stopped looking like a set the moment one of them was a "D". A
+ * shopfront is the one drawing that is true of every business in a directory, so it is the floor
+ * rather than a placeholder.
+ */
+export const GENERIC_DEFAULT_ICON = "store";
 
 /**
  * The shapes for a key, or null when nothing matches.
  *
- * Null is a normal answer, not a failure: the caller draws the category's initial instead, which is
- * what an unknown slug has always produced. A key stored by a newer deployment and removed from
- * this file later lands here too, and a letter is a better outcome than an empty box.
+ * Null is a normal answer, not a failure: a key stored by a newer deployment and removed from this
+ * file later lands here, and the caller falls back rather than drawing an empty box.
  */
 export function iconShapes(key) {
   if (!key) return null;
@@ -438,7 +622,23 @@ export function iconShapes(key) {
   return found ? found.shapes : null;
 }
 
-/** The shapes for a category: its chosen icon, else the one its slug used to have, else null. */
+/**
+ * The icon a category gets automatically: the one its slug is named with, else the shopfront.
+ *
+ * Never null, which is the point. "Automatic default icons for every category" means every
+ * category, including one added next week.
+ */
+export function defaultIconFor(slug) {
+  return DEFAULT_ICON_BY_SLUG[slug] ?? GENERIC_DEFAULT_ICON;
+}
+
+/**
+ * The shapes for a category: the icon staff uploaded or chose, else its automatic default.
+ *
+ * `iconKey` is still honoured first, because S0042's rows are real and the "use the default" button
+ * is how a category goes back to this. The null branch stays reachable only if the generic icon is
+ * ever deleted from the registry, and the two renderers still draw a letter if it is.
+ */
 export function categoryIconShapes(iconKey, slug) {
-  return iconShapes(iconKey) ?? iconShapes(DEFAULT_ICON_BY_SLUG[slug]);
+  return iconShapes(iconKey) ?? iconShapes(defaultIconFor(slug));
 }

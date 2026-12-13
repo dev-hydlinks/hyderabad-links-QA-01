@@ -18,6 +18,16 @@ export const MAX_IMAGE_BYTES = 512_000;
 /** 5 MiB. */
 export const MAX_VIDEO_BYTES = 5_242_880;
 
+/**
+ * 100 KB -- 102,400 bytes -- for a category's uploaded icon.
+ *
+ * Five times tighter than a listing photo, because this image is drawn at 40 pixels square on the
+ * homepage. The number is `MediaFile.MaxCategoryIconBytes` and the
+ * `categories_icon_image_check` constraint from S0047; all three are compared by
+ * `scripts/media-limits.test.mjs`.
+ */
+export const MAX_CATEGORY_ICON_BYTES = 102_400;
+
 export const IMAGE_MIME_TYPES = ["image/png", "image/jpeg"] as const;
 export const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg"] as const;
 export const VIDEO_MIME_TYPES = ["video/mp4"] as const;
@@ -28,12 +38,25 @@ export const VIDEO_EXTENSIONS = [".mp4"] as const;
 export const IMAGE_ACCEPT = "image/jpeg,image/png,.jpg,.jpeg,.png";
 export const VIDEO_ACCEPT = "video/mp4,.mp4";
 
-export type MediaKind = "logo" | "photo" | "video" | "award";
+/**
+ * What is being uploaded.
+ *
+ * `category-icon` is not listing media: it is the image on a category's homepage card (S0047). It
+ * is in this union because every rule in this file applies to it unchanged -- PNG or JPEG, sniffed
+ * from the bytes, no SVG -- and only the ceiling differs. The API keeps the same split: its
+ * `MediaKind` enum is untouched and the icon route passes the tighter limit to the same validator.
+ */
+export type ListingMediaKind = "logo" | "photo" | "video" | "award";
+
+export type MediaKind = ListingMediaKind | "category-icon";
 
 export const isVideoKind = (kind: MediaKind): boolean => kind === "video";
 
-export const maxBytesFor = (kind: MediaKind): number =>
-  isVideoKind(kind) ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+export const maxBytesFor = (kind: MediaKind): number => {
+  if (kind === "video") return MAX_VIDEO_BYTES;
+  if (kind === "category-icon") return MAX_CATEGORY_ICON_BYTES;
+  return MAX_IMAGE_BYTES;
+};
 
 export const acceptFor = (kind: MediaKind): string =>
   isVideoKind(kind) ? VIDEO_ACCEPT : IMAGE_ACCEPT;
@@ -71,9 +94,10 @@ export function tooBig(size: number, limit: number, video: boolean): string {
 
 /** The line under the file picker: what is allowed, in the owner's units. */
 export function limitLabel(kind: MediaKind): string {
-  return isVideoKind(kind)
-    ? `MP4 only, up to ${describeBytes(MAX_VIDEO_BYTES)}.`
-    : `PNG or JPEG only, up to ${describeBytes(MAX_IMAGE_BYTES)} each.`;
+  if (isVideoKind(kind)) return `MP4 only, up to ${describeBytes(MAX_VIDEO_BYTES)}.`;
+  return `PNG or JPEG only, up to ${describeBytes(maxBytesFor(kind))}${
+    kind === "category-icon" ? "." : " each."
+  }`;
 }
 
 /**

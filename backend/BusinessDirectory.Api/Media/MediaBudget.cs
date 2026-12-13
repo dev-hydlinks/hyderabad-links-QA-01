@@ -51,6 +51,31 @@ namespace BusinessDirectory.Api.Media;
 /// </summary>
 public static class MediaBudget
 {
+    /// <summary>
+    /// The ledger's word for a kind of listing media. One place, so a reservation row and a
+    /// <c>listing_media</c> row cannot spell the same kind differently.
+    /// </summary>
+    public static string LedgerKind(MediaKind kind) => kind.ToString().ToLowerInvariant();
+
+    /// <summary>
+    /// What a category icon's reservation is recorded as: <c>logo</c>.
+    ///
+    /// <para>
+    /// Not a word of its own, and this is the one compromise in the feature.
+    /// <c>media_storage_reservations_kind_check</c> (S0045) allows exactly logo, photo, video and
+    /// award, and widening it means <c>DROP CONSTRAINT</c> -- a destructive migration, which needs
+    /// approval that has not been given. The ledger only has to be able to add up bytes, and the
+    /// reservation says what it really is in the two columns that matter: <c>storage_key</c> begins
+    /// <c>categories/</c>, and <c>listing_id</c> is NULL, which no listing upload can produce.
+    /// </para>
+    ///
+    /// <para>
+    /// If a dedicated <c>category_icon</c> value is wanted later it is one approved migration and
+    /// this constant: nothing else reads it.
+    /// </para>
+    /// </summary>
+    public const string CategoryIconLedgerKind = "logo";
+
     /// <summary>The ledger is one row, and this is its id. A CHECK constraint allows no other.</summary>
     private const byte LedgerId = 1;
 
@@ -99,13 +124,22 @@ public static class MediaBudget
     /// across the network.
     /// </para>
     /// </summary>
+    /// <param name="kind">
+    /// The ledger's word for what is being stored, which `media_storage_reservations_kind_check`
+    /// (S0045) restricts to logo, photo, video and award. Build it with <see cref="LedgerKind"/>
+    /// from a <see cref="MediaKind"/>, or use <see cref="CategoryIconLedgerKind"/>.
+    /// </param>
+    /// <param name="listingId">
+    /// The listing the file belongs to, or null when it belongs to something else -- a category
+    /// icon has no listing. The column has always been nullable; nothing used to pass null.
+    /// </param>
     public static async Task<Reservation> ReserveAsync(
         SqlDatabase db,
         MediaStorageSettings settings,
         string storageKey,
         long byteSize,
-        MediaKind kind,
-        long listingId,
+        string kind,
+        long? listingId,
         long? userId,
         CancellationToken ct)
     {
@@ -181,8 +215,8 @@ public static class MediaBudget
         {
             insert.Parameters.Add(new SqlParameter("key", SqlDbType.NVarChar, 400) { Value = storageKey });
             insert.Parameters.AddWithValue("size", byteSize);
-            insert.Parameters.AddWithValue("kind", kind.ToString().ToLowerInvariant());
-            insert.Parameters.AddWithValue("listing", listingId);
+            insert.Parameters.AddWithValue("kind", kind);
+            insert.Parameters.AddWithValue("listing", (object?)listingId ?? DBNull.Value);
             insert.Parameters.AddWithValue("user", (object?)userId ?? DBNull.Value);
             insert.Parameters.AddWithValue("minutes", settings.ReservationMinutes);
             id = (long)(await insert.ExecuteScalarAsync(ct))!;

@@ -233,7 +233,7 @@ test("the budget applies to staff uploads even though the rate limit does not", 
 
   // Staff are not a `users` row, so there is no per-user counter to limit them by. The bucket does
   // not care who filled it, so the cap still applies.
-  assert.match(upload, /MediaBudget\.ReserveAsync\(\s*\n?\s*db, budget, storageKey, byteSize, kind, id, userId: null, ct\)/);
+  assert.match(upload, /MediaBudget\.ReserveAsync\(\s*\n?\s*db, budget, storageKey, byteSize, MediaBudget\.LedgerKind\(kind\), id, userId: null, ct\)/);
   assert.match(upload, /budget\.UploadsDisabled/, "and the kill switch covers staff too");
 });
 

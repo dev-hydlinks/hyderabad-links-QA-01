@@ -15,7 +15,7 @@ import {
   describeFileProblem,
   sniff,
   wrongTypeMessage,
-  type MediaKind,
+  type ListingMediaKind,
 } from "@/lib/media-limits";
 
 /**
@@ -78,7 +78,7 @@ export async function uploadMediaAction(listingId: number, formData: FormData): 
      The API is still the control -- it re-reads the bytes and walks the container, and it is the
      only side that knows the storage budget. This exists so a staff member who picks a 4 MB photo
      is told in the browser instead of after the upload, and so the file does not travel twice. */
-  const checkedKind = kind as MediaKind;
+  const checkedKind = kind as ListingMediaKind;
   const problem = describeFileProblem(file, checkedKind);
   if (problem) fail(listingId, problem);
 

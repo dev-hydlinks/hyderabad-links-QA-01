@@ -5,12 +5,15 @@ import { revalidatePath } from "next/cache";
 import {
   addScrollingText,
   deleteScrollingText,
+  removeCategoryIcon,
   setCategoryIcon,
   setCategoryPopular,
   setCategorySortOrder,
   setScrollingTextActive,
   updateScrollingText,
+  uploadCategoryIcon,
 } from "@/lib/admin-api";
+import { MAX_CATEGORY_ICON_BYTES, describeFileProblem, tooBig } from "@/lib/media-limits";
 import { revalidatePublicPages } from "@/lib/revalidate";
 import { type StaffSurface, bothSurfacePaths, sectionPath } from "@/lib/staff-surface";
 
@@ -64,26 +67,73 @@ export async function moveCategoryAction(
 }
 
 /**
- * Puts an icon on a category's homepage card, or takes it off.
+ * Hands a category back to its automatic default icon.
  *
- * The field is passed through exactly as the radio sent it, blank included: a form always sends it,
- * so "No icon" arrives as "" and has to clear the row rather than be read as "nothing to change".
- * The key itself is checked by the API against the icons that exist — not here, and not by the
- * picker, which only decides what is easy to choose.
+ * Sends a blank `iconKey` deliberately, not an absent one: the API reads a blank field as "take the
+ * chosen name off" and a missing one as "leave it alone". What is left is the default for the
+ * category's slug, which `@hl/category-icons` resolves with no stored value at all.
+ *
+ * This is all that remains of the forty-one-radio picker. Choosing between forty-one drawings by
+ * name was the part staff could not use; falling back to the right one automatically is the part
+ * that was worth keeping, and this is the button that asks for it.
  */
-export async function setCategoryIconAction(
+export async function useDefaultIconAction(
   surface: StaffSurface,
-  formData: FormData,
+  categoryId: number,
 ): Promise<void> {
-  const id = Number.parseInt(String(formData.get("id") ?? ""), 10);
-  if (!Number.isSafeInteger(id)) {
-    fail(surface, "/homepage/popular-categories", "That category id is not a number.");
-  }
-
-  const result = await setCategoryIcon(id, String(formData.get("iconKey") ?? ""));
+  const result = await setCategoryIcon(categoryId, "");
   if (!result.ok) fail(surface, "/homepage/popular-categories", result.message);
 
-  await back(surface, "/homepage/popular-categories", "Icon saved.");
+  await back(surface, "/homepage/popular-categories", "Back to the default icon.");
+}
+
+/**
+ * Uploads an image to be this category's icon.
+ *
+ * The file is checked here as well as in the browser and again in the API, and the three are not
+ * redundant: the browser's check is a courtesy that anybody can skip, this one runs on the server
+ * but reads only what the `File` object reports, and the API's reads the bytes. This layer earns its
+ * place by refusing an over-size or wrong-typed file without spending the round trip to the API --
+ * and by being the one layer a staff member cannot get past with developer tools.
+ */
+export async function uploadCategoryIconAction(
+  surface: StaffSurface,
+  categoryId: number,
+  formData: FormData,
+): Promise<void> {
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) {
+    fail(surface, "/homepage/popular-categories", "Choose an image file.");
+  }
+
+  /* The ceiling, named rather than inferred, because this is the server copy of the 100 KB rule
+     and it should be possible to read it off this line. `describeFileProblem` applies the same
+     number; this is here so the limit is not only reachable through a helper. */
+  if (file.size > MAX_CATEGORY_ICON_BYTES) {
+    fail(surface, "/homepage/popular-categories", tooBig(file.size, MAX_CATEGORY_ICON_BYTES, false));
+  }
+
+  const problem = describeFileProblem(file, "category-icon");
+  if (problem) fail(surface, "/homepage/popular-categories", problem);
+
+  const body = new FormData();
+  body.set("file", file, file.name);
+
+  const result = await uploadCategoryIcon(categoryId, body);
+  if (!result.ok) fail(surface, "/homepage/popular-categories", result.message);
+
+  await back(surface, "/homepage/popular-categories", "Icon uploaded.");
+}
+
+/** Removes the uploaded image. The category then draws its automatic default again. */
+export async function removeCategoryIconAction(
+  surface: StaffSurface,
+  categoryId: number,
+): Promise<void> {
+  const result = await removeCategoryIcon(categoryId);
+  if (!result.ok) fail(surface, "/homepage/popular-categories", result.message);
+
+  await back(surface, "/homepage/popular-categories", "Uploaded icon removed.");
 }
 
 export async function addLineAction(

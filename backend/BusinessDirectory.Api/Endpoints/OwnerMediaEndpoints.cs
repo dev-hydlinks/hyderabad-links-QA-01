@@ -244,7 +244,7 @@ public static class OwnerMediaEndpoints
 
         // ---- gate 3: the storage budget and the rate limit --------------------------------------
         var reservation = await MediaBudget.ReserveAsync(
-            db, budget, storageKey, byteSize, kind, id, userId, ct);
+            db, budget, storageKey, byteSize, MediaBudget.LedgerKind(kind), id, userId, ct);
 
         switch (reservation.Outcome)
         {

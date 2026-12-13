@@ -257,7 +257,7 @@ public static class SuperAdminListingMediaEndpoints
            MFA gate, and the per-IP limiter in Program.cs still covers the route. The *budget* is
            not optional for anybody -- a staff upload fills the same bucket. */
         var reservation = await MediaBudget.ReserveAsync(
-            db, budget, storageKey, byteSize, kind, id, userId: null, ct);
+            db, budget, storageKey, byteSize, MediaBudget.LedgerKind(kind), id, userId: null, ct);
 
         switch (reservation.Outcome)
         {

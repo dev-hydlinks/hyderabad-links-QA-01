@@ -1,19 +1,31 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CATEGORY_ICONS, CATEGORY_ICON_KEYS, DEFAULT_ICON_BY_SLUG, categoryIconShapes }
-  from "@hl/category-icons";
+import {
+  CATEGORY_ICONS,
+  CATEGORY_ICON_KEYS,
+  DEFAULT_ICON_BY_SLUG,
+  GENERIC_DEFAULT_ICON,
+  categoryIconShapes,
+  defaultIconFor,
+} from "@hl/category-icons";
 
 /**
- * The icon a category wears (S0042).
+ * The icon a category wears (S0042, extended by Phase 4).
  *
- * The thing worth guarding here is that **four** places have to agree about which icons exist: the
- * registry both sites draw from, the API's allow-list that decides what may be stored, the
- * migration that backfilled the seventeen the homepage already had, and the staff picker. If any
- * one of them drifts the failure is quiet -- a staff member chooses an icon, the API accepts it, and
- * the homepage draws a letter -- so the agreement is asserted rather than trusted.
+ * The thing worth guarding here is that several places have to agree about which icons exist: the
+ * registry both sites draw from, the API's allow-list that decides what may be stored, and the
+ * migration that backfilled the seventeen the homepage already had. If any one of them drifts the
+ * failure is quiet -- a staff member chooses an icon, the API accepts it, and the homepage draws a
+ * letter -- so the agreement is asserted rather than trusted.
+ *
+ * Phase 4 added a second thing to guard, and it is the headline of this file now: **every category
+ * has a default icon, without anybody choosing one.** The slug map is read against the reference
+ * seed, so adding a category to `R002_categories.sql` and forgetting its icon fails here rather
+ * than showing a shopfront on the homepage. The forty-one-drawing picker is gone; what replaced it
+ * is an upload, and `check-category-icon-upload.test.mjs` guards that.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -30,9 +42,35 @@ const publicEndpoint = read(
 const adminEndpoint = read(
   "backend", "BusinessDirectory.Api", "Endpoints", "AdminHomepageEndpoints.cs",
 );
-const picker = read("apps", "staff-website", "src", "components", "CategoryIconPicker.tsx");
 const action = read("apps", "staff-website", "src", "app", "admin", "homepage", "actions.ts");
 const icon = read("apps", "main-website", "src", "components", "ui", "CategoryIcon.tsx");
+const seed = read("database", "sqlserver", "seeds", "reference", "R002_categories.sql");
+const screen = read(
+  "apps", "staff-website", "src", "app", "admin", "homepage", "popular-categories",
+  "PopularCategoriesScreen.tsx",
+);
+
+/**
+ * Every category slug the reference seed creates.
+ *
+ * Read out of the two INSERT blocks rather than listed here, so this test cannot fall behind the
+ * tree it is checking. The search-term block further down the same file has the same shape of
+ * tuple, so the parents are collected first and a tuple whose first element is not a known parent
+ * slug is ignored -- a search term's first element is the *category* it belongs to, which is how
+ * they are told apart.
+ */
+function seededSlugs() {
+  const parents = [...seed.matchAll(/^\s*\('([a-z0-9-]+)', '[A-Z][^']*', \d+\),?\s*$/gm)]
+    .map((m) => m[1]);
+  assert.ok(parents.length >= 17, "the seed's top-level categories were not found");
+
+  const children = [...seed.matchAll(/^\s*\('([a-z0-9-]+)', '([a-z0-9-]+)', '[A-Z][^']*', \d+\),?\s*$/gm)]
+    .filter(([, parent]) => parents.includes(parent))
+    .map((m) => m[2]);
+  assert.ok(children.length >= 100, "the seed's subcategories were not found");
+
+  return [...new Set([...parents, ...children])];
+}
 
 /** The keys in `CategoryIcons.Keys`, read out of the C# initialiser. */
 function keysFromAllowList() {
@@ -82,13 +120,42 @@ test("the API allows exactly the icons the registry draws", () => {
   assert.deepEqual([...keysFromAllowList()].sort(), [...CATEGORY_ICON_KEYS].sort());
 });
 
-test("the migration backfills exactly the slug defaults, under the same names", () => {
+test("every slug S0042 backfilled still resolves to the icon it wrote", () => {
+  /* The migration wrote seventeen rows into `categories.icon_key`. The map has grown well past
+     those seventeen since, so this is a subset check and not a count: what must not change is the
+     *value* for a slug the migration already wrote, because those rows exist and the page is drawn
+     from them. */
   const pairs = [...migration.matchAll(/\('([a-z0-9-]+)',\s*'([a-z0-9-]+)'\)/g)]
     .map(([, slug, key]) => [slug, key]);
-  assert.equal(pairs.length, Object.keys(DEFAULT_ICON_BY_SLUG).length);
+  assert.equal(pairs.length, 17, "S0042 is expected to backfill seventeen slugs");
   for (const [slug, key] of pairs) {
     assert.equal(DEFAULT_ICON_BY_SLUG[slug], key, `${slug} disagrees between S0042 and the registry`);
   }
+});
+
+test("every category in the reference seed has a default icon of its own", () => {
+  /* The point of Phase 4, asserted against the seed rather than against a list written twice. A
+     missing slug does not break the page -- it falls back to the shopfront -- which is exactly why
+     it needs a test: nothing on screen would say that "Dentists" lost its icon. */
+  const missing = seededSlugs().filter((slug) => !(slug in DEFAULT_ICON_BY_SLUG));
+  assert.deepEqual(missing, [], `these seeded categories have no default icon: ${missing.join(", ")}`);
+});
+
+test("a category the seed has never heard of still draws an icon", () => {
+  // Staff can add a category. Before Phase 4 its card drew the first letter of its name.
+  assert.equal(defaultIconFor("something-nobody-has-added-yet"), GENERIC_DEFAULT_ICON);
+  assert.ok(categoryIconShapes(null, "something-nobody-has-added-yet"), "the generic default draws nothing");
+  assert.ok(CATEGORY_ICON_KEYS.includes(GENERIC_DEFAULT_ICON), "the generic default is not a real icon");
+});
+
+test("a slug's own default beats the generic one", () => {
+  // Otherwise "every category has an icon" would be true and useless: all of them the same one.
+  assert.notEqual(defaultIconFor("healthcare"), GENERIC_DEFAULT_ICON);
+  assert.notDeepEqual(
+    categoryIconShapes(null, "healthcare"),
+    categoryIconShapes(null, "not-a-real-category"),
+    "a known slug must not resolve to the generic icon",
+  );
 });
 
 test("every slug default names an icon that exists", () => {
@@ -97,9 +164,23 @@ test("every slug default names an icon that exists", () => {
   }
 });
 
-test("the picker offers the registry rather than a list of its own", () => {
-  assert.match(picker, /import \{ CATEGORY_ICONS, DEFAULT_ICON_BY_SLUG \} from "@hl\/category-icons"/);
-  assert.match(picker, /CATEGORY_ICONS\.map\(\(icon\) =>/);
+test("the forty-one-radio picker is gone and nothing imports it", () => {
+  /* It was the complaint that started Phase 4: forty-one options, chosen by name. The file is
+     deleted; this fails if it comes back or if a stray import is left pointing at it. */
+  assert.equal(
+    existsSync(join(root, "apps", "staff-website", "src", "components", "CategoryIconPicker.tsx")),
+    false,
+    "CategoryIconPicker.tsx is back",
+  );
+  assert.ok(!screen.includes("CategoryIconPicker"), "the screen still mounts the picker");
+  assert.ok(!screen.includes("CATEGORY_ICONS"), "the screen still renders the whole registry");
+});
+
+test("the screen names where each row's icon comes from", () => {
+  // "Automatic", "Chosen: x" or "Uploaded" -- a swatch alone cannot tell those three apart, and
+  // which one it is decides what the buttons under it do.
+  assert.match(screen, /defaultIconFor\(category\.slug\)/);
+  assert.match(screen, /"Automatic"/);
 });
 
 // ---------------------------------------------------------------- storing and clearing
@@ -117,33 +198,53 @@ test("a blank choice clears the icon and a missing one leaves it alone", () => {
   // Both arrive as NULL in the UPDATE, so the flag is the only thing that can tell them apart.
   assert.match(adminEndpoint, /icon_key\s*=\s*CASE WHEN @setIcon = 1 THEN @iconKey ELSE icon_key END/);
   assert.match(adminEndpoint, /command\.Parameters\.AddWithValue\("setIcon", request\.IconKey is not null\);/);
-  assert.match(action, /setCategoryIcon\(id, String\(formData\.get\("iconKey"\) \?\? ""\)\)/);
+  /* "Use the automatic icon" is the only thing that still sends this field, and it must send a
+     blank rather than omit it: an omitted field means "leave the chosen name alone", which is the
+     opposite of what the button says. */
+  assert.match(action, /setCategoryIcon\(categoryId, ""\)/);
 });
 
 test("the change is written to the audit log", () => {
   assert.match(adminEndpoint, /iconChanged = request\.IconKey is not null/);
 });
 
-test("saving an icon expires the public homepage", () => {
-  // Without this the icon sits invisible behind the page cache, which reads as a broken screen.
-  assert.match(action, /export async function setCategoryIconAction/);
-  /* The path is relative to the surface: this screen is mounted at /admin/homepage/... and at
-     /super-admin/homepage/..., and `back` revalidates both and returns to the caller's. */
-  assert.match(action, /await back\(surface, "\/homepage\/popular-categories", "Icon saved\."\)/);
+test("every icon change expires the public homepage", () => {
+  /* Without this the icon sits invisible behind the page cache, which reads as a broken screen.
+     All three actions go through `back`, which revalidates the public homepage and both staff
+     mounts -- so this asserts the three exist and that `back` is still what does it. */
+  for (const name of [
+    "useDefaultIconAction",
+    "uploadCategoryIconAction",
+    "removeCategoryIconAction",
+  ]) {
+    assert.match(action, new RegExp(`export async function ${name}`), `${name} is missing`);
+  }
+
+  const backCalls = [
+    ...action.matchAll(/await back\(\s*surface,\s*"\/homepage\/popular-categories",\s*"([^"]+)",?\s*\)/g),
+  ].map((m) => m[1]);
+  /* "Order saved." is the move action, which shares the screen and so shares the path. The three
+     icon messages must all be there, each exactly once: a missing one is an action that changed a
+     row and left the cached homepage showing the old icon. */
+  assert.deepEqual(backCalls.filter((m) => m !== "Order saved."), [
+    "Back to the default icon.",
+    "Icon uploaded.",
+    "Uploaded icon removed.",
+  ]);
   assert.match(action, /await revalidatePublicPages\(\["\/"\]\)/);
 });
 
 // ---------------------------------------------------------------- the public side
 test("the homepage endpoint sends the chosen icon", () => {
   assert.match(publicEndpoint, /c\.icon_key/);
-  assert.match(publicEndpoint, /string\? IconKey\);/);
+  assert.match(publicEndpoint, /string\? IconKey,/);
   assert.match(publicEndpoint, /reader\.IsDBNull\(3\) \? null : reader\.GetString\(3\)/);
 });
 
 test("a card with no icon falls back instead of rendering an empty box", () => {
   assert.match(icon, /categoryIconShapes\(iconKey, slug\)/);
   assert.match(icon, /\{name\.charAt\(0\)\}/);
-  assert.equal(categoryIconShapes(null, "not-a-real-category"), null);
+  assert.ok(categoryIconShapes(null, "not-a-real-category"), "an unknown slug must draw the generic icon");
   assert.ok(categoryIconShapes(null, "healthcare"), "a known slug must still draw its old icon");
   assert.ok(categoryIconShapes("heart", "healthcare"), "a chosen icon must win");
   assert.notDeepEqual(
@@ -153,7 +254,12 @@ test("a card with no icon falls back instead of rendering an empty box", () => {
   );
 });
 
-test("an icon key removed from the registry degrades to the fallback", () => {
-  // A row written by a newer deployment, read by an older one. A letter beats an empty square.
-  assert.equal(categoryIconShapes("an-icon-that-was-deleted", "not-a-real-category"), null);
+test("an icon key removed from the registry degrades to the default rather than to nothing", () => {
+  /* A row written by a newer deployment, read by an older one. Before Phase 4 this drew a letter;
+     now it draws the category's default, which is better and is still not an empty square. */
+  assert.deepEqual(
+    categoryIconShapes("an-icon-that-was-deleted", "healthcare"),
+    categoryIconShapes(null, "healthcare"),
+  );
+  assert.ok(categoryIconShapes("an-icon-that-was-deleted", "not-a-real-category"));
 });

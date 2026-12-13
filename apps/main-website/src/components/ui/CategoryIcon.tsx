@@ -16,13 +16,15 @@ import { categoryIconShapes, type IconShape } from "@hl/category-icons";
  * the same seventeen drawings, now named, and the migration gave each of those categories its own
  * name so the page is identical the moment it ran.
  *
- * ## Three answers, in order
+ * ## Four answers, in order
  *
- * 1. The icon staff chose.
- * 2. Failing that, the icon this slug has always had — so a category nobody has got to yet keeps
- *    the face visitors know.
- * 3. Failing that, the first letter of its name. Not a placeholder box: a letter reads as
- *    deliberate, and it is what an unlisted category has always shown.
+ * 1. The image staff uploaded for this category (S0047). A file beats a drawing: somebody chose it
+ *    for this one category, which is more than any of the drawings can claim.
+ * 2. Failing that, the icon staff chose by name (S0042).
+ * 3. Failing that, the automatic default for the slug — which every category in the directory has,
+ *    and which a category added next week gets as a shopfront rather than as nothing.
+ * 4. Failing that, the first letter of its name. Reachable only if the generic icon is deleted from
+ *    the registry; kept because a letter reads as deliberate and an empty square does not.
  */
 
 type Props = {
@@ -30,6 +32,8 @@ type Props = {
   name: string;
   /** From the API. Undefined where a caller has no icon to pass; both mean "fall back". */
   iconKey?: string | null;
+  /** The uploaded image's address, from the API. Undefined where a caller has none to pass. */
+  iconUrl?: string | null;
   className?: string;
 };
 
@@ -54,7 +58,18 @@ function shapeElement(shape: IconShape, index: number) {
   }
 }
 
-export function CategoryIcon({ slug, name, iconKey, className }: Props) {
+export function CategoryIcon({ slug, name, iconKey, iconUrl, className }: Props) {
+  if (iconUrl) {
+    /* A plain `img`, not `next/image`. The file is at most 100 KB -- smaller than the optimiser's
+       own request would be worth -- and it is served from the media bucket with a year-long
+       immutable cache header already on it. `object-contain` because an uploaded icon keeps the
+       shape it was saved in; cropping somebody's logo to a square is not this component's call. */
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={iconUrl} alt="" aria-hidden="true" className={`${className ?? ""} object-contain`} />
+    );
+  }
+
   const shapes = categoryIconShapes(iconKey, slug);
 
   if (!shapes) {

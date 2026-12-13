@@ -1,9 +1,18 @@
+import { defaultIconFor } from "@hl/category-icons";
 import { AccessDenied } from "@/components/AccessDenied";
-import { CategoryIconPicker } from "@/components/CategoryIconPicker";
 import { CategoryIconSwatch } from "@/components/CategoryIconSwatch";
+import { CategoryIconUpload } from "@/components/CategoryIconUpload";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { PageTitle } from "@/components/minia/PageTitle";
 import { PERMISSION_HOMEPAGE, getAdminProfile, getPopularCategories } from "@/lib/admin-api";
-import { moveCategoryAction, setCategoryIconAction, togglePopularAction } from "../actions";
+import { describeBytes } from "@/lib/media-limits";
+import {
+  moveCategoryAction,
+  removeCategoryIconAction,
+  togglePopularAction,
+  uploadCategoryIconAction,
+  useDefaultIconAction,
+} from "../actions";
 import { type StaffSurface, sectionPath } from "@/lib/staff-surface";
 
 type Props = {
@@ -46,10 +55,21 @@ function CategoryLabel({
  * Choosing nothing is a valid state. The homepage then shows the first seven top-level categories,
  * which is what it did before this screen existed, so clearing the list cannot empty the page.
  *
- * The icon on each card is chosen here too (S0042). Only on the chosen list, deliberately: the
- * other list runs to every category and subcategory on the site, and forty radio buttons on each of
- * a hundred and fifty rows is a page nobody can use. An icon matters where it is drawn, and it is
- * drawn on the homepage card.
+ * The icon on each card is managed here too. It starts automatic: `@hl/category-icons` resolves
+ * one from the category's slug, every category in the directory has one, and nothing has to be
+ * chosen for a card to look right. What this column offers is the override the automatic list
+ * cannot cover -- an image from the staff member's own computer, up to 100 KB (S0047).
+ *
+ * The forty-one-drawing picker that used to be here is gone. It asked staff to choose an icon by
+ * reading its name, which is how a category ends up wearing a kitchen scale because somebody
+ * expected scales of justice; and it was the wrong question, because the right icon for
+ * "Dentists" follows from the category and not from a preference. Rows written by that picker are
+ * still honoured -- `icon_key` is read before the default -- and "Use the automatic icon" clears
+ * one, which is the only control that list still needs.
+ *
+ * Only on the chosen list, deliberately: the other list runs to every category and subcategory on
+ * the site, and a file picker on each of a hundred and fifty rows is a page nobody can use. An icon
+ * matters where it is drawn, and it is drawn on the homepage card.
  */
 export async function PopularCategoriesScreen({ surface, searchParams }: Props) {
   const { done, error } = await searchParams;
@@ -147,20 +167,92 @@ export async function PopularCategoriesScreen({ surface, searchParams }: Props) 
                                 <span className="text-body">
                                   <CategoryIconSwatch
                                     iconKey={category.iconKey}
+                                    iconUrl={category.iconUrl}
                                     slug={category.slug}
                                     name={category.name}
                                   />
                                 </span>
-                                {mayEdit ? (
-                                  <CategoryIconPicker
-                                    categoryId={category.id}
-                                    slug={category.slug}
-                                    name={category.name}
-                                    iconKey={category.iconKey}
-                                    action={setCategoryIconAction.bind(null, surface)}
-                                  />
-                                ) : null}
+                                {/* Where this row's icon comes from, said in words. A swatch alone
+                                    cannot tell "uploaded" from "automatic", and those two differ
+                                    in what the buttons below them do. */}
+                                <span className="text-muted font-size-12">
+                                  {category.iconUrl
+                                    ? `Uploaded${
+                                        category.iconByteSize
+                                          ? ` · ${describeBytes(category.iconByteSize)}`
+                                          : ""
+                                      }`
+                                    : category.iconKey &&
+                                        category.iconKey !== defaultIconFor(category.slug)
+                                      ? `Chosen: ${category.iconKey}`
+                                      : "Automatic"}
+                                </span>
                               </div>
+
+                              {mayEdit ? (
+                                <details className="mt-2">
+                                  <summary className="btn btn-sm btn-outline-secondary">
+                                    Change icon
+                                  </summary>
+
+                                  <CategoryIconUpload
+                                    categoryId={category.id}
+                                    action={uploadCategoryIconAction.bind(
+                                      null,
+                                      surface,
+                                      category.id,
+                                    )}
+                                  />
+
+                                  {/* Only when there is something to undo. A button that does
+                                      nothing is worse than no button: it invites a press and then
+                                      reports success. */}
+                                  {category.iconUrl ? (
+                                    <form
+                                      action={removeCategoryIconAction.bind(
+                                        null,
+                                        surface,
+                                        category.id,
+                                      )}
+                                      className="mt-2"
+                                    >
+                                      {/* Confirmed, because the file goes out of the bucket and
+                                          cannot be fetched back: whoever uploaded it would have to
+                                          find it again on their own computer. */}
+                                      <ConfirmButton
+                                        label="Remove uploaded icon"
+                                        title="Remove this uploaded icon?"
+                                        subject={category.name}
+                                        confirmLabel="Remove icon"
+                                      >
+                                        The image is deleted from storage, and this category goes
+                                        back to its automatic icon. Uploading a replacement means
+                                        finding the file again.
+                                      </ConfirmButton>
+                                    </form>
+                                  ) : null}
+
+                                  {!category.iconUrl &&
+                                  category.iconKey &&
+                                  category.iconKey !== defaultIconFor(category.slug) ? (
+                                    <form
+                                      action={useDefaultIconAction.bind(
+                                        null,
+                                        surface,
+                                        category.id,
+                                      )}
+                                      className="mt-2"
+                                    >
+                                      <button
+                                        type="submit"
+                                        className="btn btn-sm btn-outline-secondary"
+                                      >
+                                        Use the automatic icon
+                                      </button>
+                                    </form>
+                                  ) : null}
+                                </details>
+                              ) : null}
                             </td>
                             {mayEdit ? (
                               <td className="py-3">

@@ -17,8 +17,12 @@ export type CategoryIcon = {
 export const CATEGORY_ICONS: CategoryIcon[];
 export const CATEGORY_ICON_KEYS: string[];
 export const DEFAULT_ICON_BY_SLUG: Record<string, string>;
+/** The icon for a category this file has never heard of. Always draws something. */
+export const GENERIC_DEFAULT_ICON: string;
 
 export function iconShapes(key: string | null | undefined): IconShape[] | null;
+/** The automatic default for a slug. Never null: an unknown slug gets the generic icon. */
+export function defaultIconFor(slug: string): string;
 export function categoryIconShapes(
   iconKey: string | null | undefined,
   slug: string,

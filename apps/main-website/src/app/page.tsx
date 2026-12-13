@@ -119,6 +119,7 @@ export default async function HomePage() {
         name: category.name,
         href: categoryPath(category.slug),
         iconKey: category.iconKey,
+        iconUrl: category.iconUrl,
       }))
     /* The fallback list comes from the category tree, which carries no icon: these seven are
        top-level categories, so each one falls back to the icon its slug has always had. */
@@ -127,6 +128,7 @@ export default async function HomePage() {
         name: parent.name,
         href: categoryPath(parent.slug),
         iconKey: null,
+        iconUrl: null,
       }));
 
   return (
@@ -223,6 +225,7 @@ export default async function HomePage() {
                       slug={parent.slug}
                       name={parent.name}
                       iconKey={parent.iconKey}
+                      iconUrl={parent.iconUrl}
                       className="h-5 w-5 sm:h-[22px] sm:w-[22px]"
                     />
                   </span>

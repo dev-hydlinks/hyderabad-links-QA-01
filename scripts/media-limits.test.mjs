@@ -56,6 +56,44 @@ test("the video limit is 5 MiB everywhere", () => {
   }
 });
 
+test("the category icon limit is 100 KB in all four places", () => {
+  /* Four, not three: this limit is also a CHECK constraint, because it is the only copy a future
+     endpoint or a hand-written UPDATE cannot get past. 102,400 bytes is 100 x 1024, and it is
+     written as digits in every one of them so the number can be compared rather than evaluated. */
+  const expected = 102_400;
+
+  assert.equal(
+    csharpConstant(read(CSHARP), "MaxCategoryIconBytes"), expected, `${CSHARP} disagrees`);
+  for (const file of TS_COPIES) {
+    assert.equal(tsConstant(read(file), "MAX_CATEGORY_ICON_BYTES", file), expected, `${file} disagrees`);
+  }
+
+  const migration = read("database/sqlserver/migrations/S0047__category_icon_image.sql");
+  assert.match(
+    migration,
+    /icon_byte_size BETWEEN 1 AND 102400/,
+    "S0047's CHECK does not hold the same limit",
+  );
+});
+
+test("the category icon limit is tighter than a listing photo's", () => {
+  // If these ever met, the tighter limit would have stopped being a decision and become a copy.
+  const csharp = read(CSHARP);
+  assert.ok(
+    csharpConstant(csharp, "MaxCategoryIconBytes") < csharpConstant(csharp, "MaxPhotoBytes"),
+    "the icon limit must stay below the photo limit",
+  );
+});
+
+test("the server action applies the icon limit itself, not only through a helper", () => {
+  /* The browser's copy can be skipped; the API's needs a round trip. This middle layer is the one
+     that refuses an over-size file on the server without spending the upload, and it is only worth
+     having if it names the limit. */
+  const action = read("apps/staff-website/src/app/admin/homepage/actions.ts");
+  assert.match(action, /file\.size > MAX_CATEGORY_ICON_BYTES/);
+  assert.match(action, /describeFileProblem\(file, "category-icon"\)/);
+});
+
 test("the accept lists are identical in the API and both front ends", () => {
   const csharp = read(CSHARP);
   const imageAccept = csharp.match(/ImageAccept\s*=\s*"([^"]+)"/)?.[1];

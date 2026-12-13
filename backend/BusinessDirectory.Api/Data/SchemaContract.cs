@@ -131,7 +131,18 @@ public static class SchemaContract
        single thing S0046 exists to prevent. Everything else in the build is unaffected, so this is
        a narrower requirement than S0045's was -- and still a requirement. **S0046 is applied before
        this build is deployed.** */
-    public const int MinimumSchemaVersion = 46;
+    /* Raised to 47 by the uploaded category icon. `categories.icon_storage_key` is selected
+       unconditionally by the same two endpoints `icon_key` is -- `/public/homepage`, which is the
+       homepage's own data, and `/admin/popular-categories` -- with no COL_LENGTH probe and no
+       fallback, and `media-reconcile` reads it when it decides which objects in the bucket are
+       orphans. Against an S0046 database the public homepage answers 500, which is the same failure
+       mode S0042 had and is why that one is declared too. **S0047 is applied before this build is
+       deployed.**
+
+       The alternative -- probing for the column and omitting the icon when it is absent -- was
+       rejected for the reason it is always rejected here: it turns a deployment-order mistake into
+       a site that looks fine and is quietly missing a feature, found weeks later. */
+    public const int MinimumSchemaVersion = 47;
 
     /// <summary>
     /// Migrations numbered above <see cref="MinimumSchemaVersion"/> that this build deliberately
@@ -151,7 +162,21 @@ public static class SchemaContract
     /// </summary>
     public static readonly IReadOnlyDictionary<int, string> ToleratedAbove = new Dictionary<int, string>
     {
-        /* Empty, because the minimum is now the highest migration present.
+        /* S0048 is the one entry, and it is here rather than as a raised minimum because it is
+           honest: it adds a CHECK constraint and the API reads no column that S0047 did not already
+           give it. The application never depends on that constraint to behave correctly -- the icon
+           endpoints write `icon_storage_key` and `icon_byte_size` in one statement or clear both in
+           one statement, so they cannot produce the row it refuses.
+
+           What the constraint is for is everything that is not those endpoints: a repair script, a
+           later endpoint, a row fixed by hand. So this build runs against a database without it,
+           and a database without it is one bad UPDATE away from a storage ledger that cannot be
+           balanced. Apply it; this entry says the deployment need not wait for it. */
+        [48] = "Adds a CHECK constraint only. The API reads no new column and cannot write the row "
+             + "it refuses, so this build runs with or without it. S0047 is the one that must be "
+             + "applied first.",
+
+        /* Otherwise empty, because the minimum is otherwise the highest migration present.
 
            S0039 and S0040 were listed here while the minimum was 38, each with the reason this
            build could run without it: S0039's three notification kinds are written after the

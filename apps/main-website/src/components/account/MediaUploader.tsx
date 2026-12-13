@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import { uploadMediaAction } from "@/app/account/listings/[id]/photos/actions";
 import { emptyMediaFormState, type MediaFormState } from "@/app/account/listings/[id]/photos/form-state";
-import { describeFileProblem, sniffError, type MediaKind } from "@/lib/media-limits";
+import { describeFileProblem, sniffError, type ListingMediaKind } from "@/lib/media-limits";
 
 /**
  * One file picker and its upload button.
@@ -31,7 +31,7 @@ export function MediaUploader({
   headingPlaceholder,
 }: {
   listingId: number;
-  kind: MediaKind;
+  kind: ListingMediaKind;
   label: string;
   accept: string;
   maxLabel: string;

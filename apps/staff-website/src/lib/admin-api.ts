@@ -169,7 +169,13 @@ async function readJson<T>(response: Response): Promise<ApiResult<T>> {
 async function send<T>(path: string, init: RequestInit, accessToken?: string): Promise<ApiResult<T>> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
-  if (init.body) headers.set("Content-Type", "application/json");
+  /* Only a string body is JSON. A `FormData` body -- the category icon upload is the one caller --
+     must be left alone: `fetch` sets `multipart/form-data` with the boundary it generated, and
+     overwriting that header with `application/json` produces a request the API cannot parse at all.
+     Every other caller here builds its body with `json()` or `JSON.stringify`, both of which return
+     a string, so this is the same header they always got. `super-admin-api.ts` says the same thing
+     for the same reason. */
+  if (typeof init.body === "string") headers.set("Content-Type", "application/json");
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
   let response: Response;
   try {
@@ -847,8 +853,15 @@ export type PopularCategory = {
   isPopular: boolean;
   /** Live listings on it. A popular category with none would be an empty shelf. */
   listingCount: number;
-  /** The icon on its homepage card (S0042), or null for the public site's own fallback. */
+  /** The icon name on its homepage card (S0042), or null for the automatic default. */
   iconKey: string | null;
+  /**
+   * The address of the image staff uploaded for this category (S0047), or null when there is none.
+   * It wins over `iconKey` and over the automatic default.
+   */
+  iconUrl: string | null;
+  /** What that image weighs, so the screen can show it against the 100 KB limit. */
+  iconByteSize: number | null;
 };
 
 export type ScrollingText = {
@@ -931,6 +944,24 @@ export const setCategoryIcon = (id: number, iconKey: string) =>
     method: "PUT",
     body: json({ iconKey }),
   });
+
+/**
+ * Sends one image to be this category's icon.
+ *
+ * `FormData`, not JSON, so the bytes are not base64'd through a string -- and `send` leaves a
+ * non-string body's Content-Type alone for exactly this call. The browser has already checked the
+ * size and the signature; the API checks both again from the file's own bytes, and that is the
+ * check that decides.
+ */
+export const uploadCategoryIcon = (id: number, form: FormData) =>
+  authed<{ iconUrl: string; iconByteSize: number }>(
+    `/api/v1/admin/popular-categories/${id}/icon-image`,
+    { method: "POST", body: form },
+  );
+
+/** Takes the uploaded image off, so the category goes back to its automatic default icon. */
+export const removeCategoryIcon = (id: number) =>
+  authed<void>(`/api/v1/admin/popular-categories/${id}/icon-image`, { method: "DELETE" });
 
 export const getScrollingText = () => authed<ScrollingText[]>("/api/v1/admin/scrolling-text");
 

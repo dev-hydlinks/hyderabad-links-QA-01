@@ -87,7 +87,7 @@ public static class MediaReconcile
         // ---- what the database expects -------------------------------------------------------
         var referenced = await ReadReferencedKeysAsync(db);
         var reserved = await ReadPendingReservationKeysAsync(db);
-        Console.WriteLine($"listing_media: {referenced.Count} distinct storage key(s), {referenced.Values.Sum():N0} byte(s)");
+        Console.WriteLine($"database rows: {referenced.Count} distinct storage key(s), {referenced.Values.Sum():N0} byte(s)");
         Console.WriteLine($"reservations:  {reserved.Count} pending key(s)");
 
         // ---- what the bucket actually holds ----------------------------------------------------
@@ -276,19 +276,33 @@ public static class MediaReconcile
             : new BlobMediaStorage(settings);
 
     /// <summary>
-    /// Every storage key a <c>listing_media</c> row points at, and the size the row records.
+    /// Every storage key a row in this database points at, and the size that row records.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Grouped by key, not one row per key. A staged copy of a published listing shares its photo's
     /// storage key with the published row (S0034), so two rows can name one object; counting rows
     /// would double the bytes and make the bucket look twice as full as it is.
+    /// </para>
+    /// <para>
+    /// Two tables, not one: a category's uploaded icon (S0047) is an object in the same bucket and
+    /// is referenced by <c>categories.icon_storage_key</c>. Leaving it out of this query is not a
+    /// cosmetic omission -- every icon would be reported as an orphan, and
+    /// <c>--delete-orphans</c> would delete the homepage's icons and then recompute the ledger
+    /// without them. The UNION ALL is safe against double counting because the two key spaces
+    /// cannot overlap: a listing key begins <c>listings/</c> and an icon key begins
+    /// <c>categories/</c>, which <c>categories_icon_storage_prefix_check</c> enforces.
+    /// </para>
     /// </remarks>
     private static async Task<Dictionary<string, long>> ReadReferencedKeysAsync(SqlDatabase db)
     {
         await using var command = db.CreateCommand(
-            @"SELECT storage_key, MAX(byte_size)
-              FROM dbo.listing_media
-              GROUP BY storage_key");
+            @"SELECT k.storage_key, MAX(k.byte_size)
+              FROM (SELECT storage_key, byte_size FROM dbo.listing_media
+                    UNION ALL
+                    SELECT icon_storage_key, icon_byte_size FROM dbo.categories
+                    WHERE icon_storage_key IS NOT NULL) AS k
+              GROUP BY k.storage_key");
 
         var keys = new Dictionary<string, long>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(CancellationToken.None);

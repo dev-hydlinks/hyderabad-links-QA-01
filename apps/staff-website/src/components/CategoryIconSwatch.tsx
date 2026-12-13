@@ -37,10 +37,32 @@ type Props = {
   slug: string;
   /** Shown when there is no icon at all: the letter a visitor would see. */
   name: string;
+  /**
+   * The uploaded image, when the category has one (S0047). It wins over every drawing, here and on
+   * the public homepage, so that this swatch keeps its promise: what staff see is what a visitor
+   * sees.
+   */
+  iconUrl?: string | null;
   size?: number;
 };
 
-export function CategoryIconSwatch({ iconKey, slug, name, size = 22 }: Props) {
+export function CategoryIconSwatch({ iconKey, slug, name, iconUrl, size = 22 }: Props) {
+  if (iconUrl) {
+    /* `object-fit: contain` and no crop: an uploaded icon is whatever shape it was saved in, and a
+       squashed logo looks like a mistake the uploader made. A plain `img` rather than `next/image`
+       -- this is the staff panel, the file is at most 100 KB, and the optimiser would add a
+       round trip per row for an image already smaller than its own request. */
+    return (
+      <img
+        src={iconUrl}
+        alt=""
+        width={size}
+        height={size}
+        style={{ width: size, height: size, objectFit: "contain" }}
+      />
+    );
+  }
+
   const shapes = categoryIconShapes(iconKey, slug);
 
   if (!shapes) {
