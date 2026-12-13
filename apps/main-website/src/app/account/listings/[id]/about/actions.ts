@@ -96,6 +96,13 @@ export async function removeContentAction(
  * The limit and the duplicate check are not repeated here. The API counts inside the transaction
  * that inserts, with the listing locked, so a check in this action would be a guess the server has
  * to make properly anyway — and a guess that two open tabs would get wrong.
+ *
+ * **Two fields, and `suggestion` wins.** The form has a text box named `label` and a row of
+ * one-click buttons named `suggestion`. Both used to be called `label`, which meant a click on
+ * "+ Parking" posted two entries — the empty box, then the word — and `FormData.get` returns the
+ * first one it finds. So the common path through this form sent an empty label and the owner was
+ * told to enter something they had just chosen. A click is a more specific statement of intent
+ * than whatever is sitting in the box, so the button's value is read first.
  */
 export async function addAttributeAction(
   listingId: number,
@@ -103,7 +110,9 @@ export async function addAttributeAction(
   _previous: AboutState,
   formData: FormData,
 ): Promise<AboutState> {
-  const result = await addListingAttribute(listingId, kind, String(formData.get("label") ?? ""));
+  const clicked = String(formData.get("suggestion") ?? "").trim();
+  const typed = String(formData.get("label") ?? "");
+  const result = await addListingAttribute(listingId, kind, clicked.length > 0 ? clicked : typed);
 
   if (!result.ok) {
     return { error: Object.values(result.fieldErrors)[0] ?? result.message };

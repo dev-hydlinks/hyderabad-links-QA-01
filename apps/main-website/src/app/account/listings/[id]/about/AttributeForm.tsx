@@ -41,6 +41,22 @@ type Props = {
  *
  * Each suggestion is its own submit button carrying its value, so the whole thing works with no
  * client JavaScript.
+ *
+ * <b>Two things about the markup are load-bearing, and both were bugs.</b>
+ *
+ * **The suggestion buttons carry `name="suggestion"`, not `name="label"`.** They used to carry
+ * `label`, the same name as the text box beside them — so a click submitted *two* `label` entries,
+ * the empty box first and the chosen word second. `FormData.get` returns the first, so pressing
+ * "+ Parking" sent an empty label and the API answered, correctly, "Enter something." A separate
+ * name is what makes the clicked word unambiguous; `addAttributeAction` prefers it.
+ *
+ * **The chips, with their remove buttons, sit outside the add form.** `RemoveAboutItemButton`
+ * renders a `<form>` of its own, and this component's add `<form>` used to wrap the whole card
+ * including the chips. A form inside a form is not valid HTML: the parser drops the inner tag, so
+ * every "×" became a submit button for the *add* form — it sent an empty label, showed the same
+ * "Enter something", and removed nothing. Nesting is the fault, so the fix is to stop nesting,
+ * which is also why the card's border is on a `<div>` now and the `<form>` holds only the controls
+ * that add.
  */
 export function AttributeForm({
   listingId,
@@ -67,7 +83,7 @@ export function AttributeForm({
   const unused = suggestions.filter((s) => !existing.includes(s));
 
   return (
-    <form action={formAction} className="rounded-lg border border-line p-4">
+    <div className="rounded-lg border border-line p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="flex items-center gap-1.5 font-black text-ink">
           {locked ? <LockIcon className="size-3.5 shrink-0 text-muted" /> : null}
@@ -118,7 +134,7 @@ export function AttributeForm({
           That is the most we show. Remove one to add another.
         </p>
       ) : (
-        <>
+        <form action={formAction}>
           <div className="mt-3 flex flex-wrap gap-2">
             {/* 80 is ListingAttributes.MaxLabelLength, which matches the nvarchar(80) column. */}
             <input name="label" maxLength={80} placeholder={placeholder} aria-label={heading} className={`${INPUT} flex-1`} />
@@ -139,7 +155,7 @@ export function AttributeForm({
                   <button
                     key={suggestion}
                     type="submit"
-                    name="label"
+                    name="suggestion"
                     value={suggestion}
                     disabled={pending}
                     className="rounded-full border border-line px-3 py-1 text-[13px] font-bold text-brand-700 transition hover:border-brand-700 hover:bg-brand-50 disabled:opacity-60"
@@ -150,14 +166,14 @@ export function AttributeForm({
               </div>
             </div>
           ) : null}
-        </>
-      )}
 
-      {state.error ? (
-        <p role="alert" className="mt-2 text-sm text-red-700">
-          {state.error}
-        </p>
-      ) : null}
-    </form>
+          {state.error ? (
+            <p role="alert" className="mt-2 text-sm text-red-700">
+              {state.error}
+            </p>
+          ) : null}
+        </form>
+      )}
+    </div>
   );
 }
