@@ -136,4 +136,73 @@ public static class SlugGenerator
             }
         }
     }
+
+    /// <summary>
+    /// The prefixes the API's own temporary slugs start with.
+    ///
+    /// <para>
+    /// Two rows in <c>dbo.listings</c> need a slug before anybody has supplied a name, because
+    /// <c>slug</c> is NOT NULL and unique directory-wide (S0015): the placeholder
+    /// <c>StagedListings.GetOrCreatePlaceholderAsync</c> creates when an owner presses <i>Add</i>,
+    /// and the shadow copy <c>StagedListings.CreateAsync</c> makes when an owner edits a listing
+    /// that is already live. Neither row has a public page, so neither slug is an address.
+    /// </para>
+    /// </summary>
+    private static readonly string[] GeneratedPrefixes = ["new-", "staged-"];
+
+    /// <summary>
+    /// True when this slug is one the API minted for a row that had no name yet, rather than one
+    /// derived from a business name.
+    ///
+    /// <para>
+    /// Both shapes are <c>&lt;prefix&gt;-&lt;number&gt;-&lt;number&gt;</c>: an id and a count of
+    /// seconds. <c>new-97-219347101</c> is one, and it reached the public site — a listing created
+    /// under the placeholder and then named "Anuraagam" kept the placeholder's address, because
+    /// nothing re-minted it at the first save.
+    /// </para>
+    ///
+    /// <para>
+    /// <b>This never decides whether a slug is rewritten.</b> That decision is only ever
+    /// "does the slug equal <see cref="FromName"/> of the name", which cannot mistake a real
+    /// business for a placeholder. This predicate exists so <c>npm run db:reslug</c> can say
+    /// <i>which</i> fault it found — an escaped placeholder, or a name that changed after creation
+    /// — because the two need different answers from staff. A false positive therefore mislabels a
+    /// line in a report and nothing else.
+    /// </para>
+    ///
+    /// <para>
+    /// A disambiguating suffix cannot be mistaken for one of these: <c>new-2</c> is a business
+    /// called "New" that lost a tie, and it has two parts where these have three.
+    /// </para>
+    /// </summary>
+    public static bool LooksGenerated(string? slug)
+    {
+        if (string.IsNullOrEmpty(slug))
+        {
+            return false;
+        }
+
+        foreach (var prefix in GeneratedPrefixes)
+        {
+            if (!slug.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var rest = slug[prefix.Length..];
+            var divide = rest.IndexOf('-', StringComparison.Ordinal);
+            if (divide > 0
+                && IsDigits(rest[..divide])
+                && IsDigits(rest[(divide + 1)..]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Non-empty and digits only.</summary>
+    private static bool IsDigits(string value) =>
+        value.Length > 0 && value.All(static ch => ch is >= '0' and <= '9');
 }

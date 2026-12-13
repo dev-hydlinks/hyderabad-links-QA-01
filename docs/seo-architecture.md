@@ -225,6 +225,14 @@ were.
 
 - **No manual slug override.** A third source of truth for the same string; the two that already
   disagreed are what this release fixes (D62).
+- **A placeholder slug is replaced at the first save, not kept.** "Add your business" creates the
+  row before the owner has typed anything, so it is minted `new-<user>-<seconds>` — `slug` is NOT
+  NULL and unique directory-wide. `StagedListings.ClearPlaceholderAsync` now mints the real slug
+  from the business name before it clears the flag. This is the listing's *first* slug and not a
+  rename, so D63 is untouched and **no `slug_history` row is written**: a placeholder is an
+  unpublished draft by `listings_placeholder_is_a_draft` (S0034), so the generated slug never
+  addressed anything. Before this, nothing replaced it and a listing named "Anuraagam" went live at
+  `/event-organisers/beeramguda/new-97-219347101`.
 - **No SEO override for the city page.** `page_meta`'s CHECK cannot hold one, and widening it is
   staff-website work (D75).
 - **No SEO override for a locality-plus-subcategory pair.** `page_meta` is keyed by one entity and
@@ -256,6 +264,15 @@ kept a provisional address for ever and nothing said so — "Rithik automotives"
 one-hop 308. A slug that is `sri-krishna-2` because another "Sri Krishna" got there first is
 reported and left alone: the suffix is the right answer.
 
+It reads **every listing that is or could still become public** — drafts and queued listings as
+well as active ones — because a slug is wrong from the moment the listing is created, which is while
+it is a draft; an active-only report can only ever find the fault after the address is indexed and
+shared. Placeholders and staged copies are excluded, since their generated slugs are correct
+stand-ins for rows that have no public page, and `archived` is excluded as gone for good. The report
+separates an **escaped placeholder** (a defect in the address) from a **business renamed after
+creation** (a judgement call for staff), because the two read identically in a list and need
+different answers.
+
 `slug-collisions` reports a locality against a category, two cities, two localities in one city, and
 any slug equal to a reserved word. S0038 refuses to apply while any of those exists, and finding
 that out from a report beats finding it out from a failed migration mid-deployment.
@@ -274,5 +291,7 @@ that out from a report beats finding it out from a failed migration mid-deployme
 | `scripts/check-revalidate-paths.test.mjs` | the staff site asking to refresh a path no route serves |
 | `scripts/check-taxonomy-tiers.test.mjs` | the sitemap gating a segment on a parent it does not have |
 | `scripts/check-eligible-pair-links.test.mjs` | a nav linking every pair again, or a paged page canonicalising to page one |
-| `BusinessDirectory.UnitTests/SlugGeneratorTests.cs` | a Telugu name slugged to `business`, or a slug cut mid-word |
+| `BusinessDirectory.UnitTests/SlugGeneratorTests.cs` | a Telugu name slugged to `business`, a slug cut mid-word, or a placeholder slug mistaken for a real one |
+| `scripts/check-placeholder-slug.test.mjs` | the first save leaving the `new-<user>-<seconds>` slug in place, or deriving it before the name is written |
+| `database/sqlserver/checks/placeholder_slug.sql` | a placeholder becoming public, or a minted slug colliding, against a real database |
 | `database/sqlserver/checks/url_slugs.sql` | the registry and history constraints, against a real database |

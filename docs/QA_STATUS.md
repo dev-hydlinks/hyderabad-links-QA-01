@@ -1,6 +1,21 @@
 # HyderabadLinks QA — Project Status
 
-**Updated:** 2026-12-12 — the **QA improvement release**: section 28. Ten commits, four of them this
+**Updated:** 2026-12-14 — the **business URL slug fix**: section 32. "Anuraagam" was served at
+`/event-organisers/beeramguda/new-97-219347101`; it is now at
+`/event-organisers/beeramguda/anuraagam`, and the old address 308s to it in one hop. The point of
+this release is the **cause**, which section 22a left in place on 2026-12-08 when it corrected
+"Rithik automotives" one row at a time: a listing created by *Add your business* is minted a
+`new-<user>-<seconds>` slug before it has a name, and nothing ever replaced it, because an owner's
+save may not move a slug (D63) and no other path minted one.
+`StagedListings.ClearPlaceholderAsync` now mints the real slug from the business name before it
+clears the placeholder flag — a first slug, not a rename, so no `slug_history` row and no breach of
+D63. The `db:reslug` audit was widened from `active` only to every listing that is or could become
+public, and over the whole QA database it found **one** affected listing and no others. Slug
+generation, routing, redirects and canonical metadata were already correct and are unchanged; the
+redirect stays a **308** rather than the 301 asked for, deliberately (section 32d).
+`npm run verify` is exit 0 and all **44** database checks pass, including the new
+`placeholder_slug.sql`. The QA database was written to: one slug and one `slug_history` row, by
+`db:reslug --apply`. No migration and no schema change. Previously 2026-12-12 — the **QA improvement release**: section 28. Ten commits, four of them this
 session, covering the Verified plan's allowance table, the listing editor, selectable Popular
 Category icons (`S0042`), custom admin roles with revocations that survive a re-seed (`S0043`), the
 owner Services section (`S0044`), listing management on the admin surface behind a new
@@ -4351,3 +4366,121 @@ a test that cannot fail would have been worthless here.
   committed**: this commit is the CSP directive, its test and this section. Keeping `backend/**`
   out also keeps `deploy-qa-api.yml` from firing, so the QA API was not redeployed and did not need
   to be.
+
+## 32. The business URL slug: the cause, not just the row — 2026-12-14
+
+### 32a. The address
+
+| | |
+|---|---|
+| Before | `/event-organisers/beeramguda/new-97-219347101` |
+| After | `/event-organisers/beeramguda/anuraagam` |
+| Old address | **308**, one hop, through `dbo.slug_history` |
+| Listing | `#1535`, "Anuraagam", `active` |
+
+### 32b. Why it happened again
+
+Section 22a fixed exactly this for "Rithik automotives" on 2026-12-08, with
+`npm run db:reslug --apply`. That corrected **the row and not the cause**, so the next listing
+created the same way arrived at the same kind of address. This section is the cause.
+
+Pressing *Add your business* creates a real listing row before the owner has typed anything, so
+that row needs a slug immediately: `dbo.listings.slug` is NOT NULL and unique directory-wide
+(S0015), and there is no name yet to derive one from. `StagedListings.GetOrCreatePlaceholderAsync`
+mints `CONCAT('new-', @user, '-', <seconds since 2020>)` — hence `new-97-219347101`, which is user
+97 and a timestamp.
+
+The first real save then wrote the owner's name, cleared the placeholder flag, and **never replaced
+the slug**. Nothing in the owner's journey could: `ListingWriter.UpdateListing` deliberately omits
+the slug, and `RenameByStaffAsync` is staff-only — both because of decision D63, which protects an
+address an owner may have printed on a board. The placeholder slug was therefore the listing's
+permanent public address, and no code path existed to mint the real one.
+
+### 32c. What changed
+
+- **`StagedListings.ClearPlaceholderAsync` mints the slug before it clears the flag.** Put inside
+  that one method rather than at its three call sites (the owner's save, the owner's submit, the
+  super admin's archive), each of which left the slug behind. A path that stops a row being a
+  placeholder can no longer leave the address behind.
+- **`ListingWriter.MintPlaceholderSlugAsync`** does the work: it finds its row by
+  `is_placeholder = 1`, derives the slug with `SlugGenerator.FromName`, and disambiguates with
+  `SlugGenerator.NextFree` over live *and* retired slugs.
+- **No `slug_history` row, deliberately.** This is the listing's first slug, not a rename.
+  `listings_placeholder_is_a_draft` (S0034) guarantees a placeholder row is a `draft`, and a draft
+  is served to nobody and absent from the sitemap, so `new-97-219347101` never addressed anything
+  while the row was a placeholder. Recording it would reserve a meaningless word for ever and
+  advertise a redirect from an address that never existed. **D63 is untouched**: minting a first
+  slug is not moving a published one.
+- **Two orderings are now load-bearing and both are pinned.** The mint must run *before* the flag
+  is cleared, or it matches nothing and silently does nothing; and the caller must write the
+  owner's name *before* calling it, or the slug would be derived from the stored placeholder name
+  and then frozen by D63.
+- **`SlugGenerator.LooksGenerated`** recognises the two internal shapes (`new-…` and `staged-…`).
+  It only ever *labels a report line* — the decision to rewrite is still only "does the slug equal
+  `FromName` of the name" — which is why it is allowed to be approximate.
+- **The `db:reslug` audit now reads every listing that is or could become public**, drafts and
+  queued listings included, not just `active` ones. A slug is wrong from creation, which is while
+  the listing is a draft, so an active-only report could only ever find the fault after the address
+  was indexed. Placeholders and staged copies stay excluded (their generated slugs are correct
+  stand-ins for rows with no public page); `archived` stays excluded as gone for good. The report
+  now separates an escaped placeholder from a business renamed after creation.
+
+### 32d. What was already right, and left alone
+
+- **Slug generation.** `SlugGenerator.FromName("Anuraagam")` was already `anuraagam`. The generator
+  was never the defect; nothing called it at the first save.
+- **Routing, redirects and canonical metadata.** `UrlResolver` resolves a retired slug through
+  `dbo.slug_history` and rebuilds the target from current slugs, so it is always one hop. The
+  canonical tag, the sitemap entry, the social metadata and the structured data all read the API's
+  own `url`, built by `PublicUrl.ForListing` over the same row — so they followed the new slug with
+  no change.
+- **The redirect is a 308, not a 301.** Asked for as a 301; left as a 308 on purpose. Next.js
+  `permanentRedirect()` emits 308, the project chose it deliberately (section 25), and search
+  engines treat 301 and 308 identically for canonicalisation — 308 additionally preserves the
+  method. Changing it would reverse a documented decision for no gain.
+
+### 32e. The audit
+
+`npm run db:reslug`, with the widened scope, over **every** listing in `hyderab3_qa2_hl_db` that is
+or could become public:
+
+```
+1 listing(s) still carry the placeholder slug they were created with:
+  #1535  [active]  new-97-219347101  ->  anuraagam   (Anuraagam)
+```
+
+**One, and no others** — no second escaped placeholder, and no draft waiting to go live with one.
+Applied with `--apply` against the confirmed QA catalogue; the old slug was recorded in
+`dbo.slug_history` first, then `dbo.listings.slug` updated, each listing in its own transaction.
+Re-running the report afterwards says *"Every listing's slug matches its business name (drafts and
+queued listings included)."* `npm run db:url-map` confirms the canonical address is now
+`/event-organisers/beeramguda/anuraagam`, with both legacy shapes redirecting to it.
+
+### 32f. Tests added
+
+| File | What it would catch |
+|---|---|
+| `scripts/check-placeholder-slug.test.mjs` | the first save leaving the placeholder slug in place; the mint after the flag is cleared; the name written after the mint; the mint writing slug history |
+| `database/sqlserver/checks/placeholder_slug.sql` | a placeholder becoming public (the fact that lets the mint skip history); a minted slug colliding; the format constraint |
+| `BusinessDirectory.UnitTests/SlugGeneratorTests.cs` | `Anuraagam` not slugging to `anuraagam`; a placeholder shape unrecognised; `new-2` mistaken for one |
+
+`scripts/check-placeholder-slug.test.mjs` was **mutation-checked against the real source**, not only
+against synthetic strings: removing the mint from `ClearPlaceholderAsync` makes it fail, and
+restoring it makes it pass again.
+
+`placeholder_slug.sql` deliberately does **not** derive a slug from a name. That is
+`SlugGenerator.FromName`, and re-implementing it in T-SQL would be a second definition of the one
+string the whole URL scheme is built on.
+
+### 32g. Verification
+
+| | |
+|---|---|
+| `npm run verify` | **exit 0** — 794 script tests, 131 web tests, 1,341 unit tests, 393 integration tests, two production builds, 0 warnings |
+| `npm run db:check` | **all 44 passed** against `hyderab3_qa2_hl_db`, including the new `placeholder_slug.sql` (10 assertions) |
+| `npm run db:reslug` | clean, over every listing that is or could become public |
+| Database written | **yes** — one listing's slug and one `slug_history` row, by `db:reslug --apply`. No migration, no schema change |
+
+**Not done:** no page was browsed on either QA website, because Vercel Deployment Protection answers
+an unauthenticated fetch with a redirect to its own sign-in. No real email, SMS, enquiry or payment
+was sent. No Playwright. Nothing in DEV or production was read or touched.

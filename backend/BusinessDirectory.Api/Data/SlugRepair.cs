@@ -24,6 +24,18 @@ namespace BusinessDirectory.Api.Data;
 /// </para>
 ///
 /// <para>
+/// <b>The cause is now fixed, and this is still worth having.</b> Correcting "Rithik automotives"
+/// with <c>--apply</c> left the cause in place, so a second listing arrived at
+/// <c>/event-organisers/beeramguda/new-97-219347101</c> and had to be corrected the same way.
+/// <c>StagedListings.ClearPlaceholderAsync</c> now mints the slug from the business name at the
+/// first save, so a placeholder slug cannot escape again. What is left for this command is the
+/// case it cannot cover — a business renamed after creation, which is a judgement call rather
+/// than a defect — and the job of proving the invariant still holds against real rows. It reports
+/// drafts and queued listings as well as active ones, so a wrong address is found before it is
+/// indexed rather than after.
+/// </para>
+///
+/// <para>
 /// <b>Why a command and not a migration.</b> The correct slug is whatever
 /// <see cref="SlugGenerator.FromName"/> says it is, including transliteration out of Telugu and
 /// Devanagari and a cut at a word boundary. Re-implementing that in T-SQL would be a second
@@ -57,8 +69,15 @@ public static class SlugRepair
     /// True when the current slug is the derived slug plus a <c>-2</c>-style suffix, which is
     /// correct disambiguation rather than a defect. Reported, never changed.
     /// </param>
+    /// <param name="Generated">
+    /// True when the current slug is one the API minted for a row with no name yet — an escaped
+    /// placeholder, which is a different fault from a name that changed after creation and is
+    /// reported as such. It never decides whether the slug is rewritten; see
+    /// <see cref="SlugGenerator.LooksGenerated"/>.
+    /// </param>
     private sealed record Mismatch(
-        long Id, string Name, string CurrentSlug, string DerivedSlug, bool Suffixed);
+        long Id, string Name, string Status, string CurrentSlug, string DerivedSlug,
+        bool Suffixed, bool Generated);
 
     public static int Run(IConfiguration configuration, string[] args)
     {
@@ -86,7 +105,9 @@ public static class SlugRepair
         var mismatches = Find(connection);
         if (mismatches.Count == 0)
         {
-            Console.WriteLine("Every active listing's slug matches its business name.");
+            Console.WriteLine(
+                "Every listing's slug matches its business name (drafts and queued listings "
+                + "included).");
             return 0;
         }
 
@@ -100,7 +121,7 @@ public static class SlugRepair
                 + "is left alone:");
             foreach (var m in suffixed)
             {
-                Console.WriteLine($"  #{m.Id}  {m.CurrentSlug}   ({m.Name})");
+                Console.WriteLine($"  #{m.Id}  [{m.Status}]  {m.CurrentSlug}   ({m.Name})");
             }
             Console.WriteLine();
         }
@@ -111,12 +132,39 @@ public static class SlugRepair
             return 0;
         }
 
-        Console.WriteLine($"{correctable.Count} listing(s) have a slug their name does not produce:");
-        foreach (var m in correctable)
+        /* Split by fault, not just listed. An escaped placeholder and a name that changed after
+           creation both show up as "slug does not match name", but they mean different things: the
+           first is an address that was never anybody's choice and should simply be corrected, the
+           second is a judgement call about whether the business really is called that now. Staff
+           reading one undifferentiated list cannot tell which is which. */
+        var escaped = correctable.Where(m => m.Generated).ToList();
+        var renamed = correctable.Where(m => !m.Generated).ToList();
+
+        if (escaped.Count > 0)
         {
-            Console.WriteLine($"  #{m.Id}  {m.CurrentSlug}  ->  {m.DerivedSlug}   ({m.Name})");
+            Console.WriteLine(
+                $"{escaped.Count} listing(s) still carry the placeholder slug they were created "
+                + "with, which is a defect in the address itself:");
+            foreach (var m in escaped)
+            {
+                Console.WriteLine(
+                    $"  #{m.Id}  [{m.Status}]  {m.CurrentSlug}  ->  {m.DerivedSlug}   ({m.Name})");
+            }
+            Console.WriteLine();
         }
-        Console.WriteLine();
+
+        if (renamed.Count > 0)
+        {
+            Console.WriteLine(
+                $"{renamed.Count} listing(s) have a slug their current name does not produce, "
+                + "which usually means the business was renamed after it was created:");
+            foreach (var m in renamed)
+            {
+                Console.WriteLine(
+                    $"  #{m.Id}  [{m.Status}]  {m.CurrentSlug}  ->  {m.DerivedSlug}   ({m.Name})");
+            }
+            Console.WriteLine();
+        }
 
         if (!apply)
         {
@@ -158,16 +206,40 @@ public static class SlugRepair
         var found = new List<Mismatch>();
 
         using var command = new SqlCommand(
-            @"SELECT li.id, li.name, li.slug
+            /* Every listing that is, or could still become, a public page -- not only the active
+               ones.
+
+               It read `status = 'active'` and that is how this came back. A listing whose slug is
+               wrong is almost always wrong from the moment it is created, which is while it is a
+               `draft`; by the time it is `active` the bad address is already indexed and already
+               shared, so an active-only report can only ever find the fault too late. Reporting
+               the draft and the queued listing as well is what turns this from a clean-up into a
+               check that can be run before a release.
+
+               Two exclusions, both because the row has no public address and its slug is a
+               deliberate stand-in:
+                 - `is_placeholder = 1`  -- an owner pressed Add and has typed nothing yet. Its
+                   `new-...` slug is correct for as long as there is no name, and
+                   `ClearPlaceholderAsync` replaces it at the first save.
+                 - `staged_for_listing_id IS NOT NULL` -- a shadow copy of a live listing held
+                   while an edit is in review. Its `staged-...` slug is never published and is
+                   never copied back.
+
+               `archived` is excluded as well: it is off the site for good, so its address is not
+               worth moving, and an abandoned stub would otherwise sit in this report for ever. */
+            @"SELECT li.id, li.name, li.status, li.slug
               FROM dbo.listings li
-              WHERE li.status = 'active' AND li.staged_for_listing_id IS NULL
+              WHERE li.staged_for_listing_id IS NULL
+                AND li.is_placeholder = 0
+                AND li.status <> 'archived'
               ORDER BY li.id", connection);
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
             var id = reader.GetInt64(0);
             var name = reader.GetString(1);
-            var slug = reader.GetString(2);
+            var status = reader.GetString(2);
+            var slug = reader.GetString(3);
             var derived = SlugGenerator.FromName(name);
 
             if (string.Equals(slug, derived, StringComparison.Ordinal))
@@ -182,7 +254,8 @@ public static class SlugRepair
                 && int.TryParse(slug[(derived.Length + 1)..], out var n)
                 && n >= 2;
 
-            found.Add(new Mismatch(id, name, slug, derived, suffixed));
+            found.Add(new Mismatch(
+                id, name, status, slug, derived, suffixed, SlugGenerator.LooksGenerated(slug)));
         }
 
         return found;

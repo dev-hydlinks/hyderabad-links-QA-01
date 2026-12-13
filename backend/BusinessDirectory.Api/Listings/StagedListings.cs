@@ -426,16 +426,36 @@ public static class StagedListings
     }
 
     /// <summary>
-    /// Marks a listing as saved for real, so it stops being a placeholder.
+    /// Marks a listing as saved for real, so it stops being a placeholder — and gives it the slug
+    /// its business name produces, which is the listing's real public address.
     /// </summary>
     /// <remarks>
     /// Called by the owner's create-or-update path on every save. It is a no-op for a listing that
     /// was never a placeholder, which is why it can be called unconditionally rather than by a
     /// caller having to know.
+    ///
+    /// <b>The slug is minted here, not at the call sites.</b> A placeholder row is created with
+    /// <c>new-&lt;user&gt;-&lt;seconds&gt;</c> as its slug because it has no name yet, and before
+    /// this it kept that slug for ever: a listing named "Anuraagam" went live at
+    /// <c>/event-organisers/beeramguda/new-97-219347101</c>. Doing it inside this method means the
+    /// placeholder flag and the placeholder slug are cleared by the same call, so a path that
+    /// stops a row being a placeholder cannot leave the slug behind — which is exactly what each
+    /// of the three call sites did. See
+    /// <see cref="ListingWriter.MintPlaceholderSlugAsync"/> for why this is the listing's first
+    /// slug rather than a rename, and so does not breach decision D63 or need a
+    /// <c>slug_history</c> row.
+    ///
+    /// <b>Order matters twice over.</b> Minting runs before the flag is cleared, because
+    /// <c>MintPlaceholderSlugAsync</c> identifies the row by <c>is_placeholder = 1</c> and would
+    /// find nothing afterwards. And the caller must have written the owner's name <i>before</i>
+    /// calling this, or the slug would be derived from the stored placeholder name and then be
+    /// frozen by D63; <c>scripts/check-placeholder-slug.test.mjs</c> pins both orderings.
     /// </remarks>
     public static async Task ClearPlaceholderAsync(
         SqlConnection conn, SqlTransaction tx, long listingId, CancellationToken ct)
     {
+        await ListingWriter.MintPlaceholderSlugAsync(conn, tx, listingId, ct);
+
         await using var command = new SqlCommand(
             @"UPDATE dbo.listings
               SET is_placeholder = 0, updated_at = SYSDATETIMEOFFSET()

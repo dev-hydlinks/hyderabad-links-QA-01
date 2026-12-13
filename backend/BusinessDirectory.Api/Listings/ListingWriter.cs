@@ -150,6 +150,88 @@ public static class ListingWriter
         return newSlug;
     }
 
+    /// <summary>
+    /// Mints the slug of a listing that is <b>still a placeholder</b>, from the name the row now
+    /// carries. Returns the new slug, or null when nothing moved.
+    ///
+    /// <para>
+    /// <b>The defect this exists for.</b> An owner pressing <i>Add your business</i> gets a real
+    /// row before they have typed anything (<see cref="StagedListings.GetOrCreatePlaceholderAsync"/>),
+    /// and that row needs a slug immediately because <c>slug</c> is NOT NULL and unique
+    /// directory-wide. So it is given <c>new-&lt;user&gt;-&lt;seconds&gt;</c>. The first real save
+    /// wrote the name, cleared the placeholder flag — and <b>never replaced the slug</b>, because
+    /// <see cref="UpdateListing"/> deliberately does not touch it and
+    /// <see cref="RenameByStaffAsync"/> is staff-only. A listing named "Anuraagam" therefore went
+    /// live at <c>/event-organisers/beeramguda/new-97-219347101</c>. "Rithik automotives" was the
+    /// same fault, and correcting that one row with <c>db:reslug --apply</c> left the cause in
+    /// place, which is why a second listing arrived with the same kind of address.
+    /// </para>
+    ///
+    /// <para>
+    /// <b>This is minting, not renaming, so decision D63 is untouched.</b> D63 protects an address
+    /// an owner may have printed on a board: an owner's rename must never move a live URL. A
+    /// placeholder has no live URL to protect. <c>listings_placeholder_is_a_draft</c> (S0034)
+    /// guarantees that a row flagged <c>is_placeholder = 1</c> is a <c>draft</c>, and a draft is
+    /// served to nobody, is absent from the sitemap and is unreachable by slug. This is the
+    /// listing's first and only slug; the placeholder merely stood in until there was a name to
+    /// derive it from.
+    /// </para>
+    ///
+    /// <para>
+    /// <b>And therefore no <c>slug_history</c> row.</b> History exists so a URL that was shared,
+    /// bookmarked or indexed keeps working, and <c>new-97-219347101</c> was none of those while the
+    /// row was a placeholder. Recording it would permanently reserve a meaningless word and add a
+    /// redirect from an address that never existed. The one case where that address <i>was</i>
+    /// public is a listing already past this point, and <c>SlugRepair</c> handles that one through
+    /// the same two steps as a staff rename, history included.
+    /// </para>
+    ///
+    /// <para>
+    /// Safe to call unconditionally: the lookup is filtered on <c>is_placeholder = 1</c>, so a
+    /// listing that was never a placeholder cannot have its slug moved from here. That filter is
+    /// the whole guard, which is why this reads the flag itself rather than trusting a caller to.
+    /// </para>
+    /// </summary>
+    public static async Task<string?> MintPlaceholderSlugAsync(
+        SqlConnection conn, SqlTransaction tx, long listingId, CancellationToken ct)
+    {
+        string name;
+        string currentSlug;
+        await using (var lookup = new SqlCommand(
+            @"SELECT name, slug FROM dbo.listings
+              WHERE id = @id AND is_placeholder = 1", conn, tx))
+        {
+            lookup.Parameters.AddWithValue("id", listingId);
+            await using var reader = await lookup.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+            {
+                // Not a placeholder, or gone. Either way this has no business moving its slug.
+                return null;
+            }
+            name = reader.GetString(0);
+            currentSlug = reader.GetString(1);
+        }
+
+        var derived = SlugGenerator.FromName(name);
+        if (string.Equals(derived, currentSlug, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var newSlug = SlugGenerator.NextFree(derived, await TakenSlugsAsync(conn, tx, derived, ct));
+
+        await using (var update = new SqlCommand(
+            "UPDATE dbo.listings SET slug = @slug, updated_at = SYSDATETIMEOFFSET() WHERE id = @id",
+            conn, tx))
+        {
+            update.Parameters.AddWithValue("id", listingId);
+            update.Parameters.AddWithValue("slug", newSlug);
+            await update.ExecuteNonQueryAsync(ct);
+        }
+
+        return newSlug;
+    }
+
     public static async Task<long> InsertBusiness(SqlConnection conn, SqlTransaction tx, string name, CancellationToken ct)
     {
         await using var command = new SqlCommand(
