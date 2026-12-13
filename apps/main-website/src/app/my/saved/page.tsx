@@ -85,7 +85,7 @@ export default async function FavouritesPage() {
               <div className="min-w-0">
                 <h2 className="text-lg leading-snug font-black text-ink">
                   {item.isAvailable ? (
-                    <Link href={item.url} className="hover:text-brand-700">
+                    <Link href={item.url} className="inline-block py-0.5 hover:text-brand-700">
                       {item.name}
                     </Link>
                   ) : (

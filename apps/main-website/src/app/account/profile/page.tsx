@@ -101,14 +101,14 @@ export default async function BusinessProfilePage({ searchParams }: Props) {
                 <div className="mt-4 flex flex-wrap gap-3 border-t border-line pt-4">
                   <Link
                     href={`/account/listings/${listing.id}/edit`}
-                    className="text-sm font-black text-brand-700 hover:underline"
+                    className="inline-flex min-h-6 items-center text-sm font-black text-brand-700 hover:underline"
                   >
                     Edit details <span aria-hidden="true">&rarr;</span>
                   </Link>
                   {/* `url` as well as the status: a listing with no category has no public path,
                       which PublicUrl.ForListing reports as null rather than guessing one. */}
                   {listing.status === "active" && listing.url ? (
-                    <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
+                    <Link href={listing.url} className="inline-flex min-h-6 items-center text-sm font-black text-brand-700 hover:underline">
                       View public page <span aria-hidden="true">&rarr;</span>
                     </Link>
                   ) : null}

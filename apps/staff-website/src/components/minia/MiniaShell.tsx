@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { MiniaNavItem } from "./nav";
 import { SidebarMenu } from "./SidebarMenu";
@@ -76,6 +77,33 @@ export function MiniaShell({
       body.classList.remove("sidebar-enable", "vertical-collpsed");
     };
   }, [menuOpen]);
+
+  /*
+   * Escape closes the drawer.
+   *
+   * On a narrow screen the sidebar is a drawer over the page, and it had no way out but the
+   * hamburger it came from -- tapping the page behind it did nothing, and so did Escape. The
+   * button stays reachable (the drawer starts below the fixed topbar), so this was never a trap,
+   * but every other drawer on both sites closes this way and this one did not.
+   */
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
+
+  /*
+   * Following a link closes it. Next.js navigates without unmounting this shell, so without this
+   * the drawer stays open over the page you just asked for -- on a phone that reads as the tap
+   * having done nothing.
+   */
+  const pathname = usePathname();
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
 
   return (
     <div id="layout-wrapper">
@@ -163,6 +191,15 @@ export function MiniaShell({
           </div>
         </div>
       </div>
+
+      {menuOpen ? (
+        <button
+          type="button"
+          className="minia-drawer-scrim"
+          aria-label="Close navigation"
+          onClick={() => setMenuOpen(false)}
+        />
+      ) : null}
 
       <div className="main-content">
         {/* `.page-content` is the theme's, and so is everything it draws; `<main>` rather than

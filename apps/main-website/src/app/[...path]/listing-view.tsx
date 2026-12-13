@@ -117,7 +117,7 @@ function factsFor(listing: ListingDetail): { label: string; value: React.ReactNo
   facts.push({
     label: "Phone",
     value: (
-      <a href={telHref(listing.phonePrimary)} className="text-brand-700 hover:underline">
+      <a href={telHref(listing.phonePrimary)} className="inline-flex min-h-6 items-center text-brand-700 hover:underline">
         {listing.phonePrimary}
       </a>
     ),
@@ -130,7 +130,7 @@ function factsFor(listing: ListingDetail): { label: string; value: React.ReactNo
           href={whatsappHref(listing.phoneWhatsapp)}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-brand-700 hover:underline"
+          className="inline-flex min-h-6 items-center text-brand-700 hover:underline"
         >
           {listing.phoneWhatsapp}
         </a>
@@ -150,7 +150,7 @@ function factsFor(listing: ListingDetail): { label: string; value: React.ReactNo
           href={listing.websiteUrl}
           target="_blank"
           rel="noopener noreferrer nofollow"
-          className="text-brand-700 hover:underline"
+          className="inline-flex min-h-6 items-center text-brand-700 hover:underline"
         >
           Visit website <span aria-hidden="true">&#8599;</span>
         </a>
@@ -442,7 +442,7 @@ export async function ListingView({ target }: { target: Target }) {
         </Reviews>
 
         <p className="mt-8 text-center text-sm text-muted">
-          <Link href={categoryPage} className="font-bold text-brand-700 hover:underline">
+          <Link href={categoryPage} className="inline-flex min-h-6 items-center font-bold text-brand-700 hover:underline">
             More {listing.categoryName.toLowerCase()} in {listing.localityName}
           </Link>
         </p>

@@ -81,7 +81,7 @@ export async function CityView({ citySlug }: { citySlug: string }) {
         {segments.map((segment) => (
           <section key={segment.slug} className="mt-8">
             <h2 className="text-lg font-black text-ink">
-              <Link href={categoryPath(segment.slug, citySlug)} className="hover:underline">
+              <Link href={categoryPath(segment.slug, citySlug)} className="inline-block py-0.5 hover:underline">
                 {segment.name}
               </Link>
             </h2>
@@ -143,7 +143,7 @@ export async function CityView({ citySlug }: { citySlug: string }) {
             </nav>
             {areas.length > AREAS_SHOWN ? (
               <p className="mt-3 text-sm">
-                <Link href={legacy.areasIndex} className="font-bold text-brand-700 hover:underline">
+                <Link href={legacy.areasIndex} className="inline-flex min-h-6 items-center font-bold text-brand-700 hover:underline">
                   All {areas.length} areas, A to Z
                 </Link>
               </p>

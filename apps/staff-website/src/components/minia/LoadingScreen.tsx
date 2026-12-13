@@ -15,9 +15,14 @@
  *
  * <b>Accessibility.</b> One `role="status"` with a sentence a screen reader reads, and the grey
  * bars marked `aria-hidden` — they are decoration, and announcing twelve empty bars would be
- * worse than announcing nothing. `animate-pulse` is Tailwind's; it respects
- * `prefers-reduced-motion` through Tailwind's own media query, so a reader who has asked for less
- * movement gets static bars rather than no feedback.
+ * worse than announcing nothing.
+ *
+ * A reader who has asked for less movement gets static bars rather than no feedback -- but not
+ * for the reason this comment used to give. It said `animate-pulse` respects
+ * `prefers-reduced-motion` "through Tailwind's own media query", and it does not: Tailwind gates
+ * motion behind the `motion-safe:` variant, and a bare `animate-pulse` animates regardless. It
+ * was measured doing exactly that. What makes the sentence true now is the blanket rule in
+ * app/globals.css, which reaches this utility along with the theme's own transitions.
  */
 export function LoadingScreen({ title, rows = 8 }: { title: string; rows?: number }) {
   return (

@@ -45,7 +45,7 @@ export function ReportListing({ city, locality, slug }: { city: string; locality
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="cursor-pointer text-sm font-bold text-muted underline-offset-2 hover:text-brand-700 hover:underline"
+          className="inline-flex min-h-6 items-center cursor-pointer text-sm font-bold text-muted underline-offset-2 hover:text-brand-700 hover:underline"
         >
           Report a problem with this listing
         </button>

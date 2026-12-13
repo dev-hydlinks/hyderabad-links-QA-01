@@ -161,12 +161,12 @@ export function SiteFooter() {
             <h2 className="text-xs font-black tracking-[0.18em] opacity-80">DOCUMENTS</h2>
             <ul className="mt-3 space-y-2 text-sm font-bold">
               <li>
-                <Link href="/terms" className="hover:opacity-80">
+                <Link href="/terms" className="inline-flex min-h-6 items-center hover:opacity-80">
                   Terms of use
                 </Link>
               </li>
               <li>
-                <Link href="/privacy" className="hover:opacity-80">
+                <Link href="/privacy" className="inline-flex min-h-6 items-center hover:opacity-80">
                   Privacy policy
                 </Link>
               </li>
@@ -177,22 +177,22 @@ export function SiteFooter() {
             <h2 className="text-xs font-black tracking-[0.18em] opacity-80">BROWSE</h2>
             <ul className="mt-3 space-y-2 text-sm font-bold">
               <li>
-                <Link href="/categories" className="hover:opacity-80">
+                <Link href="/categories" className="inline-flex min-h-6 items-center hover:opacity-80">
                   All categories
                 </Link>
               </li>
               <li>
-                <Link href="/areas" className="hover:opacity-80">
+                <Link href="/areas" className="inline-flex min-h-6 items-center hover:opacity-80">
                   All areas
                 </Link>
               </li>
               <li>
-                <Link href="/trending" className="hover:opacity-80">
+                <Link href="/trending" className="inline-flex min-h-6 items-center hover:opacity-80">
                   Trending
                 </Link>
               </li>
               <li>
-                <Link href="/verified" className="hover:opacity-80">
+                <Link href="/verified" className="inline-flex min-h-6 items-center hover:opacity-80">
                   Verified businesses
                 </Link>
               </li>
@@ -203,22 +203,22 @@ export function SiteFooter() {
             <h2 className="text-xs font-black tracking-[0.18em] opacity-80">HYDERABAD LINKS</h2>
             <ul className="mt-3 space-y-2 text-sm font-bold">
               <li>
-                <Link href="/" className="hover:opacity-80">
+                <Link href="/" className="inline-flex min-h-6 items-center hover:opacity-80">
                   Home
                 </Link>
               </li>
               <li>
-                <Link href="/about" className="hover:opacity-80">
+                <Link href="/about" className="inline-flex min-h-6 items-center hover:opacity-80">
                   About
                 </Link>
               </li>
               <li>
-                <Link href="/pricing" className="hover:opacity-80">
+                <Link href="/pricing" className="inline-flex min-h-6 items-center hover:opacity-80">
                   Membership
                 </Link>
               </li>
               <li>
-                <Link href="/blog" className="hover:opacity-80">
+                <Link href="/blog" className="inline-flex min-h-6 items-center hover:opacity-80">
                   Blog
                 </Link>
               </li>
@@ -227,7 +227,7 @@ export function SiteFooter() {
                   href={WHATSAPP_CONTACT}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hover:opacity-80"
+                  className="inline-flex min-h-6 items-center hover:opacity-80"
                 >
                   Contact
                 </a>
@@ -248,7 +248,9 @@ export function SiteFooter() {
                     href={link.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="hover:opacity-80"
+                    /* min-w as well as min-h: these labels are one or two characters ("X"), so
+                       height alone left a 9px-wide tap target. */
+                    className="inline-flex min-h-6 min-w-6 items-center justify-center hover:opacity-80"
                   >
                     {link.label}
                   </a>
@@ -257,12 +259,12 @@ export function SiteFooter() {
             ) : null}
 
             <p className="mt-4 text-sm">
-              <a href={`mailto:${SUPPORT_EMAIL}`} className="font-bold hover:opacity-80">
+              <a href={`mailto:${SUPPORT_EMAIL}`} className="inline-flex min-h-6 items-center font-bold hover:opacity-80">
                 {SUPPORT_EMAIL}
               </a>
             </p>
             <p className="mt-1 text-sm">
-              <Link href="/help" className="font-bold hover:opacity-80">
+              <Link href="/help" className="inline-flex min-h-6 items-center font-bold hover:opacity-80">
                 Help &amp; feedback
               </Link>
             </p>

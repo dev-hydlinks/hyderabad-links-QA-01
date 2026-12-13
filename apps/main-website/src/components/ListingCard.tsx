@@ -50,7 +50,7 @@ export function ListingCard({ listing }: { listing: SearchListing }) {
 
       <p className="mt-4 text-xs font-black tracking-[0.1em] text-muted uppercase">{listing.categoryName}</p>
       <h3 className="mt-1 text-lg leading-snug font-black text-ink">
-        <Link href={listing.url} className="hover:text-brand-700">
+        <Link href={listing.url} className="inline-block py-0.5 hover:text-brand-700">
           {listing.name}
         </Link>
         {/* Inline with the name, not floated on the logo as BusinessCard does it: this card is a
@@ -94,7 +94,7 @@ export function ListingCard({ listing }: { listing: SearchListing }) {
             </a>
           ) : null}
         </div>
-        <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
+        <Link href={listing.url} className="inline-flex min-h-6 items-center text-sm font-black text-brand-700 hover:underline">
           View business <span aria-hidden="true">&rarr;</span>
         </Link>
       </div>

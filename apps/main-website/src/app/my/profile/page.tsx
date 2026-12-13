@@ -68,7 +68,7 @@ export default async function CustomerProfilePage() {
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <h3 className="text-lg font-black text-ink">
-                    <Link href={review.url} className="hover:text-brand-700">
+                    <Link href={review.url} className="inline-block py-0.5 hover:text-brand-700">
                       {review.listingName}
                     </Link>
                   </h3>

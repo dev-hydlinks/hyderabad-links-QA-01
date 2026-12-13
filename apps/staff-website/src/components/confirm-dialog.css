@@ -68,3 +68,46 @@
     width: 100%;
   }
 }
+
+/*
+ * The dialog arrives rather than appearing.
+ *
+ * A confirmation is the one moment on a staff screen where somebody should look before they act,
+ * and a box that is simply there the next frame is easy to dismiss without reading. 140ms and a
+ * couple of per cent of scale is enough to make the eye land on it, and short enough that it is
+ * never in the way of somebody who confirms fifty of these in a sitting.
+ *
+ * `allow-discrete` and `overlay` are what make the backdrop fade with the dialog instead of
+ * snapping; without them the `::backdrop` is painted before the box has moved. Browsers that do
+ * not support them ignore the whole block and show the dialog instantly, which is what happens
+ * today.
+ *
+ * The global reduced-motion rule in app/globals.css collapses both of these to nothing.
+ */
+@keyframes hl-confirm-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes hl-confirm-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.hl-confirm[open] {
+  animation: hl-confirm-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hl-confirm[open]::backdrop {
+  animation: hl-confirm-backdrop-in 140ms ease-out;
+}

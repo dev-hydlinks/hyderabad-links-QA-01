@@ -56,7 +56,7 @@ export function Marquee({ tree, lines = [] }: { tree: Category[]; lines?: Scroll
           {item.href ? (
             <Link
               href={item.href}
-              className="text-[13px] font-bold text-white/90 transition hover:text-white"
+              className="inline-flex min-h-6 items-center text-[13px] font-bold text-white/90 transition hover:text-white"
               tabIndex={hidden ? -1 : undefined}
             >
               {item.label}

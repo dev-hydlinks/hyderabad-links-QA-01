@@ -127,7 +127,7 @@ export default async function SubscriptionsPage() {
                   ) : null}
                   <Link
                     href={`/account/listings/${item.listingId}/subscription`}
-                    className="text-sm font-black text-brand-700 hover:underline"
+                    className="inline-flex min-h-6 items-center text-sm font-black text-brand-700 hover:underline"
                   >
                     {item.verified ? "Manage" : "Get Verified"} <span aria-hidden="true">&rarr;</span>
                   </Link>

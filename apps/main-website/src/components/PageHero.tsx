@@ -50,7 +50,7 @@ export function PageHero({ crumbs, title, subtitle, aside }: Props) {
               return (
                 <li key={`${crumb.label}-${index}`} className="flex items-center gap-2">
                   {crumb.href && !last ? (
-                    <Link href={crumb.href} className="hover:text-white hover:underline">
+                    <Link href={crumb.href} className="inline-flex min-h-6 items-center hover:text-white hover:underline">
                       {crumb.label}
                     </Link>
                   ) : (

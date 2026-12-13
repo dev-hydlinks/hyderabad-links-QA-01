@@ -76,7 +76,7 @@ export function UseMyLocationButton({ basePath, params, radiusKm }: Props) {
         type="button"
         onClick={useMyLocation}
         disabled={locating}
-        className="cursor-pointer font-medium text-brand-700 underline-offset-2 hover:underline disabled:opacity-60"
+        className="inline-flex min-h-6 items-center cursor-pointer font-medium text-brand-700 underline-offset-2 hover:underline disabled:opacity-60"
       >
         {locating ? "Finding your location..." : "Use my location to sort by distance"}
       </button>

@@ -250,3 +250,40 @@ h3 {
     animation: none;
   }
 }
+
+/*
+ * Everything else that moves, for anyone who asked for less motion.
+ *
+ * <b>Why this is here when there are already two reduced-motion blocks above.</b> Those name the
+ * four things this stylesheet animates itself, which was the whole list when they were written.
+ * It is not the whole list: `animate-pulse` is Tailwind's, it is on twenty-seven loading
+ * skeletons across the site, and Tailwind does not gate it behind the preference -- that is what
+ * the `motion-safe:` variant is for. Measured rather than assumed: with the preference set, a
+ * `.animate-pulse` element on this site still reported `animation-duration: 2s`. A list somebody
+ * has to remember to extend is a list that goes stale, and this one had.
+ *
+ * Near-zero rather than `animation: none`, so an animation ends at its final frame instead of
+ * being stranded at its first.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /*
+   * The one exception, and it needs to be stated after the rule above.
+   *
+   * The strip holds two copies of the list and loops by translating exactly -50%, so "the final
+   * frame" is half a list to the left. Letting it jump there would happen to look identical --
+   * that is why the loop is seamless -- but only by coincidence, and a coincidence is a poor
+   * thing to leave holding a layout. Stopped at the start instead.
+   */
+  .marquee-track {
+    animation: none !important;
+  }
+}

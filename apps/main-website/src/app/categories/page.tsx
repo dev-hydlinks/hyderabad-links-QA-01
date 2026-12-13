@@ -77,7 +77,7 @@ export default async function CategoriesPage() {
             <section key={group.slug || "more"} className="mb-10 last:mb-0">
               <h2 className="mb-4 text-xl font-black tracking-tight text-brand-800">
                 {group.href ? (
-                  <Link href={group.href} className="hover:underline">
+                  <Link href={group.href} className="inline-block py-0.5 hover:underline">
                     {group.name}
                   </Link>
                 ) : (

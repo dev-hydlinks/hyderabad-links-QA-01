@@ -64,3 +64,48 @@ main:not(.page-content) {
     margin: 24px;
   }
 }
+
+/*
+ * One motion default for the things that change on hover or focus, matching the public site's
+ * timing exactly (200ms on the same easing) so the two products feel like one.
+ *
+ * Deliberately narrow: it names the properties that are cheap to animate rather than `all`, which
+ * would also animate layout. The theme's own rules are more specific -- `#sidebar-menu ul li a`
+ * and the rest -- so they still win where the theme has an opinion; this only reaches the elements
+ * it left bare.
+ */
+a,
+button,
+.btn,
+[role="button"] {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: 200ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/*
+ * Anyone who asks their system for less motion gets none of it, anywhere on this site.
+ *
+ * <b>Why this one is a blanket rule with `!important`, where the public site's is a short list.</b>
+ * The public site animates four things and this file knows all four by name. The staff site is
+ * built on Minia's `app.min.css` -- third-party, minified, and full of its own transitions
+ * (`transition: all .4s` on every sidebar row, and more besides). There is no list to write: the
+ * declarations are in a vendor file nobody here edits, and naming them would mean transcribing
+ * selectors that change whenever the theme is updated. Overriding the lot is the only version of
+ * this that stays true.
+ *
+ * Not `animation: none`: a keyframe that never runs can leave an element stuck at its `from` state
+ * -- the navigation drawer would stay translated off-screen. A duration of nearly zero lets every
+ * animation finish instantly at its final frame, which is the behaviour somebody asking for less
+ * motion actually wants.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

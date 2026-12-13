@@ -299,7 +299,7 @@ export default async function MyListingsPage({ searchParams }: Props) {
                   {/* `url` as well as the status: a listing with no category has no public path,
                       which PublicUrl.ForListing reports as null rather than guessing one. */}
                   {listing.status === "active" && listing.url ? (
-                    <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
+                    <Link href={listing.url} className="inline-flex min-h-6 items-center text-sm font-black text-brand-700 hover:underline">
                       View public page <span aria-hidden="true">&rarr;</span>
                     </Link>
                   ) : null}

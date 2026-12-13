@@ -423,7 +423,7 @@ export default async function EditListingPage({ params, searchParams }: Props) {
           <p className="mt-2">
             {/* No category yet means no public path, so there is nothing to link to. */}
             {listing.url ? (
-              <Link href={listing.url} className="text-sm font-black text-brand-700 hover:underline">
+              <Link href={listing.url} className="inline-flex min-h-6 items-center text-sm font-black text-brand-700 hover:underline">
                 View public page <span aria-hidden="true">&rarr;</span>
               </Link>
             ) : null}

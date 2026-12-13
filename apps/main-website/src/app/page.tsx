@@ -289,7 +289,7 @@ export default async function HomePage() {
             <p className="mb-8 text-center">
               <Link
                 href={`/groups/${group.slug}`}
-                className="text-sm font-black text-brand-700 hover:underline"
+                className="inline-flex min-h-6 items-center text-sm font-black text-brand-700 hover:underline"
               >
                 See all <span aria-hidden="true">&rarr;</span>
               </Link>
