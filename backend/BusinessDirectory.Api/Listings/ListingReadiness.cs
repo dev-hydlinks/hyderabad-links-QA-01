@@ -56,15 +56,43 @@ public static class ListingReadiness
     /// <item>Save on a listing that is already public queues it anyway. The alternative is an
     /// approved listing whose text can be rewritten afterwards without a reviewer seeing it, which
     /// is the one thing the queue exists to prevent.</item>
+    /// <item>Save on a <b>staged copy</b> queues it too, for exactly that reason: a staged copy
+    /// *is* the proposed next version of a public listing, so see <see cref="NeverPublic"/>.</item>
     /// </list>
     /// </remarks>
-    public static string StatusAfterOwnerSave(string currentStatus, bool submitForReview) =>
-        submitForReview || !NeverPublic(currentStatus) ? "pending_review" : currentStatus;
+    public static string StatusAfterOwnerSave(
+        string currentStatus, bool submitForReview, bool isStagedCopy = false) =>
+        submitForReview || !NeverPublic(currentStatus, isStagedCopy) ? "pending_review" : currentStatus;
 
     /// <summary>
     /// True for a listing no reviewer has passed: a draft, or one that came back rejected. Both are
     /// invisible to the public, so saving one in any state costs nothing.
     /// </summary>
-    public static bool NeverPublic(string currentStatus) =>
-        currentStatus is "draft" or "rejected";
+    /// <param name="isStagedCopy">
+    /// Whether this row is a staged copy of a published listing (S0034), which makes the answer
+    /// <b>false</b> whatever its own status says.
+    ///
+    /// <para>
+    /// A staged copy is created as a <c>draft</c>, and reading that status on its own said "no
+    /// reviewer has passed this, so nothing is at stake" -- which is the opposite of the truth. It
+    /// is the proposed next version of a listing that is on the site right now, and it exists only
+    /// to be reviewed. Two things went wrong because of it, and both are the same mistake:
+    /// </para>
+    ///
+    /// <list type="number">
+    /// <item>An owner's edit <b>never reached the queue</b>. `StatusAfterOwnerSave("draft", false)`
+    /// returned "draft", so an owner who changed their category, address or hours and pressed Save
+    /// left a staged copy nobody would ever look at. Their change simply never happened, and
+    /// nothing said so. Only finding the separate *Submit for review* button worked.</item>
+    /// <item>An owner could <b>save a staged copy into an incomplete state</b>. The incomplete-save
+    /// refusal in the update handler is skipped for a listing that was never public, so a blanked
+    /// description was allowed here -- and approving that copy would have blanked the live
+    /// listing's description.</item>
+    /// </list>
+    ///
+    /// Both follow from treating "its status is draft" as "it has no public version to protect".
+    /// It has one; that is what it is for.
+    /// </param>
+    public static bool NeverPublic(string currentStatus, bool isStagedCopy = false) =>
+        !isStagedCopy && currentStatus is "draft" or "rejected";
 }

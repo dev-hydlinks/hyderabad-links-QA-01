@@ -142,7 +142,14 @@ test("a business can be moved to another area, including one already on the site
      A listing in the review queue, or suspended, still cannot move: then the area is part of what
      somebody is looking at. */
   const endpoints = code(read(api, "Endpoints", "OwnerListingEndpoints.cs"));
-  assert.match(endpoints, /mayChooseArea\s*=\s*neverPublic\s*\|\|\s*lockResult\.Value\.Staged/);
+
+  /* `staged` has to be named here in its own right, and that matters more than it used to.
+     `neverPublic` was once true for a staged copy, so either half of this condition would have
+     carried it; since every edit to a staged copy goes back to review, `NeverPublic` answers
+     *false* for one. If this condition is ever reduced to `neverPublic` alone, a business that has
+     moved loses the only control it has for saying so -- silently, with nothing else failing. */
+  assert.match(endpoints, /mayChooseArea\s*=\s*neverPublic\s*\|\|\s*staged/);
+  assert.match(endpoints, /var staged = lockResult\.Value\.Staged/);
   assert.match(endpoints, /ListingWriter\.MoveToLocality\(/);
 
   // The lock reads both facts the rule needs, so neither is a second query that could disagree.

@@ -530,6 +530,9 @@ export default async function EditListingPage({ params, searchParams }: Props) {
 
       <ListingEditor
         action={saveListingAction.bind(null, listing.id)}
+        /* On a copy of a live listing, every section write queues the copy for review on its own,
+           so Save and Submit are the same act and the editor draws one button. */
+        sendsToReview={isCopy}
         initialValues={{
           name: shown.name,
           categorySlug: shown.categorySlug ?? "",

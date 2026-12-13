@@ -77,6 +77,16 @@ type Props = {
   /** Which section each field lives in, so a refused submission can open the right one. */
   fieldSections: Record<string, string>;
   outstanding: SectionOutstanding[];
+  /**
+   * Whether every change on this screen goes to a moderator.
+   *
+   * True when the screen is editing a staged copy of a listing that is on the site: Save and
+   * Submit then do the same thing, because a section write queues the copy on its own (see
+   * `StagedWrites.QueueSql`). Drawing two buttons there would be drawing a choice that does not
+   * exist, and the sentence under them -- "Save keeps your work without sending it to us" -- would
+   * be false.
+   */
+  sendsToReview?: boolean;
   /** The sections, server-rendered, passed straight through. */
   children: ReactNode;
 };
@@ -93,7 +103,14 @@ function openSection(id: string): HTMLDetailsElement | null {
   return null;
 }
 
-export function ListingEditor({ action, initialValues, fieldSections, outstanding, children }: Props) {
+export function ListingEditor({
+  action,
+  initialValues,
+  fieldSections,
+  outstanding,
+  sendsToReview = false,
+  children,
+}: Props) {
   const [state, formAction, pending] = useActionState(action, {
     ...emptyListingFormState,
     values: initialValues,
@@ -261,15 +278,20 @@ export function ListingEditor({ action, initialValues, fieldSections, outstandin
         ) : null}
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="submit"
-            form={DETAILS_FORM_ID}
-            onClick={() => press("save")}
-            disabled={busy}
-            className="cursor-pointer rounded-full border border-brand-300 px-7 py-3 text-base font-extrabold text-brand-700 hover:border-brand-700 hover:bg-brand-50 disabled:cursor-default disabled:opacity-60"
-          >
-            {busy ? "Saving..." : "Save changes"}
-          </button>
+          {/* One button when every change goes to review anyway. Two would offer a choice between
+              "save" and "send", and on a copy of a live listing there is no such choice: changing
+              a photo or an opening time sends the whole copy back to the queue by itself. */}
+          {sendsToReview ? null : (
+            <button
+              type="submit"
+              form={DETAILS_FORM_ID}
+              onClick={() => press("save")}
+              disabled={busy}
+              className="cursor-pointer rounded-full border border-brand-300 px-7 py-3 text-base font-extrabold text-brand-700 hover:border-brand-700 hover:bg-brand-50 disabled:cursor-default disabled:opacity-60"
+            >
+              {busy ? "Saving..." : "Save changes"}
+            </button>
+          )}
           <button
             type="submit"
             form={DETAILS_FORM_ID}
@@ -277,13 +299,18 @@ export function ListingEditor({ action, initialValues, fieldSections, outstandin
             disabled={busy}
             className="cursor-pointer rounded-full bg-brand-700 px-7 py-3 text-base font-extrabold text-white hover:bg-brand-800 disabled:cursor-default disabled:opacity-60"
           >
-            {busy ? "Sending..." : "Submit for review"}
+            {busy
+              ? "Sending..."
+              : sendsToReview
+                ? "Save and send for review"
+                : "Submit for review"}
           </button>
         </div>
 
         <p className="mt-3 text-sm text-muted">
-          Save keeps your work without sending it to us, and leaves a draft a draft. Submit asks us
-          to review it.
+          {sendsToReview
+            ? "Every change here goes to us for review -- the details above and the photos, hours, questions and links below, whether you press this button or not. Your page on the site keeps working exactly as it is until we approve the new version."
+            : "Save keeps your work without sending it to us, and leaves a draft a draft. Submit asks us to review it."}
           {dirty ? (
             <span className="font-bold text-amber-800"> You have changes you have not saved.</span>
           ) : null}

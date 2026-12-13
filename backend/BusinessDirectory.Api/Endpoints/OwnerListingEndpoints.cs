@@ -467,8 +467,13 @@ public static class OwnerListingEndpoints
 
         /* A listing no reviewer has passed yet -- a draft, or one that came back rejected -- may
            be saved in any state, because that is what saving progress means. It stays where it
-           is until the owner submits it. */
-        var neverPublic = ListingReadiness.NeverPublic(currentStatus);
+           is until the owner submits it.
+
+           A staged copy is not one of those, whatever its own status says: it is the proposed next
+           version of a listing that is on the site, so it may not be saved incomplete and it does
+           not sit still. See ListingReadiness.NeverPublic, which carries the whole argument. */
+        var staged = lockResult.Value.Staged;
+        var neverPublic = ListingReadiness.NeverPublic(currentStatus, staged);
 
         if (input.SubmitForReview)
         {
@@ -532,7 +537,7 @@ public static class OwnerListingEndpoints
            just moved out of. An explicit point in the request still wins. */
         var latitude = lockResult.Value.Latitude;
         var longitude = lockResult.Value.Longitude;
-        var mayChooseArea = neverPublic || lockResult.Value.Staged;
+        var mayChooseArea = neverPublic || staged;
         if (mayChooseArea
             && value.LocalitySlug is { Length: > 0 } chosenArea
             && !string.Equals(chosenArea, lockResult.Value.LocalitySlug, StringComparison.Ordinal))
@@ -559,7 +564,7 @@ public static class OwnerListingEndpoints
 
            The rejection note is cleared only when the listing actually enters the queue: a save
            that leaves it rejected keeps the note, because the owner is still reading it. */
-        var newStatus = ListingReadiness.StatusAfterOwnerSave(currentStatus, input.SubmitForReview);
+        var newStatus = ListingReadiness.StatusAfterOwnerSave(currentStatus, input.SubmitForReview, staged);
         var entersQueue = newStatus == "pending_review";
 
         /* The first real save turns an unsaved new listing into an ordinary draft. A no-op for
